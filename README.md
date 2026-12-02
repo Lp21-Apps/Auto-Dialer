@@ -155,8 +155,8 @@ Then:
 - **Sheet > Send results to Google Sheets** writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each
   called lead's row. A comment already typed in Status / comment is kept, for example "Pitched - Warm lead".
 - Tick **Send each result to the sheet by itself** to have this happen after every result you tap.
-- Choose **Check the sheet for new leads every 5, 15, 30 or 60 minutes** to have new people arrive by themselves. It
-  waits while you are in a call or in a dialog.
+- Set **Check the sheet for new and changed leads by itself** to every 5, 15, 30 or 60 minutes to have new people
+  arrive without pressing anything. It waits while you are in a call or in a dialog.
 
 Good to know: the dialer never writes names, numbers or emails into the sheet, only the result columns. It does not add
 or delete rows. A lead that is not in the sheet is reported, not added. Keep the Web app URL and the key to yourself:
