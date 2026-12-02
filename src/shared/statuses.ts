@@ -9,6 +9,8 @@ export interface StatusDef {
   core: boolean;
   /** A retryable status puts the lead back at the end of the list until max attempts. */
   retryable?: boolean;
+  /** A lead with this status is never put on hold, however many calls it took (Pitched). */
+  noHold?: boolean;
   /** Tagging this status takes the lead out of the dialer list. It is kept for exports and can be restored. */
   removes?: boolean;
 }
@@ -17,7 +19,7 @@ export interface StatusDef {
 // To add a status later, add one entry here (and a color token in styles.css). Nothing else changes.
 export const STATUSES: StatusDef[] = [
   { key: 'No Answer', hotkey: '1', colorToken: 'na', core: true, retryable: true },
-  { key: 'Pitched', hotkey: '2', colorToken: 'pi', core: true },
+  { key: 'Pitched', hotkey: '2', colorToken: 'pi', core: true, noHold: true },
   { key: 'Voicemail', hotkey: '3', colorToken: 'vm', core: true },
   { key: 'Not Interested', hotkey: '4', colorToken: 'ni', core: true, removes: true },
   { key: 'Callback', hotkey: '5', colorToken: 'cb', core: false },
@@ -52,12 +54,26 @@ export function parseStatus(text: unknown): StatusKey | null {
 /** Taken out of the dialer list (Not Interested). Still stored and exported. */
 export const isRemoved = (l: Lead): boolean => !!statusDef(l.status)?.removes;
 
+/** Resting after 5 calls without a pitch. Not dialed and not shown in the list until the date passes. */
+export const isOnHold = (l: Lead, now = Date.now()): boolean => l.holdUntil != null && l.holdUntil > now;
+
+/** Out of the everyday list view: removed or on hold. */
+export const isHidden = (l: Lead): boolean => l.status !== 'Calling' && (isRemoved(l) || l.holdUntil != null);
+
 /** Still to be called. */
-export const isOpen = (l: Lead): boolean => l.status === 'Queued' || l.pendingRetry;
+export const isOpen = (l: Lead): boolean => (l.status === 'Queued' || l.pendingRetry) && l.holdUntil == null;
 export const isDone = (l: Lead): boolean => !isOpen(l) && l.status !== 'Calling';
 
-export const statusLabel = (l: Lead): string =>
-  l.pendingRetry && l.status !== 'Calling' ? `${l.status}, retry queued` : l.status;
+export const statusLabel = (l: Lead): string => {
+  if (l.status === 'Calling') return l.status;
+  if (l.holdUntil != null) return `${l.status}, on hold until ${dateOnly(l.holdUntil)}`;
+  return l.pendingRetry ? `${l.status}, retry queued` : l.status;
+};
+
+const dateOnly = (t: number): string => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 /** The status to show or export for a lead that may be mid-call. */
 export const settledStatus = (l: Lead): StatusKey => (l.status === 'Calling' ? l.prevStatus || 'Queued' : l.status);

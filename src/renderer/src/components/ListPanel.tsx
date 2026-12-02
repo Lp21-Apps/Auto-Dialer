@@ -1,11 +1,28 @@
-import { memo, useEffect, useMemo, useRef, type FormEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { COUNTRY_NAMES, normKey } from '../../../shared/countries';
-import { activeStatuses, isDone, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
+import { dialsWorkNumber } from '../../../shared/phone';
+import { activeStatuses, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
 import type { Lead } from '../../../shared/types';
 import { addLead, addNoteTo, callLead, engine, importFile, loadSample, openModal, useApp } from '../store';
 
+// Fixed column widths keep the table fast with thousands of rows (the browser does not re-measure every row).
+// #, Timezone, Industry, Country, Company, Job Title, Name, Mobile, Work Number, Email, Notes, Status, Calls, actions
+// Status, Calls and the action buttons stay pinned on the right while the other columns scroll sideways.
+const COL_WIDTHS = [40, 70, 106, 100, 150, 140, 150, 128, 128, 170, 170, 150, 46, 142];
+
+/** Every row has the same height, so only the rows on screen need to be drawn (a list can hold 9,999 leads). */
+const ROW_H = 52;
+const HEAD_H = 34;
+const OVERSCAN = 12;
+
+/** Cell text, cut to two lines. The full text shows on hover. */
+const C = ({ children, title }: { children: ReactNode; title?: string }) => (
+  <div className="c" title={title}>{children}</div>
+);
+
 const Row = memo(function Row({ lead, index, current, countdown }: { lead: Lead; index: number; current: boolean; countdown: boolean }) {
-  const removed = isRemoved(lead);
+  const removed = isHidden(lead);
+  const viaWork = dialsWorkNumber(lead);
   const upNext = current && countdown;
   return (
     <tr
@@ -17,24 +34,30 @@ const Row = memo(function Row({ lead, index, current, countdown }: { lead: Lead;
       }}
     >
       <td className="num">{index + 1}</td>
+      <td className="tz" data-testid="lead-tz"><C title={lead.timezone}>{lead.timezone}</C></td>
+      <td data-testid="lead-industry"><C title={lead.industry}>{lead.industry}</C></td>
+      <td><C title={lead.country}>{lead.country}</C></td>
+      <td data-testid="lead-company"><C title={lead.company}>{lead.company}</C></td>
+      <td data-testid="lead-title"><C title={lead.title}>{lead.title}</C></td>
       <td>
-        <div className="nm">{lead.name || <span className="muted">No name</span>}</div>
-        <div className="co">{[lead.title, lead.company].filter(Boolean).join(', ')}</div>
+        <div className="c nm" title={lead.name}>{lead.name || <span className="muted">No name</span>}</div>
       </td>
-      <td>{lead.country}</td>
-      <td className="mob">
-        {lead.number || lead.mobileRaw}
-        {lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
+      <td className="mob" data-testid="lead-mobile">
+        {viaWork ? '' : lead.number || lead.mobileRaw}
+        {!viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
       </td>
-      <td>
+      <td className={'mob work' + (viaWork ? '' : ' unused')} data-testid="lead-work" title={viaWork ? 'No mobile: the dialer calls this work number' : lead.workRaw ? 'Not dialed: the mobile is called' : ''}>
+        {viaWork ? lead.number : lead.workRaw}
+        {viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
+      </td>
+      <td className="email" data-testid="lead-email"><C title={lead.email}>{lead.email}</C></td>
+      <td className="notes"><C title={lead.notes}>{lead.notes}</C></td>
+      <td className="st">
         <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status))} data-testid="lead-status">
           {upNext ? 'Up next' : statusLabel(lead)}
         </span>
       </td>
-      <td data-testid="lead-calls">{lead.attempts || ''}</td>
-      <td className="notes">
-        <div title={lead.notes}>{lead.notes}</div>
-      </td>
+      <td className="calls" data-testid="lead-calls">{lead.attempts || ''}</td>
       <td className="act">
         {!removed && <button data-testid="row-call" title="Call this lead now" onClick={() => void callLead(lead.id)}>Call</button>}{' '}
         <button className="ghost" data-testid="row-note" title="Add a note to this lead" onClick={() => void addNoteTo(lead.id)}>Note</button>{' '}
@@ -45,23 +68,27 @@ const Row = memo(function Row({ lead, index, current, countdown }: { lead: Lead;
 });
 
 function AddLeadRow() {
-  const nameRef = useRef<HTMLInputElement>(null);
+  const firstRef = useRef<HTMLInputElement>(null);
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
     const fd = Object.fromEntries(new FormData(form)) as Record<string, string>;
     if (await addLead(fd)) {
       form.reset();
-      nameRef.current?.focus();
+      firstRef.current?.focus();
     }
   };
   return (
     <form className="addRow" data-testid="add-form" autoComplete="off" onSubmit={(e) => void onSubmit(e)}>
-      <input name="name" ref={nameRef} placeholder="Name" aria-label="Name" />
+      <input name="timezone" ref={firstRef} placeholder="Timezone" aria-label="Timezone vs Skopje" />
+      <input name="industry" placeholder="Industry" aria-label="Industry" />
+      <input name="country" placeholder="Country" list="countryList" aria-label="Country" />
       <input name="company" placeholder="Company" aria-label="Company" />
       <input name="title" placeholder="Job title" aria-label="Job title" />
-      <input name="country" placeholder="Country" list="countryList" aria-label="Country" />
+      <input name="name" placeholder="Name" aria-label="Name" />
       <input name="mobile" placeholder="Mobile" aria-label="Mobile" />
+      <input name="work" placeholder="Work number" aria-label="Work number" />
+      <input name="email" placeholder="Email" aria-label="Email" />
       <button className="primary" type="submit">Add lead</button>
     </form>
   );
@@ -79,11 +106,14 @@ export function ListPanel() {
 
   const { leads, state } = engine;
   const list = lists.find((l) => l.id === activeListId);
-  const removedCount = useMemo(() => leads.filter(isRemoved).length, [leads]);
+  const heldCount = useMemo(() => leads.filter((l) => l.holdUntil != null && l.status !== 'Calling').length, [leads]);
+  const removedCount = useMemo(() => leads.filter((l) => isRemoved(l) && l.holdUntil == null).length, [leads]);
+  const listed = leads.length - removedCount - heldCount;
 
   const filterOptions = useMemo<[string, string][]>(
     () => [
       ['all', 'All statuses'], ['open', 'To call'], ['done', 'Done'], ['Queued', 'Queued'], ['retry', 'Retry queued'],
+      ['hold', 'On hold (2 weeks after 5 calls)'],
       ...activeStatuses(extra).map((s) => [s.key, s.removes ? `${s.key} (removed)` : s.key] as [string, string]),
     ],
     [extra],
@@ -97,16 +127,17 @@ export function ListPanel() {
     let index = -1;
     leads.forEach((l) => {
       // Not Interested leads are out of the dialer list. They only show under their own filter.
-      if (isRemoved(l) && l.status !== f) return;
+      const held = l.holdUntil != null && l.status !== 'Calling';
+      if (f === 'hold' ? !held : held || (isRemoved(l) && l.status !== f)) return;
       index++;
       if (f === 'open' && !isOpen(l)) return;
       if (f === 'done' && !isDone(l)) return;
       if (f === 'retry' && !l.pendingRetry) return;
-      if (!['all', 'open', 'done', 'retry'].includes(f) && l.status !== f) return;
+      if (!['all', 'open', 'done', 'retry', 'hold'].includes(f) && l.status !== f) return;
       if (q || qDigits) {
-        const text = normKey([l.name, l.company, l.title, l.country, l.mobileRaw, l.number, l.notes].join(' '));
+        const text = normKey([l.name, l.company, l.title, l.industry, l.country, l.timezone, l.mobileRaw, l.workRaw, l.email, l.number, l.notes].join(' '));
         const textHit = !!q && text.includes(q);
-        const digitHit = qDigits.length >= 3 && l.number.replace(/\D/g, '').includes(qDigits);
+        const digitHit = qDigits.length >= 3 && (l.number + ' ' + l.workRaw).replace(/\D/g, '').includes(qDigits);
         if (!textHit && !digitHit) return;
       }
       out.push({ lead: l, index });
@@ -114,11 +145,37 @@ export function ListPanel() {
     return out;
   }, [leads, search, f]);
 
+  // Only the rows in view (plus a few above and below) are drawn.
+  const [view, setView] = useState({ top: 0, height: 600 });
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const read = () => setView((v) => (v.top === el.scrollTop && v.height === el.clientHeight ? v : { top: el.scrollTop, height: el.clientHeight }));
+    read();
+    el.addEventListener('scroll', read, { passive: true });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener('scroll', read);
+      ro.disconnect();
+    };
+  }, []);
+  const first = Math.max(0, Math.floor(view.top / ROW_H) - OVERSCAN);
+  const last = Math.min(visible.length, Math.ceil((view.top + view.height) / ROW_H) + OVERSCAN);
+  const shown = visible.slice(first, last);
+
   // Keep the current lead's row in view.
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   useEffect(() => {
-    if (!focus) return;
-    const tr = wrapRef.current?.querySelector(`tr[data-id="${CSS.escape(focus.id)}"]`);
-    tr?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const el = wrapRef.current;
+    if (!focus || !el) return;
+    const i = visibleRef.current.findIndex((x) => x.lead.id === focus.id);
+    if (i < 0) return;
+    const rowTop = i * ROW_H;
+    const room = el.clientHeight - HEAD_H;
+    if (rowTop < el.scrollTop) el.scrollTo({ top: rowTop, behavior: 'smooth' });
+    else if (rowTop + ROW_H > el.scrollTop + room) el.scrollTo({ top: rowTop + ROW_H - room, behavior: 'smooth' });
   }, [focus]);
 
   return (
@@ -127,14 +184,15 @@ export function ListPanel() {
         <h2 data-testid="list-title">
           {list?.name || 'Call list'}
           <span className="count" data-testid="list-count">
-            {leads.length - removedCount} lead{leads.length - removedCount === 1 ? '' : 's'}
+            {listed} lead{listed === 1 ? '' : 's'}
             {removedCount > 0 && `, ${removedCount} removed`}
+            {heldCount > 0 && `, ${heldCount} on hold`}
           </span>
         </h2>
         <input
           type="search"
           data-testid="search"
-          placeholder="Search name, company, number"
+          placeholder="Search name, company, industry, number"
           value={search}
           onChange={(e) => useApp.setState({ search: e.target.value })}
         />
@@ -147,17 +205,23 @@ export function ListPanel() {
       <AddLeadRow />
       <div className="tableWrap" ref={wrapRef}>
         {leads.length > 0 && (
-          <table>
+          <table className="leads" style={{ minWidth: COL_WIDTHS.reduce((a, b) => a + b, 0) }}>
+            <colgroup>
+              {COL_WIDTHS.map((w, i) => (<col key={i} style={{ width: w }} />))}
+            </colgroup>
             <thead>
               <tr>
-                <th>#</th><th>Lead</th><th>Country</th><th>Mobile</th><th>Status</th>
-                <th title="Number of calls made to this lead">Calls</th><th>Notes</th><th />
+                <th>#</th><th title="Timezone vs Skopje">Timezone</th><th>Industry</th><th>Country</th><th>Company</th><th>Job Title</th>
+                <th>Name</th><th>Mobile</th><th>Work Number</th><th>Email</th><th>Notes</th>
+                <th className="st">Status</th><th className="calls" title="Number of calls made to this lead">Calls</th><th className="act" />
               </tr>
             </thead>
             <tbody data-testid="lead-body">
-              {visible.map(({ lead, index }) => (
+              {first > 0 && <tr className="spacer" style={{ height: first * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
+              {shown.map(({ lead, index }) => (
                 <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} />
               ))}
+              {last < visible.length && <tr className="spacer" style={{ height: (visible.length - last) * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
             </tbody>
           </table>
         )}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtDur, ordinal } from '../../../shared/format';
+import { dialsWorkNumber } from '../../../shared/phone';
 import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isDone, statusToken } from '../../../shared/statuses';
 import { copyNumber, engine, exportList, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
@@ -93,13 +94,17 @@ function CurrentCard() {
       <h2 data-testid="current-name">{l.name || 'Unnamed lead'}</h2>
       <div className="sub">{sub || ' '}</div>
       <dl>
-        <dt>Number</dt>
+        <dt>{dialsWorkNumber(l) ? 'Work number' : 'Mobile'}</dt>
         <dd>
           <span className="number" data-testid="current-number">{l.number || 'none'}</span>{' '}
           <button className="ghost small" title="Copy number" onClick={() => void copyNumber()}>Copy</button>
           {l.numberWarning && <span className="warn">{l.numberWarning}</span>}
         </dd>
+        {l.workRaw && !dialsWorkNumber(l) && (<><dt>Work number</dt><dd className="muted">{l.workRaw}</dd></>)}
+        {l.email && (<><dt>Email</dt><dd data-testid="current-email">{l.email}</dd></>)}
         {l.country && (<><dt>Country</dt><dd>{l.country}</dd></>)}
+        {l.timezone && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje</span></dd></>)}
+        {l.industry && (<><dt>Industry</dt><dd data-testid="current-industry">{l.industry}</dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
       </dl>
     </div>

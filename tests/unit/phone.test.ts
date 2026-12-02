@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { countryCode } from '../../src/shared/countries';
-import { buildDialUri, cleanNumber, isValidDialUri, looksPhone } from '../../src/shared/phone';
+import { buildDialUri, cleanDial, cleanNumber, dialsWorkNumber, isValidDialUri, looksPhone } from '../../src/shared/phone';
 
 describe('cleanNumber: handoff section 8 table', () => {
   const cases: [string, string, string, string][] = [
@@ -84,5 +84,23 @@ describe('dial URIs', () => {
     expect(looksPhone('12345')).toBe(false);
     expect(looksPhone('Elena Petrova')).toBe(false);
     expect(looksPhone('Mobile')).toBe(false);
+  });
+});
+
+describe('cleanDial: mobile first, work number as the fallback', () => {
+  it('picks the mobile when both exist', () => {
+    expect(cleanDial('0884127730', '02 555 0100', 'Bulgaria', '')).toEqual({ number: '+359884127730', warning: '', source: 'mobile' });
+  });
+  it('picks the work number when there is no mobile', () => {
+    expect(cleanDial('', '02 555 0100', 'Bulgaria', '')).toMatchObject({ number: '+35925550100', source: 'work' });
+    expect(cleanDial('-', '02 555 0100', 'Bulgaria', '')).toMatchObject({ source: 'work' });
+  });
+  it('reports no number when both are empty', () => {
+    expect(cleanDial('', '', 'Bulgaria', '')).toEqual({ number: '', warning: 'No number', source: '' });
+  });
+  it('knows which leads dial the work number', () => {
+    expect(dialsWorkNumber({ mobileRaw: '', workRaw: '02 555 0100' })).toBe(true);
+    expect(dialsWorkNumber({ mobileRaw: '0884127730', workRaw: '02 555 0100' })).toBe(false);
+    expect(dialsWorkNumber({ mobileRaw: '', workRaw: '' })).toBe(false);
   });
 });

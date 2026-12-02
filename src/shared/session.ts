@@ -1,6 +1,6 @@
-import { cleanNumber, recleanLead } from './phone';
-import { isOpen, statusDef } from './statuses';
-import { uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
+import { cleanDial, recleanLead } from './phone';
+import { isOnHold, isOpen, statusDef } from './statuses';
+import { HOLD_AFTER_CALLS, HOLD_DAYS, HOLD_MS, uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
 
 export interface SessionState {
   /** Session active */
@@ -54,7 +54,11 @@ export interface LeadEdit {
   company: string;
   title: string;
   country: string;
+  timezone: string;
+  industry: string;
   mobileRaw: string;
+  workRaw: string;
+  email: string;
   notes: string;
   status: StatusKey;
   pendingRetry: boolean;
@@ -109,6 +113,7 @@ export class SessionEngine {
       .sort(byPosition);
     if (recovered.length) this.host.saveLeads(recovered);
     this.records = [...records];
+    this.releaseExpiredHolds(true);
     this.undoStack = [];
     Object.assign(this.state, {
       running: false, paused: false, currentLeadId: null, dialed: false, callStartedAt: 0, countdown: null, notes: '', undoDepth: 0,
@@ -149,6 +154,26 @@ export class SessionEngine {
 
   nextPosition(): number {
     return this.leads.reduce((m, l) => Math.max(m, l.position), 0) + 1;
+  }
+
+  /**
+   * Leads whose two weeks are over go back to Queued. Called on load, on Start and once a minute.
+   * Returns how many came back.
+   */
+  releaseExpiredHolds(quiet = false): number {
+    const now = this.now();
+    const back: Lead[] = [];
+    this.leads = this.leads.map((l) => {
+      if (l.holdUntil == null || l.holdUntil > now || l.status === 'Calling') return l;
+      const n: Lead = { ...l, holdUntil: null, status: 'Queued', pendingRetry: false };
+      back.push(n);
+      return n;
+    });
+    if (back.length) {
+      this.host.saveLeads(back);
+      if (!quiet) this.host.changed();
+    }
+    return back.length;
   }
 
   /* ---------- Internals -------------------------------------------------- */
@@ -266,6 +291,7 @@ export class SessionEngine {
       this.host.toast('Add or paste some leads first.');
       return;
     }
+    this.releaseExpiredHolds(true);
     if (this.state.running) {
       this.togglePause();
       return;
@@ -394,7 +420,10 @@ export class SessionEngine {
     if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
 
     const attempts = (l.attempts || 0) + 1;
-    const retry = !!def.retryable && settings.retryNoAnswer && attempts < settings.maxAttempts;
+    // Calls are counted in rounds of 5. A round that ends without a pitch puts the lead on hold for two weeks.
+    const inRound = attempts % HOLD_AFTER_CALLS || HOLD_AFTER_CALLS;
+    const hold = inRound === HOLD_AFTER_CALLS && !def.noHold && !def.removes;
+    const retry = !hold && !!def.retryable && settings.retryNoAnswer && inRound < settings.maxAttempts;
     const tagged = this.patch(l.id, {
       attempts,
       status,
@@ -403,6 +432,7 @@ export class SessionEngine {
       totalCallSeconds: (l.totalCallSeconds || 0) + durationSec,
       notes: note ? (l.notes ? l.notes + ' | ' + note : note) : l.notes,
       pendingRetry: retry,
+      holdUntil: hold ? now + HOLD_MS : null,
       ...(retry ? { position: this.nextPosition() } : {}),
     })!;
     this.records = [...this.records, record];
@@ -416,7 +446,7 @@ export class SessionEngine {
     this.host.saveLeads([tagged]);
     this.host.addRecord(record);
     this.host.tagged?.();
-    this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : def.removes ? ' (removed from the list)' : ''}`);
+    this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : hold ? ` (${HOLD_AFTER_CALLS} calls: on hold for ${HOLD_DAYS} days)` : def.removes ? ' (removed from the list)' : ''}`, hold ? 5000 : undefined);
     if (this.state.running && !this.state.paused) this.goNext(tagged.id);
     else this.host.changed();
   }
@@ -449,6 +479,7 @@ export class SessionEngine {
       attempts: u.lead.attempts,
       notes: u.lead.notes,
       lastCalledAt: u.lead.lastCalledAt,
+      holdUntil: u.lead.holdUntil,
       totalCallSeconds: u.lead.totalCallSeconds,
       position: u.lead.position,
     })!;
@@ -479,7 +510,7 @@ export class SessionEngine {
   updateLead(id: string, edit: LeadEdit): void {
     const l = this.leads.find((x) => x.id === id);
     if (!l) return;
-    const { number, warning } = cleanNumber(edit.mobileRaw, edit.country, this.host.settings().defaultCountry);
+    const { number, warning } = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, this.host.settings().defaultCountry);
     const calling = l.status === 'Calling';
     const status = calling ? l.status : edit.status;
     const next = this.patch(id, {
@@ -487,11 +518,17 @@ export class SessionEngine {
       company: edit.company.trim(),
       title: edit.title.trim(),
       country: edit.country.trim(),
+      timezone: edit.timezone.trim(),
+      industry: edit.industry.trim(),
       mobileRaw: edit.mobileRaw.trim(),
+      workRaw: edit.workRaw.trim(),
+      email: edit.email.trim(),
       notes: edit.notes.trim(),
       number,
       numberWarning: warning,
       status,
+      // Changing the status by hand ends a hold (for example back to Queued, or to Pitched).
+      holdUntil: status !== l.status || statusDef(status)?.noHold ? null : l.holdUntil,
       pendingRetry: edit.pendingRetry && (calling || !!statusDef(status)?.retryable),
     })!;
     this.host.saveLeads([next]);
@@ -522,7 +559,7 @@ export class SessionEngine {
   requeueNoAnswer(): number {
     const changed: Lead[] = [];
     this.leads = this.leads.map((l) => {
-      if (!statusDef(l.status)?.retryable || l.pendingRetry || l.id === this.state.currentLeadId) return l;
+      if (!statusDef(l.status)?.retryable || l.pendingRetry || l.id === this.state.currentLeadId || isOnHold(l, this.now())) return l;
       const n: Lead = { ...l, status: 'Queued' };
       changed.push(n);
       return n;
@@ -538,7 +575,7 @@ export class SessionEngine {
     this.undoStack = [];
     this.state.undoDepth = 0;
     this.leads = this.leads.map((l) => ({
-      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, lastCalledAt: null, totalCallSeconds: 0,
+      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, lastCalledAt: null, holdUntil: null, totalCallSeconds: 0,
     }));
     this.records = [];
     this.host.saveLeads(this.leads);

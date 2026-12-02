@@ -61,15 +61,32 @@ export function buildDialUri(method: string, number: string): string {
   return `${method}:${number}`;
 }
 
+export interface DialResult extends CleanResult {
+  /** Which of the lead's numbers is dialed. */
+  source: 'mobile' | 'work' | '';
+}
+
+/** The number to dial for a lead: always the mobile when there is one, otherwise the work number. */
+export function cleanDial(mobileRaw: unknown, workRaw: unknown, country?: unknown, defaultCountry?: unknown): DialResult {
+  const m = cleanNumber(mobileRaw, country, defaultCountry);
+  if (m.number) return { ...m, source: 'mobile' };
+  const w = cleanNumber(workRaw, country, defaultCountry);
+  if (w.number) return { ...w, source: 'work' };
+  return { number: '', warning: 'No number', source: '' };
+}
+
+/** True when the lead has no mobile, so its work number is the one dialed. */
+export const dialsWorkNumber = (l: { mobileRaw: string; workRaw: string }): boolean => !/\d/.test(l.mobileRaw) && /\d/.test(l.workRaw);
+
 /**
  * Clean a stored lead's number again (the default country changed).
  * A number that already has its country code is never downgraded to one without.
  */
-export function recleanLead<T extends { mobileRaw: string; country: string; number: string; numberWarning: string }>(
+export function recleanLead<T extends { mobileRaw: string; workRaw: string; country: string; number: string; numberWarning: string }>(
   lead: T,
   defaultCountry: string,
 ): T {
-  const { number, warning } = cleanNumber(lead.mobileRaw, lead.country, defaultCountry);
+  const { number, warning } = cleanDial(lead.mobileRaw, lead.workRaw, lead.country, defaultCountry);
   if (number === lead.number && warning === lead.numberWarning) return lead;
   if (lead.number.startsWith('+') && !number.startsWith('+')) return lead;
   return { ...lead, number, numberWarning: warning };

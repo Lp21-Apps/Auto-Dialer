@@ -101,3 +101,60 @@ describe('buildLeads', () => {
     expect(importSummary({ added: 0, duplicates: 2, noNumber: 3 })).toBe('Added 0 leads, skipped 2 duplicates, 3 without a number.');
   });
 });
+
+describe('CRM sheet layout', () => {
+  const CRM = [
+    'Timezone vs Skopje\tIndustry\tCountry\tCompany\tJob Title\tName\tMobile\tWork Number\tEmail\tLinkedIn\tNotes\tStatus / comment\tNext Call\tCall 1\tCall 2\tCall 3\tCall 4\tCall 5',
+    '+1\tLogistics\tBulgaria\tBalkan Freight Group\tHead of Procurement\tElena Petrova\t+359 88 412 7730\t+359 2 555 0100\telena@example.com\tlinkedin.com/in/elena\tMet at the Sofia expo\tWarm lead\t2026-12-10\t\t\t\t\t',
+    '-6\tRetail\tUSA\tAcme Stores\tBuyer\tJohn Smith\t(415) 555-2671\t\t\t\t\t\t\t\t\t\t\t',
+  ].join('\n');
+
+  it('maps the columns of the team CRM sheet and ignores the rest', () => {
+    const { g, r } = build(CRM);
+    expect(g.hasHeader).toBe(true);
+    expect(g.map).toEqual([
+      'timezone', 'industry', 'country', 'company', 'title', 'name', 'mobile', 'work', 'email', 'ignore', 'notes',
+      'ignore', 'ignore', 'ignore', 'ignore', 'ignore', 'ignore', 'ignore',
+    ]);
+    expect(r.added).toBe(2);
+    expect(r.leads[0]).toMatchObject({
+      timezone: '+1', industry: 'Logistics', country: 'Bulgaria', company: 'Balkan Freight Group', title: 'Head of Procurement',
+      name: 'Elena Petrova', number: '+359884127730', workRaw: '+359 2 555 0100', email: 'elena@example.com', notes: 'Met at the Sofia expo', status: 'Queued',
+    });
+    expect(r.leads[1]).toMatchObject({ timezone: '-6', industry: 'Retail', name: 'John Smith', number: '+14155552671' });
+  });
+});
+
+describe('mobile and work numbers', () => {
+  const run = (text: string) => build('Name,Country,Mobile,Work Number\n' + text).r;
+  it('always dials the mobile when both are entered', () => {
+    const l = run('Both,Bulgaria,0884127730,02 555 0100').leads[0];
+    expect(l).toMatchObject({ number: '+359884127730', mobileRaw: '0884127730', workRaw: '02 555 0100' });
+  });
+  it('dials the work number when it is the only one', () => {
+    const l = run('Work only,Bulgaria,,02 555 0100').leads[0];
+    expect(l).toMatchObject({ number: '+35925550100', mobileRaw: '', workRaw: '02 555 0100' });
+  });
+  it('falls back to the work number when the mobile cell has no digits', () => {
+    expect(run('Dash,Bulgaria,n/a,02 555 0100').leads[0].number).toBe('+35925550100');
+  });
+  it('skips a row with neither number', () => {
+    expect(run('Nobody,Bulgaria,,')).toMatchObject({ added: 0, noNumber: 1 });
+  });
+  it('guesses a second phone column and an email column without a header', () => {
+    const rows = [
+      ['Elena', '+359884127730', '+35925550100', 'elena@example.com'],
+      ['Marko', '+38970123456', '+38925550100', 'marko@example.com'],
+    ];
+    expect(guessMapping(rows).map).toEqual(['name', 'mobile', 'work', 'email']);
+  });
+});
+
+describe('list size limit', () => {
+  it('leaves out rows beyond the room left in the list', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => [`Lead ${i}`, `+35988400${String(1000 + i)}`]);
+    const r = buildLeads(rows, { listId: 'L', hasHeader: false, map: ['name', 'mobile'], skipDuplicates: true, existingNumbers: [], startPosition: 1, room: 10 });
+    expect(r).toMatchObject({ added: 10, overLimit: 2 });
+    expect(importSummary(r)).toBe('Added 10 leads. 2 left out: a list holds up to 9,999 leads. Put the rest in a new list.');
+  });
+});

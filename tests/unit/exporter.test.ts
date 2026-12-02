@@ -7,15 +7,15 @@ import { fmtDur, ordinal } from '../../src/shared/format';
 
 const at = (h: number, m: number) => new Date(2026, 11, 2, h, m).getTime();
 const lead = (p: Partial<Lead>): Lead => ({
-  id: 'x', listId: 'L', position: 1, name: '', company: '', title: '', country: '', mobileRaw: '', number: '', numberWarning: '',
-  status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, notes: '', lastCalledAt: null, totalCallSeconds: 0, createdAt: 0, ...p,
+  id: 'x', listId: 'L', position: 1, name: '', company: '', title: '', country: '', timezone: '', industry: '', mobileRaw: '', workRaw: '', email: '', number: '', numberWarning: '',
+  status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, notes: '', lastCalledAt: null, holdUntil: null, totalCallSeconds: 0, createdAt: 0, ...p,
 });
 const rec = (p: Partial<CallRecord>): CallRecord => ({
   id: 'r', leadId: 'x', listId: 'L', startedAt: 0, endedAt: 0, durationSec: 0, status: 'Pitched', note: '', source: 'uri', ...p,
 });
 
 const leads: Lead[] = [
-  lead({ id: 'a', name: 'Elena Petrova', company: 'Balkan Freight', title: 'Head of Procurement', country: 'Bulgaria', mobileRaw: '+359 88 412 7730', number: '+359884127730', status: 'Pitched', attempts: 2, notes: 'Wants agenda by email', lastCalledAt: at(11, 2), totalCallSeconds: 95 }),
+  lead({ id: 'a', name: 'Elena Petrova', company: 'Balkan Freight', title: 'Head of Procurement', country: 'Bulgaria', timezone: '+1', industry: 'Logistics', workRaw: '+359 2 555 0100', email: 'elena@example.com', mobileRaw: '+359 88 412 7730', number: '+359884127730', status: 'Pitched', attempts: 2, notes: 'Wants agenda by email', lastCalledAt: at(11, 2), totalCallSeconds: 95 }),
   lead({ id: 'b', position: 2, name: 'Marko', mobileRaw: '070 123 456', number: '+38970123456', status: 'No Answer', pendingRetry: true, attempts: 1, lastCalledAt: at(10, 20), totalCallSeconds: 20 }),
   lead({ id: 'c', position: 3, name: '=cmd()', mobileRaw: '091', number: '+385915550101', status: 'Calling', prevStatus: 'Queued' }),
 ];
@@ -27,22 +27,22 @@ const records: CallRecord[] = [
 
 describe('export rows', () => {
   it('has the columns in the agreed order', () => {
-    expect(EXPORT_COLS).toEqual(['Name', 'Company', 'Job Title', 'Country', 'Mobile', 'Dialed Number', 'Status', 'Retry Pending', 'Calls', 'Notes', 'Last Called', 'Time on Calls (min)', 'Call Log']);
+    expect(EXPORT_COLS).toEqual(['Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'Dialed Number', 'Status', 'Retry Pending', 'Calls', 'Notes', 'Last Called', 'On Hold Until', 'Time on Calls (min)', 'Call Log']);
   });
   it('builds one row per lead', () => {
     const rows = exportRows(leads, records);
     expect(rows[0]).toEqual([
-      'Elena Petrova', 'Balkan Freight', 'Head of Procurement', 'Bulgaria', '+359 88 412 7730', '+359884127730', 'Pitched', 'No', 2,
-      'Wants agenda by email', '2026-12-02 11:02', 1.6, '2026-12-02 10:14 No Answer; 2026-12-02 11:02 Pitched (Wants agenda by email)',
+      '+1', 'Logistics', 'Bulgaria', 'Balkan Freight', 'Head of Procurement', 'Elena Petrova', '+359 88 412 7730', '+359 2 555 0100', 'elena@example.com', '+359884127730', 'Pitched', 'No', 2,
+      'Wants agenda by email', '2026-12-02 11:02', '', 1.6, '2026-12-02 10:14 No Answer; 2026-12-02 11:02 Pitched (Wants agenda by email)',
     ]);
-    expect(rows[1].slice(6, 9)).toEqual(['No Answer', 'Yes', 1]);
+    expect(rows[1].slice(10, 13)).toEqual(['No Answer', 'Yes', 1]);
   });
   it('exports a lead that is mid-call with its previous status', () => {
-    expect(exportRows(leads, records)[2][6]).toBe('Queued');
+    expect(exportRows(leads, records)[2][10]).toBe('Queued');
   });
   it('builds the call log, oldest first', () => {
     const rows = callLogRows(leads, records);
-    expect(rows.map((r) => [r[0], r[1], r[6], r[7], r[9]])).toEqual([
+    expect(rows.map((r) => [r[0], r[1], r[7], r[8], r[10]])).toEqual([
       ['2026-12-02 10:14', 'Elena Petrova', 'No Answer', 20, ''],
       ['2026-12-02 10:20', 'Marko', 'No Answer', 20, ''],
       ['2026-12-02 11:00', 'Elena Petrova', 'Pitched', 75, 'Filip'],
@@ -61,6 +61,7 @@ describe('CSV', () => {
     const g = guessMapping(rows);
     expect(g.hasHeader).toBe(true);
     const r = buildLeads(rows, { listId: 'N', hasHeader: true, map: g.map, skipDuplicates: true, existingNumbers: [], startPosition: 1 });
+    expect(r.leads[0]).toMatchObject({ workRaw: '+359 2 555 0100', email: 'elena@example.com', timezone: '+1', industry: 'Logistics', company: 'Balkan Freight', title: 'Head of Procurement', country: 'Bulgaria' });
     expect(r.leads.map((l) => [l.name, l.number, l.status, l.pendingRetry, l.attempts, l.notes, l.lastCalledAt, l.totalCallSeconds])).toEqual([
       ['Elena Petrova', '+359884127730', 'Pitched', false, 2, 'Wants agenda by email', at(11, 2), 96],
       ['Marko', '+38970123456', 'No Answer', true, 1, '', at(10, 20), 18],

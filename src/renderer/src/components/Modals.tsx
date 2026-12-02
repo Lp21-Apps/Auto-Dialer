@@ -112,7 +112,7 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
   const ncol = parsed.reduce((m, r) => Math.max(m, r.length), 0);
   const mapping = Array.from({ length: ncol }, (_, i) => map[i] || 'ignore');
   const data = hasHeader ? parsed.slice(1) : parsed;
-  const noMobile = !mapping.includes('mobile') && !mapping.includes('dialed');
+  const noMobile = !mapping.includes('mobile') && !mapping.includes('work') && !mapping.includes('dialed');
   const doImport = () => {
     if (importRows(parsed, mapping, hasHeader, skipDup)) closeModal();
   };
@@ -167,7 +167,7 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
         <>
           <div className="small" style={{ marginTop: 12 }} data-testid="import-count">
             <b>{data.length}</b> row{data.length === 1 ? '' : 's'} found{data.length > 6 ? ', first 6 shown' : ''}.{' '}
-            {noMobile && <span className="err">Pick which column is the Mobile number.</span>}
+            {noMobile && <span className="err">Pick which column is the Mobile (or Work) number.</span>}
           </div>
           <div className="preview">
             <table>
@@ -216,11 +216,12 @@ function EditLeadModal({ leadId }: { leadId: string }) {
   const lead = engine.leads.find((l) => l.id === leadId);
   const [f, setF] = useState(() => ({
     name: lead?.name || '', company: lead?.company || '', title: lead?.title || '', country: lead?.country || '',
-    mobileRaw: lead?.mobileRaw || '', notes: lead?.notes || '', status: (lead?.status || 'Queued') as StatusKey, pendingRetry: !!lead?.pendingRetry,
+    timezone: lead?.timezone || '', industry: lead?.industry || '',
+    mobileRaw: lead?.mobileRaw || '', workRaw: lead?.workRaw || '', email: lead?.email || '', notes: lead?.notes || '', status: (lead?.status || 'Queued') as StatusKey, pendingRetry: !!lead?.pendingRetry,
   }));
   if (!lead) return null;
   const calling = lead.status === 'Calling';
-  const clean = previewNumber(f.mobileRaw, f.country);
+  const clean = previewNumber(f.mobileRaw, f.workRaw, f.country);
   const history = engine.records.filter((r) => r.leadId === lead.id);
   const field = (k: keyof typeof f) => ({
     value: f[k] as string,
@@ -246,17 +247,24 @@ function EditLeadModal({ leadId }: { leadId: string }) {
       }
     >
       <div className="form">
-        <label htmlFor="e_name">Name</label><input id="e_name" {...field('name')} />
+        <label htmlFor="e_tz">Timezone vs Skopje</label><input id="e_tz" {...field('timezone')} />
+        <label htmlFor="e_industry">Industry</label><input id="e_industry" {...field('industry')} />
+        <label htmlFor="e_country">Country</label><input id="e_country" list="countryList" {...field('country')} />
         <label htmlFor="e_company">Company</label><input id="e_company" {...field('company')} />
         <label htmlFor="e_title">Job title</label><input id="e_title" {...field('title')} />
-        <label htmlFor="e_country">Country</label><input id="e_country" list="countryList" {...field('country')} />
+        <label htmlFor="e_name">Name</label><input id="e_name" {...field('name')} />
         <label htmlFor="e_mobile">Mobile</label>
         <div>
           <input id="e_mobile" style={{ width: '100%' }} {...field('mobileRaw')} />
+        </div>
+        <label htmlFor="e_work">Work number</label>
+        <div>
+          <input id="e_work" style={{ width: '100%' }} {...field('workRaw')} />
           <div className="small muted" style={{ marginTop: 3 }} data-testid="edit-clean">
-            {clean.number ? 'Will dial ' + clean.number + (clean.warning ? '. ' + clean.warning : '') : clean.warning}
+            {clean.number ? `Will dial ${clean.number}${clean.source === 'work' ? ' (work number, no mobile)' : ''}${clean.warning ? '. ' + clean.warning : ''}` : clean.warning}
           </div>
         </div>
+        <label htmlFor="e_email">Email</label><input id="e_email" {...field('email')} />
         <label htmlFor="e_status">Status</label>
         <div className="row">
           <select id="e_status" data-testid="edit-status" disabled={calling} value={calling ? 'Calling' : f.status} onChange={(e) => setF((p) => ({ ...p, status: e.target.value as StatusKey }))}>
@@ -428,6 +436,9 @@ function HelpModal() {
           <li>Numbers are cleaned automatically: spaces, dashes and brackets are removed, 00 becomes +, and the country's dialing code is added when it is missing.</li>
           <li><b>Not Interested</b> takes the lead out of the list. It stays in your exports, and you can see it again with the status filter &quot;Not Interested (removed)&quot;. To bring it back, press Edit there and set the status to Queued.</li>
           <li>Notes: type in the notes box during a call. They are saved with the status you tap, or right away with <b>Save note</b>. The <b>Note</b> button on a row adds a note to any lead.</li>
+          <li>A lead with a mobile is always called on the mobile. If it only has a work number, that is called instead.</li>
+          <li>After <b>5 calls</b> without a pitch, a lead goes <b>on hold for 2 weeks</b> from the last call. It leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the filter &quot;On hold&quot;. A lead marked <b>Pitched</b> is never put on hold or removed.</li>
+          <li>The list has many columns. Use the slider under the list (or Shift + mouse wheel) to move left and right. Status, Calls and the Call, Note and Edit buttons always stay in view on the right.</li>
           <li>No Answer leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>

@@ -33,7 +33,7 @@ test('paste with a header: 4 imported, 1 duplicate and 1 without a number skippe
   await pasteList(page);
   await expect(toastText(page)).toContainText('Added 4 leads, skipped 1 duplicate, 1 without a number.');
   expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
-  await expect(page.locator('td.mob')).toHaveText(['+359884127730', '+38970123456', '+385915550101', '+381645550199']);
+  await expect(page.getByTestId('lead-mobile')).toHaveText(['+359884127730', '+38970123456', '+385915550101', '+381645550199']);
   await expect(page.getByTestId('list-select')).toContainText('My call list (4)');
   await expect(card()).toHaveAttribute('data-state', 'ready');
   await expect(page.getByTestId('next-up')).toHaveText('Elena Petrova');
@@ -42,6 +42,11 @@ test('paste with a header: 4 imported, 1 duplicate and 1 without a number skippe
 test('full session with keys only: auto-next, retry at the end, undo, list complete', async () => {
   const { page } = a;
   await pasteList(page);
+  // This scenario uses 2 calls per lead (the default is 5).
+  await page.getByTestId('btn-settings').click();
+  await page.getByTestId('set-max').selectOption('2');
+  await page.getByTestId('settings-save').click();
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
 
   await key(page, 'p'); // Start
   await expect(currentName(page)).toHaveText('Elena Petrova');
@@ -229,7 +234,7 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   await form.getByPlaceholder('Mobile').fill('071 222 333');
   await form.getByPlaceholder('Mobile').press('Enter');
   await expect(rows(page)).toHaveCount(5);
-  await expect(rows(page).nth(4).locator('td.mob')).toHaveText('+38971222333');
+  await expect(rows(page).nth(4).getByTestId('lead-mobile')).toHaveText('+38971222333');
   // A duplicate number asks first.
   await form.getByPlaceholder('Mobile').fill('+389 71 222 333');
   await form.getByPlaceholder('Mobile').press('Enter');
@@ -251,7 +256,7 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   await page.locator('#e_name').fill('Marko J.');
   await page.getByTestId('edit-save').click();
   await expect(rows(page).nth(1).locator('.nm')).toHaveText('Marko J.');
-  await expect(rows(page).nth(1).locator('td.mob')).toHaveText('+38970999888');
+  await expect(rows(page).nth(1).getByTestId('lead-mobile')).toHaveText('+38970999888');
 
   await page.getByTestId('search').fill('adria');
   expect(await rowNames(page)).toEqual(['Ana Kovač']);
@@ -329,4 +334,93 @@ test('notes: save during a call without tagging, and add a note from any row', a
   await page.getByTestId('ask-ok').click();
   await expect(rows(page).nth(3).locator('td.notes')).toHaveText('Only reachable after 3 pm');
   await expect(rows(page).nth(3).getByTestId('lead-status')).toHaveText('Queued');
+});
+
+test('CRM sheet: timezone and industry are imported, shown in the list and on the call card', async () => {
+  const { page } = a;
+  await pasteList(page, [
+    'Timezone vs Skopje\tIndustry\tCountry\tCompany\tJob Title\tName\tMobile\tWork Number\tEmail\tLinkedIn\tNotes\tStatus / comment\tNext Call\tCall 1',
+    '+1\tLogistics\tBulgaria\tBalkan Freight Group\tHead of Procurement\tElena Petrova\t+359 88 412 7730\t+359 2 555 0100\telena@example.com\tlinkedin.com/in/elena\tMet at the expo\tWarm\t2026-12-10\t',
+    '-6\tRetail\tUSA\tAcme Stores\tBuyer\tJohn Smith\t(415) 555-2671\t\t\t\t\t\t\t',
+  ].join('\n'));
+  await expect(page.locator('thead th')).toHaveText(['#', 'Timezone', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'Notes', 'Status', 'Calls', '']);
+  await expect(page.getByTestId('lead-tz')).toHaveText(['+1', '-6']);
+  await expect(page.getByTestId('lead-industry')).toHaveText(['Logistics', 'Retail']);
+  await expect(page.getByTestId('lead-company')).toHaveText(['Balkan Freight Group', 'Acme Stores']);
+  await expect(page.getByTestId('lead-title')).toHaveText(['Head of Procurement', 'Buyer']);
+  expect(await rowNames(page)).toEqual(['Elena Petrova', 'John Smith']);
+  await expect(page.getByTestId('lead-mobile')).toHaveText(['+359884127730', '+14155552671']);
+  await expect(page.getByTestId('lead-work')).toHaveText(['+359 2 555 0100', '']);
+  await expect(page.getByTestId('lead-email')).toHaveText(['elena@example.com', '']);
+
+  await key(page, 'p');
+  await expect(page.getByTestId('current-tz')).toContainText('+1');
+  await expect(page.getByTestId('current-industry')).toHaveText('Logistics');
+  await page.getByTestId('search').fill('retail');
+  expect(await rowNames(page)).toEqual(['John Smith']);
+});
+
+test('mobile is always dialed when there is one; otherwise the work number', async () => {
+  const { page } = a;
+  await pasteList(page, [
+    'Name\tCountry\tMobile\tWork Number\tEmail',
+    'Has Both\tBulgaria\t0884127730\t02 555 0100\tboth@example.com',
+    'Work Only\tBulgaria\t\t02 555 0200\twork@example.com',
+    'No Numbers\tBulgaria\t\t\tnone@example.com',
+  ].join('\n'));
+  await expect(toastText(page)).toContainText('Added 2 leads, 1 without a number.');
+  await expect(page.getByTestId('lead-mobile')).toHaveText(['+359884127730', '']);
+  await expect(page.getByTestId('lead-work')).toHaveText(['02 555 0100', '+35925550200']);
+
+  await key(page, 'p');
+  await expect(page.getByTestId('current-number')).toHaveText('+359884127730');
+  await expect(page.getByTestId('current-email')).toHaveText('both@example.com');
+  await key(page, '2');
+  await expect(currentName(page)).toHaveText('Work Only');
+  await expect(page.getByTestId('current-number')).toHaveText('+35925550200');
+  await expect(page.getByTestId('current-card')).toContainText('Work number');
+  expect(await a.dialed()).toEqual(['tel:+359884127730', 'tel:+35925550200']);
+
+  // Adding a mobile later switches the lead to the mobile.
+  await key(page, '2');
+  await rows(page).nth(1).getByTestId('row-edit').click();
+  await expect(page.getByTestId('edit-clean')).toHaveText('Will dial +35925550200 (work number, no mobile)');
+  await page.locator('#e_mobile').fill('0884 127 731');
+  await expect(page.getByTestId('edit-clean')).toHaveText('Will dial +359884127731');
+  await page.getByTestId('edit-save').click();
+  await expect(rows(page).nth(1).getByTestId('lead-mobile')).toHaveText('+359884127731');
+  await expect(rows(page).nth(1).getByTestId('lead-work')).toHaveText('02 555 0200');
+});
+
+test('after 5 calls without a pitch the lead is on hold for 2 weeks and leaves the list', async () => {
+  const { page } = a;
+  await pasteList(page, 'Name\tCountry\tMobile\nRests Soon\tBulgaria\t0884127730\nStays Here\tBulgaria\t0884127731');
+  for (let i = 0; i < 4; i++) {
+    await rows(page).filter({ hasText: 'Rests Soon' }).getByTestId('row-call').click();
+    await key(page, '1');
+  }
+  await expect(rows(page).filter({ hasText: 'Rests Soon' }).getByTestId('lead-status')).toHaveText('No Answer, retry queued');
+  await rows(page).filter({ hasText: 'Rests Soon' }).getByTestId('row-call').click();
+  await expect(page.getByTestId('attempt')).toHaveText('5th attempt');
+  await key(page, '1');
+  await expect(toastText(page)).toContainText('Rests Soon: No Answer (5 calls: on hold for 14 days)');
+  expect(await rowNames(page)).toEqual(['Stays Here']);
+  await expect(page.getByTestId('list-count')).toHaveText('1 lead, 1 on hold');
+
+  // A pitched lead stays in the list however many calls it took.
+  for (let i = 0; i < 5; i++) {
+    await rows(page).filter({ hasText: 'Stays Here' }).getByTestId('row-call').click();
+    await key(page, '2');
+  }
+  expect(await rowNames(page)).toEqual(['Stays Here']);
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Pitched');
+  await expect(rows(page).nth(0).getByTestId('lead-calls')).toHaveText('5');
+
+  // The session does not dial the lead on hold.
+  await key(page, 'p');
+  await expect(toastText(page)).toContainText('Nothing left to call');
+  await page.getByTestId('filter').selectOption('hold');
+  expect(await rowNames(page)).toEqual(['Rests Soon']);
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText('No Answer, on hold until 20');
+  await expect(rows(page).nth(0).getByTestId('row-call')).toHaveCount(0);
 });

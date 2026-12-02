@@ -10,16 +10,17 @@ export interface SheetSpec {
   rows: Cell[][];
 }
 
+// Same column order as the team's CRM sheet, followed by the call results.
 export const EXPORT_COLS = [
-  'Name', 'Company', 'Job Title', 'Country', 'Mobile', 'Dialed Number', 'Status', 'Retry Pending',
-  'Calls', 'Notes', 'Last Called', 'Time on Calls (min)', 'Call Log',
+  'Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'Dialed Number',
+  'Status', 'Retry Pending', 'Calls', 'Notes', 'Last Called', 'On Hold Until', 'Time on Calls (min)', 'Call Log',
 ];
-export const EXPORT_WIDTHS = [22, 26, 24, 16, 20, 18, 16, 13, 8, 40, 17, 18, 60];
+export const EXPORT_WIDTHS = [18, 20, 16, 26, 24, 22, 20, 20, 28, 18, 16, 13, 8, 40, 17, 17, 18, 60];
 
 export const CALL_LOG_COLS = [
-  'Called At', 'Name', 'Company', 'Job Title', 'Country', 'Dialed Number', 'Status', 'Duration (sec)', 'Note', 'Rep',
+  'Called At', 'Name', 'Company', 'Job Title', 'Industry', 'Country', 'Dialed Number', 'Status', 'Duration (sec)', 'Note', 'Rep',
 ];
-export const CALL_LOG_WIDTHS = [17, 22, 26, 24, 16, 18, 16, 14, 50, 16];
+export const CALL_LOG_WIDTHS = [17, 22, 26, 24, 20, 16, 18, 16, 14, 50, 16];
 
 const p2 = (n: number) => String(n).padStart(2, '0');
 
@@ -45,17 +46,22 @@ export function groupRecords(records: CallRecord[]): Map<string, CallRecord[]> {
 export function exportRows(leads: Lead[], records: CallRecord[]): Cell[][] {
   const byLead = groupRecords(records);
   return leads.map((l) => [
-    l.name,
+    l.timezone,
+    l.industry,
+    l.country,
     l.company,
     l.title,
-    l.country,
+    l.name,
     l.mobileRaw,
+    l.workRaw,
+    l.email,
     l.number,
     settledStatus(l), // a lead mid-call exports its previous status
     l.pendingRetry ? 'Yes' : 'No',
     l.attempts || 0,
     l.notes,
     fmtStamp(l.lastCalledAt),
+    fmtStamp(l.holdUntil),
     Math.round((l.totalCallSeconds || 0) / 6) / 10,
     (byLead.get(l.id) || [])
       .map((h) => `${fmtStamp(h.endedAt)} ${h.status}${h.note ? ' (' + h.note + ')' : ''}`)
@@ -75,6 +81,7 @@ export function callLogRows(leads: Lead[], records: CallRecord[]): Cell[][] {
         l?.name || '',
         l?.company || '',
         l?.title || '',
+        l?.industry || '',
         l?.country || '',
         l?.number || '',
         r.status,
