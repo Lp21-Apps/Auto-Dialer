@@ -8,7 +8,7 @@ import { fmtDur, ordinal } from '../../src/shared/format';
 const at = (h: number, m: number) => new Date(2026, 11, 2, h, m).getTime();
 const lead = (p: Partial<Lead>): Lead => ({
   id: 'x', listId: 'L', position: 1, name: '', company: '', title: '', country: '', timezone: '', industry: '', mobileRaw: '', workRaw: '', email: '', number: '', numberWarning: '',
-  status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, notes: '', lastCalledAt: null, holdUntil: null, totalCallSeconds: 0, createdAt: 0, ...p,
+  status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, notes: '', lastCalledAt: null, holdUntil: null, callbackAt: null, totalCallSeconds: 0, createdAt: 0, ...p,
 });
 const rec = (p: Partial<CallRecord>): CallRecord => ({
   id: 'r', leadId: 'x', listId: 'L', startedAt: 0, endedAt: 0, durationSec: 0, status: 'Pitched', note: '', source: 'uri', ...p,
@@ -27,13 +27,13 @@ const records: CallRecord[] = [
 
 describe('export rows', () => {
   it('has the columns in the agreed order', () => {
-    expect(EXPORT_COLS).toEqual(['Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'Dialed Number', 'Status', 'Retry Pending', 'Calls', 'Notes', 'Last Called', 'On Hold Until', 'Time on Calls (min)', 'Call Log']);
+    expect(EXPORT_COLS).toEqual(['Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'Dialed Number', 'Status', 'Retry Pending', 'Calls', 'Notes', 'Last Called', 'On Hold Until', 'Next Call', 'Time on Calls (min)', 'Call Log']);
   });
   it('builds one row per lead', () => {
     const rows = exportRows(leads, records);
     expect(rows[0]).toEqual([
       '+1', 'Logistics', 'Bulgaria', 'Balkan Freight', 'Head of Procurement', 'Elena Petrova', '+359 88 412 7730', '+359 2 555 0100', 'elena@example.com', '+359884127730', 'Pitched', 'No', 2,
-      'Wants agenda by email', '2026-12-02 11:02', '', 1.6, '2026-12-02 10:14 No Answer; 2026-12-02 11:02 Pitched (Wants agenda by email)',
+      'Wants agenda by email', '2026-12-02 11:02', '', '', 1.6, '2026-12-02 10:14 No Answer; 2026-12-02 11:02 Pitched (Wants agenda by email)',
     ]);
     expect(rows[1].slice(10, 13)).toEqual(['No Answer', 'Yes', 1]);
   });

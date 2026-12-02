@@ -76,4 +76,6 @@ added (`win.certificateFile` or Azure Trusted Signing in `electron-builder.yml`)
 - After 5 calls without a pitch a lead is on hold for 14 days (`holdUntil`), then returns to Queued. Pitched is exempt.
   The default for "calls per lead" is now 5.
 - A list holds up to 9,999 leads, and the table only draws the rows on screen.
+- Callback scheduling: `callbackAt` on the lead, asked for when Callback is tagged. A due callback is picked before
+  Queued leads. Database schema version 3.
 - A call log export (one row per call) and the rep name on each call record.

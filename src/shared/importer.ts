@@ -23,6 +23,7 @@ export type FieldKey =
   | 'retry'
   | 'lastCalled'
   | 'holdUntil'
+  | 'nextCall'
   | 'minutes';
 
 export const FIELDS: [FieldKey, string][] = [
@@ -45,6 +46,7 @@ export const FIELDS: [FieldKey, string][] = [
   ['retry', 'Retry Pending'],
   ['lastCalled', 'Last Called'],
   ['holdUntil', 'On Hold Until'],
+  ['nextCall', 'Next Call'],
   ['minutes', 'Time on Calls (min)'],
 ];
 
@@ -70,6 +72,7 @@ const FIELD_ALIASES: Record<Exclude<FieldKey, 'ignore'>, string[]> = {
   retry: ['retry pending', 'retry'],
   lastCalled: ['last called'],
   holdUntil: ['on hold until', 'hold until'],
+  nextCall: ['next call', 'callback at', 'call back at', 'callback time'],
   minutes: ['time on calls min', 'time on calls'],
 };
 const ALIAS_INDEX = new Map<string, FieldKey>();
@@ -162,6 +165,7 @@ export interface LeadFields {
   retry?: string;
   lastCalled?: string;
   holdUntil?: string;
+  nextCall?: string;
   minutes?: string;
 }
 
@@ -202,6 +206,7 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
     notes: (f.notes || '').trim(),
     lastCalledAt: parseStamp(f.lastCalled),
     holdUntil: status === 'Queued' ? null : parseStamp(f.holdUntil),
+    callbackAt: statusDef(status)?.schedules ? parseStamp(f.nextCall) : null,
     totalCallSeconds: Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes * 60) : 0,
     createdAt: Date.now(),
   };

@@ -48,15 +48,15 @@ describe('database', () => {
     const { leads, records } = store.loadList('L1');
     expect(leads[0]).toMatchObject({
       name: 'Elena Petrova', company: 'Balkan Freight', number: '+359884127730', status: 'Pitched', attempts: 2, notes: 'Wants agenda',
-      lastCalledAt: 5000, totalCallSeconds: 95, timezone: '', industry: '', workRaw: '', email: '', holdUntil: null,
+      lastCalledAt: 5000, totalCallSeconds: 95, timezone: '', industry: '', workRaw: '', email: '', holdUntil: null, callbackAt: null,
     });
     // A lead that was mid-call when the app closed goes back to its previous status.
     expect(leads[1]).toMatchObject({ name: 'Marko', status: 'No Answer', prevStatus: null, pendingRetry: true });
     expect(records).toMatchObject([{ id: 'r1', leadId: 'a', status: 'Pitched', durationSec: 75, userName: 'Filip' }]);
 
     // The new fields can be saved and read back.
-    store.saveLeads([{ ...leads[0], timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', holdUntil: 9000 }]);
-    expect(store.loadList('L1').leads[0]).toMatchObject({ timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', holdUntil: 9000 });
+    store.saveLeads([{ ...leads[0], timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', holdUntil: 9000, callbackAt: 12000 }]);
+    expect(store.loadList('L1').leads[0]).toMatchObject({ timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', holdUntil: 9000, callbackAt: 12000 });
     store.close();
 
     // Opening it again does not run the upgrade twice.
@@ -86,5 +86,27 @@ describe('database', () => {
     db.exec('CREATE TABLE something (id TEXT)');
     db.close();
     expect(() => assertDialerDatabase(file)).toThrow('not an Auto-Next Dialer backup');
+  });
+});
+
+describe('database upgrade from 1.1 and 1.2', () => {
+  it('adds the callback time to a version 2 database', () => {
+    const file = tmpDb();
+    createV1(file);
+    const db = new Database(file);
+    db.exec(`ALTER TABLE leads ADD COLUMN timezone TEXT NOT NULL DEFAULT '';
+             ALTER TABLE leads ADD COLUMN industry TEXT NOT NULL DEFAULT '';
+             ALTER TABLE leads ADD COLUMN work_raw TEXT NOT NULL DEFAULT '';
+             ALTER TABLE leads ADD COLUMN email TEXT NOT NULL DEFAULT '';
+             ALTER TABLE leads ADD COLUMN hold_until INTEGER;
+             UPDATE leads SET industry = 'Logistics', hold_until = 7777 WHERE id = 'a';
+             PRAGMA user_version = 2;`);
+    db.close();
+    const store = new Store(file);
+    const { leads } = store.loadList('L1');
+    expect(leads[0]).toMatchObject({ name: 'Elena Petrova', industry: 'Logistics', holdUntil: 7777, callbackAt: null });
+    store.saveLeads([{ ...leads[0], status: 'Callback', callbackAt: 99000 }]);
+    expect(store.loadList('L1').leads[0]).toMatchObject({ status: 'Callback', callbackAt: 99000 });
+    store.close();
   });
 });

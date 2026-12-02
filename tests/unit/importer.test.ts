@@ -114,12 +114,13 @@ describe('CRM sheet layout', () => {
     expect(g.hasHeader).toBe(true);
     expect(g.map).toEqual([
       'timezone', 'industry', 'country', 'company', 'title', 'name', 'mobile', 'work', 'email', 'ignore', 'notes',
-      'ignore', 'ignore', 'ignore', 'ignore', 'ignore', 'ignore', 'ignore',
+      'ignore', 'nextCall', 'ignore', 'ignore', 'ignore', 'ignore', 'ignore',
     ]);
     expect(r.added).toBe(2);
     expect(r.leads[0]).toMatchObject({
       timezone: '+1', industry: 'Logistics', country: 'Bulgaria', company: 'Balkan Freight Group', title: 'Head of Procurement',
       name: 'Elena Petrova', number: '+359884127730', workRaw: '+359 2 555 0100', email: 'elena@example.com', notes: 'Met at the Sofia expo', status: 'Queued',
+      callbackAt: null, // the sheet's Next Call date is only used for a lead that is a Callback
     });
     expect(r.leads[1]).toMatchObject({ timezone: '-6', industry: 'Retail', name: 'John Smith', number: '+14155552671' });
   });

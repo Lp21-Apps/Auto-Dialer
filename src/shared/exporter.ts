@@ -13,9 +13,9 @@ export interface SheetSpec {
 // Same column order as the team's CRM sheet, followed by the call results.
 export const EXPORT_COLS = [
   'Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'Dialed Number',
-  'Status', 'Retry Pending', 'Calls', 'Notes', 'Last Called', 'On Hold Until', 'Time on Calls (min)', 'Call Log',
+  'Status', 'Retry Pending', 'Calls', 'Notes', 'Last Called', 'On Hold Until', 'Next Call', 'Time on Calls (min)', 'Call Log',
 ];
-export const EXPORT_WIDTHS = [18, 20, 16, 26, 24, 22, 20, 20, 28, 18, 16, 13, 8, 40, 17, 17, 18, 60];
+export const EXPORT_WIDTHS = [18, 20, 16, 26, 24, 22, 20, 20, 28, 18, 16, 13, 8, 40, 17, 17, 17, 18, 60];
 
 export const CALL_LOG_COLS = [
   'Called At', 'Name', 'Company', 'Job Title', 'Industry', 'Country', 'Dialed Number', 'Status', 'Duration (sec)', 'Note', 'Rep',
@@ -62,6 +62,7 @@ export function exportRows(leads: Lead[], records: CallRecord[]): Cell[][] {
     l.notes,
     fmtStamp(l.lastCalledAt),
     fmtStamp(l.holdUntil),
+    fmtStamp(l.callbackAt),
     Math.round((l.totalCallSeconds || 0) / 6) / 10,
     (byLead.get(l.id) || [])
       .map((h) => `${fmtStamp(h.endedAt)} ${h.status}${h.note ? ' (' + h.note + ')' : ''}`)

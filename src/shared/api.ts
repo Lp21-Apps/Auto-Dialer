@@ -60,6 +60,8 @@ export interface Api {
   /** Tell the main process whether a dialed call has no status yet (it warns before closing). */
   setCallInProgress(inProgress: boolean): void;
   openDefaultApps(): Promise<void>;
+  /** Show a Windows notification (a callback is due). */
+  notify(title: string, body: string): void;
   /** Press the Linkus hang-up shortcut (Windows SendKeys notation, e.g. "^+f"). */
   hangup(sendKeys: string, focusLinkus: boolean): Promise<void>;
 

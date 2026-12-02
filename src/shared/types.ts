@@ -40,6 +40,8 @@ export interface Lead {
   lastCalledAt: number | null;
   /** After 5 calls without a pitch the lead rests until this time. Null when it is not on hold. */
   holdUntil: number | null;
+  /** When to call a Callback lead again. Null when no time was agreed. */
+  callbackAt: number | null;
   totalCallSeconds: number;
   createdAt: number;
 }

@@ -262,3 +262,9 @@ table.leads td.st .pill{white-space:normal;line-height:1.25}
 .tableWrap::-webkit-scrollbar-thumb{background:var(--muted);border-radius:8px;border:3px solid var(--soft)}
 .tableWrap::-webkit-scrollbar-thumb:hover{background:var(--accent)}
 .tableWrap::-webkit-scrollbar-corner{background:var(--soft)}
+.cbQuick{display:flex;gap:6px;flex-wrap:wrap}
+.cbQuick button{padding:5px 10px;font-size:12px}
+.tag.cbTag{background:var(--cb-bg);color:var(--cb);margin-left:8px}
+.pill.due{outline:2px solid var(--cb);outline-offset:1px;font-weight:700}
+.dueChip{margin-left:10px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:var(--cb-bg);color:var(--cb);border-color:var(--cb)}
+input[type=date],input[type=time]{color-scheme:light dark}

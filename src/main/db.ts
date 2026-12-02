@@ -7,7 +7,7 @@ import {
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS leads (
   notes TEXT NOT NULL DEFAULT '',
   last_called_at INTEGER,
   hold_until INTEGER,
+  callback_at INTEGER,
   total_call_seconds INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
@@ -66,7 +67,7 @@ interface LeadRow {
   id: string; list_id: string; position: number; name: string; company: string; title: string; country: string;
   timezone: string; industry: string; work_raw: string; email: string;
   mobile_raw: string; number: string; number_warning: string; status: string; prev_status: string | null;
-  pending_retry: number; attempts: number; notes: string; last_called_at: number | null; hold_until: number | null; total_call_seconds: number; created_at: number;
+  pending_retry: number; attempts: number; notes: string; last_called_at: number | null; hold_until: number | null; callback_at: number | null; total_call_seconds: number; created_at: number;
 }
 interface RecordRow {
   id: string; lead_id: string; list_id: string; started_at: number; ended_at: number; duration_sec: number;
@@ -78,13 +79,13 @@ const toLead = (r: LeadRow): Lead => ({
   timezone: r.timezone || '', industry: r.industry || '', workRaw: r.work_raw || '', email: r.email || '',
   mobileRaw: r.mobile_raw, number: r.number, numberWarning: r.number_warning, status: r.status as StatusKey,
   prevStatus: (r.prev_status as StatusKey | null) || null, pendingRetry: !!r.pending_retry, attempts: r.attempts, notes: r.notes,
-  lastCalledAt: r.last_called_at || null, holdUntil: r.hold_until || null, totalCallSeconds: r.total_call_seconds, createdAt: r.created_at,
+  lastCalledAt: r.last_called_at || null, holdUntil: r.hold_until || null, callbackAt: r.callback_at || null, totalCallSeconds: r.total_call_seconds, createdAt: r.created_at,
 });
 const fromLead = (l: Lead) => ({
   id: l.id, list_id: l.listId, position: l.position, name: l.name, company: l.company, title: l.title, country: l.country,
   timezone: l.timezone || '', industry: l.industry || '', work_raw: l.workRaw || '', email: l.email || '',
   mobile_raw: l.mobileRaw, number: l.number, number_warning: l.numberWarning, status: l.status, prev_status: l.prevStatus,
-  pending_retry: l.pendingRetry ? 1 : 0, attempts: l.attempts, notes: l.notes, last_called_at: l.lastCalledAt, hold_until: l.holdUntil ?? null,
+  pending_retry: l.pendingRetry ? 1 : 0, attempts: l.attempts, notes: l.notes, last_called_at: l.lastCalledAt, hold_until: l.holdUntil ?? null, callback_at: l.callbackAt ?? null,
   total_call_seconds: l.totalCallSeconds, created_at: l.createdAt,
 });
 const toRecord = (r: RecordRow): CallRecord => ({
@@ -132,15 +133,21 @@ export class Store {
     if (v > SCHEMA_VERSION) throw new Error('This data was created by a newer version of Auto-Next Dialer. Please update the app.');
     if (v < 1) {
       this.db.exec(SCHEMA); // a new database gets the latest schema in one go
-    } else if (v < 2) {
-      // 1.1: Timezone, Industry, Work Number and Email columns from the CRM sheet.
-      this.db.exec(`ALTER TABLE leads ADD COLUMN timezone TEXT NOT NULL DEFAULT '';
-                    ALTER TABLE leads ADD COLUMN industry TEXT NOT NULL DEFAULT '';
-                    ALTER TABLE leads ADD COLUMN work_raw TEXT NOT NULL DEFAULT '';
-                    ALTER TABLE leads ADD COLUMN email TEXT NOT NULL DEFAULT '';
-                    ALTER TABLE leads ADD COLUMN hold_until INTEGER;`);
+    } else {
+      if (v < 2) {
+        // 1.1: Timezone, Industry, Work Number and Email columns from the CRM sheet, and the 2-week hold.
+        this.db.exec(`ALTER TABLE leads ADD COLUMN timezone TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE leads ADD COLUMN industry TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE leads ADD COLUMN work_raw TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE leads ADD COLUMN email TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE leads ADD COLUMN hold_until INTEGER;`);
+      }
+      if (v < 3) {
+        // 1.3: the time agreed for a callback.
+        this.db.exec('ALTER TABLE leads ADD COLUMN callback_at INTEGER;');
+      }
+      // Future schema changes: add "if (v < 4) { ... }" steps here.
     }
-    // Future schema changes: add "else if (v < 3) { ... }" steps here.
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
 
@@ -245,15 +252,15 @@ export class Store {
     if (!leads.length) return;
     const stmt = this.db.prepare(
       `INSERT INTO leads (id, list_id, position, name, company, title, country, timezone, industry, mobile_raw, work_raw, email, number, number_warning, status,
-         prev_status, pending_retry, attempts, notes, last_called_at, hold_until, total_call_seconds, created_at)
+         prev_status, pending_retry, attempts, notes, last_called_at, hold_until, callback_at, total_call_seconds, created_at)
        VALUES (@id, @list_id, @position, @name, @company, @title, @country, @timezone, @industry, @mobile_raw, @work_raw, @email, @number, @number_warning, @status,
-         @prev_status, @pending_retry, @attempts, @notes, @last_called_at, @hold_until, @total_call_seconds, @created_at)
+         @prev_status, @pending_retry, @attempts, @notes, @last_called_at, @hold_until, @callback_at, @total_call_seconds, @created_at)
        ON CONFLICT(id) DO UPDATE SET
          list_id = excluded.list_id, position = excluded.position, name = excluded.name, company = excluded.company,
          title = excluded.title, country = excluded.country, timezone = excluded.timezone, industry = excluded.industry, mobile_raw = excluded.mobile_raw, work_raw = excluded.work_raw, email = excluded.email, number = excluded.number,
          number_warning = excluded.number_warning, status = excluded.status, prev_status = excluded.prev_status,
          pending_retry = excluded.pending_retry, attempts = excluded.attempts, notes = excluded.notes,
-         last_called_at = excluded.last_called_at, hold_until = excluded.hold_until, total_call_seconds = excluded.total_call_seconds`,
+         last_called_at = excluded.last_called_at, hold_until = excluded.hold_until, callback_at = excluded.callback_at, total_call_seconds = excluded.total_call_seconds`,
     );
     this.db.transaction(() => {
       for (const l of leads) stmt.run(fromLead(l));

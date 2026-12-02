@@ -1,5 +1,5 @@
 import { cleanDial, recleanLead } from './phone';
-import { isOnHold, isOpen, statusDef } from './statuses';
+import { isCallbackDue, isOnHold, isOpen, statusDef } from './statuses';
 import { HOLD_AFTER_CALLS, HOLD_DAYS, HOLD_MS, uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
 
 export interface SessionState {
@@ -64,7 +64,15 @@ export interface LeadEdit {
   notes: string;
   status: StatusKey;
   pendingRetry: boolean;
+  /** Only kept for a Callback lead. */
+  callbackAt?: number | null;
 }
+
+const fmtWhen = (t: number): string => {
+  const d = new Date(t);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 
 const MAX_UNDO = 20;
 /** Wait after hanging up before the next number is sent, so the phone app is ready for it. */
@@ -155,7 +163,16 @@ export class SessionEngine {
    */
   pickNext(excludeId?: string | null): Lead | null {
     const L = excludeId ? this.leads.filter((l) => l.id !== excludeId) : this.leads;
-    return L.find((l) => l.status === 'Queued') || L.find((l) => l.pendingRetry) || null;
+    // 0. A callback whose agreed time has come goes first, the most overdue one at the front.
+    const now = this.now();
+    const due = L.filter((l) => isCallbackDue(l, now)).sort((a, b) => a.callbackAt! - b.callbackAt!)[0];
+    return due || L.find((l) => l.status === 'Queued') || L.find((l) => l.pendingRetry) || null;
+  }
+
+  /** Callbacks whose time has come, most overdue first. */
+  dueCallbacks(): Lead[] {
+    const now = this.now();
+    return this.leads.filter((l) => isCallbackDue(l, now)).sort((a, b) => a.callbackAt! - b.callbackAt!);
   }
 
   nextPosition(): number {
@@ -279,7 +296,7 @@ export class SessionEngine {
       this.state.running = false;
       this.state.paused = false;
       if (this.leads.length) {
-        const waiting = excludeId ? this.leads.find((l) => l.id === excludeId && isOpen(l)) : null;
+        const waiting = excludeId ? this.leads.find((l) => l.id === excludeId && isOpen(l, this.now())) : null;
         this.host.toast(
           waiting ? `No other leads to call. ${label(waiting)} is still waiting: press Start to call again.` : 'List complete.',
           waiting ? 5000 : undefined,
@@ -392,7 +409,7 @@ export class SessionEngine {
   }
 
   /** Save the outcome of the current call and move on. Only allowed once the number was dialed. */
-  tag(status: StatusKey): void {
+  tag(status: StatusKey, opts: { callbackAt?: number | null } = {}): void {
     const l = this.current;
     const def = statusDef(status);
     if (!l) {
@@ -441,6 +458,8 @@ export class SessionEngine {
       notes: note ? (l.notes ? l.notes + ' | ' + note : note) : l.notes,
       pendingRetry: retry,
       holdUntil: hold ? now + HOLD_MS : null,
+      // Any result clears an earlier callback time. A new Callback sets the time that was agreed.
+      callbackAt: def.schedules ? opts.callbackAt ?? null : null,
       ...(retry ? { position: this.nextPosition() } : {}),
     })!;
     this.records = [...this.records, record];
@@ -454,7 +473,7 @@ export class SessionEngine {
     this.host.saveLeads([tagged]);
     this.host.addRecord(record);
     this.host.tagged?.();
-    this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : hold ? ` (${HOLD_AFTER_CALLS} calls: on hold for ${HOLD_DAYS} days)` : def.removes ? ' (removed from the list)' : ''}`, hold ? 5000 : undefined);
+    this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : hold ? ` (${HOLD_AFTER_CALLS} calls: on hold for ${HOLD_DAYS} days)` : def.removes ? ' (removed from the list)' : tagged.callbackAt ? ` (call back ${fmtWhen(tagged.callbackAt)})` : ''}`, hold ? 5000 : undefined);
     const advance = () => {
       this.advanceTimer = null;
       if (this.state.running && !this.state.paused && !this.current) this.goNext(tagged.id);
@@ -515,6 +534,7 @@ export class SessionEngine {
       notes: u.lead.notes,
       lastCalledAt: u.lead.lastCalledAt,
       holdUntil: u.lead.holdUntil,
+      callbackAt: u.lead.callbackAt,
       totalCallSeconds: u.lead.totalCallSeconds,
       position: u.lead.position,
     })!;
@@ -581,6 +601,7 @@ export class SessionEngine {
       status,
       // Changing the status by hand ends a hold (for example back to Queued, or to Pitched).
       holdUntil: status !== l.status || statusDef(status)?.noHold ? null : l.holdUntil,
+      callbackAt: statusDef(status)?.schedules || calling ? (edit.callbackAt === undefined ? l.callbackAt : edit.callbackAt) : null,
       pendingRetry: edit.pendingRetry && (calling || !!statusDef(status)?.retryable),
     })!;
     this.host.saveLeads([next]);
@@ -627,7 +648,7 @@ export class SessionEngine {
     this.undoStack = [];
     this.state.undoDepth = 0;
     this.leads = this.leads.map((l) => ({
-      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, lastCalledAt: null, holdUntil: null, totalCallSeconds: 0,
+      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, lastCalledAt: null, holdUntil: null, callbackAt: null, totalCallSeconds: 0,
     }));
     this.records = [];
     this.host.saveLeads(this.leads);
