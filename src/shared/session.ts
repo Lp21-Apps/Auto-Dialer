@@ -1,4 +1,5 @@
 import { cleanDial, recleanLead } from './phone';
+import { inCallingHours, nextOpening } from './hours';
 import { isCallbackDue, isOnHold, isOpen, statusDef } from './statuses';
 import { HOLD_AFTER_CALLS, HOLD_DAYS, HOLD_MS, uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
 
@@ -75,6 +76,15 @@ const fmtWhen = (t: number): string => {
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** "3 leads are outside calling hours right now. The next one opens at 15:00." */
+export function outsideHoursText(h: { count: number; opensAt: number | null }): string {
+  const d = h.opensAt ? new Date(h.opensAt) : null;
+  const p = (n: number) => String(n).padStart(2, '0');
+  const sameDay = d && new Date().toDateString() === d.toDateString();
+  const when = d ? ` The next one opens at ${p(d.getHours())}:${p(d.getMinutes())}${sameDay ? '' : ` on ${d.toLocaleDateString(undefined, { weekday: 'long' })}`} (your time).` : '';
+  return `${h.count} lead${h.count === 1 ? ' is' : 's are'} outside calling hours right now.${when}`;
+}
 const MAX_UNDO = 20;
 /** Wait after hanging up before the next number is sent, so the phone app is ready for it. */
 export const HANGUP_WAIT_MS = 800;
@@ -167,7 +177,30 @@ export class SessionEngine {
     // 0. A callback whose agreed time has come goes first, the most overdue one at the front.
     const now = this.now();
     const due = L.filter((l) => isCallbackDue(l, now)).sort((a, b) => a.callbackAt! - b.callbackAt!)[0];
-    return due || L.find((l) => l.status === 'Queued') || L.find((l) => l.pendingRetry) || null;
+    // 1 and 2. Queued leads, then retries, but only those whose own local time is inside calling hours.
+    const s = this.host.settings();
+    const ok = (l: Lead) => inCallingHours(l.timezone, s, now);
+    return due || L.find((l) => l.status === 'Queued' && ok(l)) || L.find((l) => l.pendingRetry && ok(l)) || null;
+  }
+
+  /**
+   * Leads that are still to be called but are outside calling hours right now, and when the first of them opens
+   * (in the rep's time).
+   */
+  waitingForHours(excludeId?: string | null): { count: number; opensAt: number | null } {
+    const s = this.host.settings();
+    if (!s.callingHours) return { count: 0, opensAt: null };
+    const now = this.now();
+    let count = 0;
+    let opensAt: number | null = null;
+    for (const l of this.leads) {
+      if (l.id === excludeId || !(l.status === 'Queued' || l.pendingRetry) || l.holdUntil != null) continue;
+      const t = nextOpening(l.timezone, s, now);
+      if (t == null) continue;
+      count++;
+      if (opensAt == null || t < opensAt) opensAt = t;
+    }
+    return { count, opensAt };
   }
 
   /** Callbacks whose time has come, most overdue first. */
@@ -298,9 +331,14 @@ export class SessionEngine {
       this.state.paused = false;
       if (this.leads.length) {
         const waiting = excludeId ? this.leads.find((l) => l.id === excludeId && isOpen(l, this.now())) : null;
+        const hours = this.waitingForHours(excludeId);
         this.host.toast(
-          waiting ? `No other leads to call. ${label(waiting)} is still waiting: press Start to call again.` : 'List complete.',
-          waiting ? 5000 : undefined,
+          hours.count
+            ? outsideHoursText(hours)
+            : waiting
+              ? `No other leads to call. ${label(waiting)} is still waiting: press Start to call again.`
+              : 'List complete.',
+          hours.count || waiting ? 6000 : undefined,
         );
       }
       this.host.changed();
@@ -332,7 +370,8 @@ export class SessionEngine {
     }
     if (!this.pickNext()) {
       this.state.running = false;
-      this.host.toast('Nothing left to call. Use List options to re-queue leads.');
+      const hours = this.waitingForHours();
+      this.host.toast(hours.count ? outsideHoursText(hours) : 'Nothing left to call. Use List options to re-queue leads.', hours.count ? 6000 : undefined);
       this.host.changed();
       return;
     }

@@ -6,7 +6,8 @@ import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type L
 import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
-import { statusDef } from '../../shared/statuses';
+import { inCallingHours, leadTime } from '../../shared/hours';
+import { isCallbackDue, statusDef } from '../../shared/statuses';
 import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
 /* ---------- UI state --------------------------------------------------------- */
@@ -249,6 +250,17 @@ function checkCallbacks(firstRun = false): void {
 }
 
 export async function callLead(id: string): Promise<void> {
+  const target = engine.leads.find((l) => l.id === id);
+  const s = get().settings;
+  // A manual call outside the lead's calling hours is allowed, but the rep is told what time it is there.
+  if (target && !isCallbackDue(target) && !inCallingHours(target.timezone, s) && engine.current?.id !== id) {
+    const ok = await confirmBox(
+      'Outside calling hours',
+      `It is ${leadTime(target.timezone)} for ${leadName(id)} right now, outside the calling hours (${s.callFrom} to ${s.callTo}${s.skipWeekends ? ', weekdays' : ''}). Call anyway?`,
+      'Call anyway',
+    );
+    if (!ok) return;
+  }
   const c = engine.current;
   if (c && c.id !== id && engine.state.dialed) {
     const ok = await confirmBox(

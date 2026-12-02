@@ -74,6 +74,11 @@ Shortcuts only work while the app window is in front.
   reminder in the app and as a Windows notification. "No set time" (or "No follow-up") just marks the lead. A pitched lead that does not answer a later call (No Answer or
   Voicemail) stays Pitched, and the app asks for a new follow-up time. The export has the time in a
   **Next Call** column.
+- **Calling hours.** Turn this on in Settings to only dial a lead during calling hours in the lead's own time (for
+  example 09:00 to 17:00, weekdays). The lead's time comes from the "Timezone vs Skopje" column: `+1` is one hour ahead
+  of you, `-6` six hours behind, empty means the same time as you. Leads outside their hours are skipped and picked up
+  when their hours open. Scheduled callbacks and follow-ups are always called at the agreed time, and Call on a row
+  still works after a warning.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang
   that up, tag the call again, then press Resume.

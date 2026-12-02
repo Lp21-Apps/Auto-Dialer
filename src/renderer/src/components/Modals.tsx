@@ -506,6 +506,25 @@ function SettingsModal() {
             Linkus to the front first (turn this on if End call does nothing)
           </label>
         </div>
+        <label>Calling hours</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-hours" checked={st.callingHours} onChange={(e) => up({ callingHours: e.target.checked })} /> Only dial a lead
+            during calling hours in the lead's own time
+          </label>
+          <div className="row small" style={{ marginTop: 6 }}>
+            From <input data-testid="set-hours-from" style={{ width: 70, textAlign: 'center' }} value={st.callFrom} onChange={(e) => up({ callFrom: e.target.value })} />
+            to <input data-testid="set-hours-to" style={{ width: 70, textAlign: 'center' }} value={st.callTo} onChange={(e) => up({ callTo: e.target.value })} />
+            <label className="check">
+              <input type="checkbox" data-testid="set-hours-weekend" checked={st.skipWeekends} onChange={(e) => up({ skipWeekends: e.target.checked })} /> Not on Saturday and Sunday
+            </label>
+          </div>
+          <div className="small muted" style={{ marginTop: 3 }}>
+            Uses the "Timezone vs Skopje" column: +1 means the lead is one hour ahead of you, -6 six hours behind. An empty cell
+            means the same time as you. Leads outside their hours are skipped and come back when their hours open. Callbacks and
+            follow-ups you scheduled are always called at the agreed time.
+          </div>
+        </div>
         <label htmlFor="s_delay">Pause before next dial</label>
         <div>
           <select id="s_delay" data-testid="set-delay" value={st.dialDelaySec} onChange={(e) => up({ dialDelaySec: +e.target.value })}>
@@ -593,6 +612,7 @@ function HelpModal() {
           <li><b>Pitched</b> asks when to follow up. The lead stays in the list as Pitched and comes to the front of the queue at that time. Choose &quot;No follow-up&quot; to just mark it. A pitched lead that does not answer a later call (No Answer or Voicemail) stays Pitched, and the app asks for a new follow-up time.</li>
           <li><b>Callback</b> is for a lead who is not fully pitched yet and asks to be called later, for example in 2 hours. It asks when to call back. When that time comes the lead goes to the front of the queue and you get a reminder, also as a Windows notification. Choose &quot;No set time&quot; to just mark the lead: then it is not called again by the dialer.</li>
           <li><b>End call</b> (key H) hangs up in Linkus by pressing its hang-up hotkey for you (Ctrl+Shift+F unless you changed it in Settings). The lead still needs a result. In Settings you can also have the app hang up by itself whenever you tap a result.</li>
+          <li><b>Calling hours</b> (Settings): when on, the dialer only calls a lead while it is inside calling hours in the lead's own time, worked out from the Timezone vs Skopje column. Leads outside their hours are skipped for now and the list shows their local time. Pressing Call on a row still works after a warning.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
