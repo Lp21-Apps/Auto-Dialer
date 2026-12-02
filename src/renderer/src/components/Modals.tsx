@@ -16,13 +16,12 @@ export function Modal({ title, size, onClose, footer, children, testId }: {
   title: string; size?: 'narrow' | 'wide'; onClose: () => void; footer: ReactNode; children: ReactNode; testId?: string;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  // Put the cursor in the first field as soon as the dialog opens. This must not be delayed with a timer:
+  // a late timer would pull the cursor out of whatever field is being typed in by then.
   useEffect(() => {
-    const t = setTimeout(() => {
-      const first = bodyRef.current?.querySelector<HTMLElement>('[data-autofocus], textarea, input, select');
-      first?.focus();
-      if (first instanceof HTMLInputElement && first.type === 'text') first.select();
-    }, 30);
-    return () => clearTimeout(t);
+    const first = bodyRef.current?.querySelector<HTMLElement>('[data-autofocus], textarea, input, select');
+    first?.focus();
+    if (first instanceof HTMLInputElement && first.type === 'text') first.select();
   }, []);
   return (
     <div className="modalBack" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -161,7 +160,7 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
           <input type="checkbox" data-testid="import-header" checked={hasHeader} onChange={(e) => setHasHeader(e.target.checked)} /> First row is a header
         </label>
         <label className="check">
-          <input type="checkbox" data-testid="import-skipdup" checked={skipDup} onChange={(e) => setSkipDup(e.target.checked)} /> Skip numbers already in this list
+          <input type="checkbox" data-testid="import-skipdup" checked={skipDup} onChange={(e) => setSkipDup(e.target.checked)} /> Update leads already in this list instead of adding them again
         </label>
       </div>
       {parsed.length > 0 && (
@@ -457,6 +456,7 @@ function HelpModal() {
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
           <li>Your lists are saved on this computer. Use Export to share results, and Settings &gt; Backup to copy everything to another computer.</li>
+          <li>Importing again updates leads that are already in the list. The same person is recognised by name with company and country, then by email, mobile and work number, so a changed phone number in the CRM reaches the list. Timezone, industry, country, company, job title, name, numbers and email are refreshed and new notes are added. Their status and call count are not touched.</li>
           <li>An exported file can be imported back in later. Statuses, calls and notes come with it.</li>
         </ul>
       </div>

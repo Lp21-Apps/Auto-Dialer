@@ -542,6 +542,23 @@ export class SessionEngine {
     this.host.changed();
   }
 
+  /** Replace leads that changed outside the engine (an import that updated their details). */
+  replaceLeads(updated: Lead[]): void {
+    if (!updated.length) return;
+    const byId = new Map(updated.map((l) => [l.id, l]));
+    const saved: Lead[] = [];
+    this.leads = this.leads.map((l) => {
+      const u = byId.get(l.id);
+      if (!u) return l;
+      // A lead that is being called right now keeps its call state: only the details come from the import.
+      const next: Lead = l.status === 'Calling' ? { ...u, status: l.status, prevStatus: l.prevStatus, position: l.position } : { ...u, position: l.position };
+      saved.push(next);
+      return next;
+    });
+    this.host.saveLeads(saved);
+    this.host.changed();
+  }
+
   updateLead(id: string, edit: LeadEdit): void {
     const l = this.leads.find((x) => x.id === id);
     if (!l) return;

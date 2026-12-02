@@ -219,6 +219,11 @@ export interface BuildOptions {
   defaultCountry?: string;
   /** How many more leads the list can take. Rows beyond that are left out. */
   room?: number;
+  /**
+   * The leads already in the list. When given (and skipDuplicates is on), a row whose number is already in the list
+   * updates that lead's details instead of being skipped.
+   */
+  existingLeads?: Lead[];
 }
 
 export interface BuildResult {
@@ -228,12 +233,135 @@ export interface BuildResult {
   noNumber: number;
   /** Rows left out because the list is full. */
   overLimit: number;
+  /** Leads already in the list whose details changed. Save these. */
+  updates: Lead[];
+  updated: number;
+  /** Rows that matched a lead already in the list and had nothing new. */
+  unchanged: number;
+}
+
+const DETAIL_KEYS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'email', 'mobileRaw', 'workRaw'] as const;
+
+/**
+ * Bring a lead that is already in the list up to date with a row from a new import.
+ * Only details are taken over (and only non-empty ones): the status, calls, hold and history stay as they are,
+ * except that a Wrong Number lead with a new number is queued again.
+ * A note from the import is added when the lead does not have it yet. Returns null when nothing changed.
+ */
+export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = ''): Lead | null {
+  const next: Lead = { ...existing };
+  let changed = false;
+  for (const k of DETAIL_KEYS) {
+    if (incoming[k] && incoming[k] !== existing[k]) {
+      next[k] = incoming[k];
+      changed = true;
+    }
+  }
+  if (incoming.notes && !existing.notes.includes(incoming.notes)) {
+    next.notes = existing.notes ? existing.notes + ' | ' + incoming.notes : incoming.notes;
+    changed = true;
+  }
+  if (!changed) return null;
+  const dial = cleanDial(next.mobileRaw, next.workRaw, next.country, defaultCountry);
+  if (dial.number && (dial.number.startsWith('+') || !existing.number.startsWith('+'))) {
+    next.number = dial.number;
+    next.numberWarning = dial.warning;
+  }
+  // A lead that was removed as Wrong Number gets a fresh start when the CRM brings a new number for it.
+  if (next.number !== existing.number && existing.status === 'Wrong Number') {
+    next.status = 'Queued';
+    next.pendingRetry = false;
+    next.holdUntil = null;
+  }
+  return next;
+}
+
+/** Words of a name, for telling "the same person" from "a colleague on the same switchboard number". */
+const nameWords = (name: string): string[] => normKey(name).split(' ').filter(Boolean);
+
+/**
+ * Two names can be the same person when one is missing, or when every word of the shorter name is in the longer one
+ * ("Elena Petrova" and "Elena Petrova-Georgieva"). Sharing just a first name is not enough.
+ */
+function namesCompatible(a: string, b: string): boolean {
+  const wa = nameWords(a);
+  const wb = nameWords(b);
+  if (!wa.length || !wb.length) return true;
+  const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+  return short.every((w) => long.includes(w));
+}
+
+/**
+ * Finds the lead a new row belongs to. Tried in this order:
+ *   1. the same Name, Company and Country (so a changed number still finds the person)
+ *   2. the same Email
+ *   3. the same Mobile
+ *   4. the same Work Number
+ * A mobile is personal, so it always counts. An email or work number can be shared (info@..., a switchboard),
+ * so those only count when the names do not clearly belong to different people.
+ */
+class LeadIndex {
+  private byPerson = new Map<string, Lead>();
+  private byEmail = new Map<string, Lead[]>();
+  private byMobile = new Map<string, Lead>();
+  private byWork = new Map<string, Lead[]>();
+
+  constructor(private defaultCountry: string) {}
+
+  private personKey(l: Lead): string {
+    const name = normKey(l.name);
+    return name ? `${name}|${normKey(l.company)}|${countryCode(l.country) || normKey(l.country)}` : '';
+  }
+  private mobile(l: Lead): string {
+    return /\d/.test(l.mobileRaw) ? cleanNumber(l.mobileRaw, l.country, this.defaultCountry).number : '';
+  }
+  private work(l: Lead): string {
+    return /\d/.test(l.workRaw) ? cleanNumber(l.workRaw, l.country, this.defaultCountry).number : '';
+  }
+
+  add(l: Lead): void {
+    const pk = this.personKey(l);
+    if (pk && !this.byPerson.has(pk)) this.byPerson.set(pk, l);
+    const email = l.email.trim().toLowerCase();
+    if (email) this.byEmail.set(email, [...(this.byEmail.get(email) || []), l]);
+    const mobile = this.mobile(l);
+    if (mobile && !this.byMobile.has(mobile)) this.byMobile.set(mobile, l);
+    // A lead without a mobile is dialed on its work number, which is in l.number.
+    const work = this.work(l) || (mobile ? '' : l.number);
+    if (work) this.byWork.set(work, [...(this.byWork.get(work) || []), l]);
+  }
+
+  find(l: Lead): Lead | undefined {
+    const pk = this.personKey(l);
+    const person = pk ? this.byPerson.get(pk) : undefined;
+    if (person) return person;
+    const email = l.email.trim().toLowerCase();
+    const sameEmail = email ? (this.byEmail.get(email) || []).find((e) => namesCompatible(e.name, l.name)) : undefined;
+    if (sameEmail) return sameEmail;
+    const mobile = this.mobile(l);
+    const sameMobile = mobile ? this.byMobile.get(mobile) : undefined;
+    if (sameMobile) return sameMobile;
+    const work = this.work(l) || (mobile ? '' : l.number);
+    return work ? (this.byWork.get(work) || []).find((e) => namesCompatible(e.name, l.name)) : undefined;
+  }
 }
 
 /** Turn parsed rows into leads using the chosen column mapping. */
 export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
   const data = o.hasHeader ? rows.slice(1) : rows;
-  const existing = new Set<string>([...o.existingNumbers].filter(Boolean));
+  // Numbers already in the list, for callers that only know the numbers.
+  const knownNumbers = new Set<string>(o.existingLeads ? [] : [...o.existingNumbers].filter(Boolean));
+  const index = new LeadIndex(o.defaultCountry || '');
+  const existingIds = new Set<string>();
+  if (o.skipDuplicates) {
+    for (const e of o.existingLeads || []) {
+      index.add(e);
+      existingIds.add(e.id);
+    }
+  }
+  const updatedById = new Map<string, Lead>();
+  const seenExisting = new Set<string>();
+  let unchanged = 0;
   const leads: Lead[] = [];
   let duplicates = 0;
   let noNumber = 0;
@@ -251,19 +379,36 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
     if (!f.mobile && !f.work) { noNumber++; continue; }
     const l = makeLead(f, o.listId, pos, o.defaultCountry);
     if (!l.number) { noNumber++; continue; }
-    if (o.skipDuplicates && existing.has(l.number)) { duplicates++; continue; }
+    if (o.skipDuplicates) {
+      const match = index.find(l);
+      if (match && existingIds.has(match.id)) {
+        // Already in the list: bring its details up to date. A second row for the same lead is a duplicate.
+        if (seenExisting.has(match.id)) { duplicates++; continue; }
+        seenExisting.add(match.id);
+        const merged = mergeDetails(match, l, o.defaultCountry);
+        if (merged) updatedById.set(match.id, merged);
+        else unchanged++;
+        continue;
+      }
+      if (match || knownNumbers.has(l.number)) { duplicates++; continue; } // same person twice in this import
+    }
     if (leads.length >= room) { overLimit++; continue; }
-    existing.add(l.number);
+    if (o.skipDuplicates) index.add(l);
     leads.push(l);
     pos++;
   }
-  return { leads, added: leads.length, duplicates, noNumber, overLimit };
+  const updates = [...updatedById.values()];
+  return { leads, added: leads.length, duplicates, noNumber, overLimit, updates, updated: updates.length, unchanged };
 }
 
 /** "Added 4 leads, skipped 1 duplicate, 1 without a number." */
-export function importSummary(r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number }): string {
+export function importSummary(
+  r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number; updated?: number; unchanged?: number },
+): string {
   return (
     `Added ${r.added} lead${r.added === 1 ? '' : 's'}` +
+    (r.updated ? `, updated ${r.updated} already in the list` : '') +
+    (r.unchanged ? `, ${r.unchanged} already up to date` : '') +
     (r.duplicates ? `, skipped ${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'}` : '') +
     (r.noNumber ? `, ${r.noNumber} without a number` : '') +
     '.' +
