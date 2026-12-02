@@ -110,6 +110,21 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     await expect.poll(() => sheet.grid[5][col('Status / comment')], { timeout: 10_000 }).toBe('No Answer');
     expect(sheet.grid[5][col('Name')]).toBe('New Person');
     expect(sheet.grid[1][col('Status / comment')]).toBe(''); // the inserted row was not written to
+    // 7. The automatic check: a person added in the sheet arrives without pressing "Get leads".
+    sheet.grid.push(line('Auto Arrived', '0884 777 000'));
+    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('sheet-setup').click();
+    await page.getByTestId('sheets-autopull').selectOption('15');
+    await page.getByTestId('sheets-save').click();
+    expect(await rowNames(page)).not.toContain('Auto Arrived');
+    await page.evaluate(() => (document.querySelector('[data-testid=btn-sheet]') as HTMLElement).click());
+    await page.getByTestId('sheet-setup').click();
+    await page.getByTestId('sheets-pullnow').click(); // waits while this dialog is open
+    await page.getByTestId('sheets-save').click();
+    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('sheet-setup').click();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     expect(errors).toEqual([]);
   } finally {
     await a.close();

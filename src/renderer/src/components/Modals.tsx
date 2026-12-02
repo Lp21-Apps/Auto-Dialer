@@ -3,6 +3,8 @@ import { COUNTRY_NAMES } from '../../../shared/countries';
 import { fmtDur, parseTime } from '../../../shared/format';
 import { parseHotkey } from '../../../shared/hotkey';
 import { FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
+import { bestHours, type EmailTemplate } from '../../../shared/extras';
+import { uid } from '../../../shared/types';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
@@ -10,7 +12,8 @@ import { STATUSES } from '../../../shared/statuses';
 import type { Settings, StatusKey } from '../../../shared/types';
 import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
-  saveClaudeConfig, saveSheetConfig, tagCallback, testDial, testSheet, toast, useApp,
+  dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
+  testSheet, toast, useApp,
 } from '../store';
 
 /* ---------- Building blocks ---------------------------------------------------- */
@@ -75,7 +78,7 @@ export function AskDialog() {
       onClose={() => ask.resolve(null)}
       footer={
         <>
-          <button data-testid="ask-cancel" onClick={() => ask.resolve(null)}>Cancel</button>
+          <button data-testid="ask-cancel" onClick={() => ask.resolve(null)}>{ask.cancelLabel || 'Cancel'}</button>
           <button className={ask.danger ? 'danger' : 'primary'} data-testid="ask-ok" onClick={ok}>{ask.confirmLabel || 'OK'}</button>
         </>
       }
@@ -117,7 +120,7 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
   const data = hasHeader ? parsed.slice(1) : parsed;
   const noMobile = !mapping.includes('mobile') && !mapping.includes('work') && !mapping.includes('dialed');
   const doImport = () => {
-    if (importRows(parsed, mapping, hasHeader, skipDup)) closeModal();
+    void importRows(parsed, mapping, hasHeader, skipDup).then((ok) => ok && closeModal());
   };
 
   return (
@@ -265,7 +268,16 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
     return d;
   };
   const inMinutes = (m: number) => () => new Date(Date.now() + m * 60_000);
-  const save = () => stamp != null && tagCallback(status, stamp);
+  const templates = useApp((s) => s.emailTemplates);
+  const [emailAfter, setEmailAfter] = useState('');
+  const canEmail = followUp && !keeps && !!lead?.email && templates.length > 0;
+  // The follow-up email opens after the result is saved, so the call is logged first.
+  const finish = (at: number | null) => {
+    const id = lead?.id || '';
+    tagCallback(status, at);
+    if (canEmail && emailAfter && id) void emailLead(id, emailAfter);
+  };
+  const save = () => stamp != null && finish(stamp);
   return (
     <Modal
       title={
@@ -280,7 +292,7 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
       onClose={closeModal}
       footer={
         <>
-          <button className="left" data-testid="cb-none" title={keeps ? `Keep the lead as ${keeps} without a new follow-up. The dialer will not call it again by itself.` : `Mark as ${status} without a time. The dialer will not call this lead again by itself.`} onClick={() => tagCallback(status, null)}>
+          <button className="left" data-testid="cb-none" title={keeps ? `Keep the lead as ${keeps} without a new follow-up. The dialer will not call it again by itself.` : `Mark as ${status} without a time. The dialer will not call this lead again by itself.`} onClick={() => finish(null)}>
             {followUp ? 'No follow-up' : 'No set time'}
           </button>
           <button onClick={closeModal}>Cancel</button>
@@ -331,6 +343,15 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
           <br />your time
         </span>
       </div>
+      {canEmail && (
+        <label className="check small" style={{ marginTop: 12 }}>
+          Then write an email:{' '}
+          <select data-testid="cb-email" value={emailAfter} onChange={(e) => setEmailAfter(e.target.value)}>
+            <option value="">No email</option>
+            {templates.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
+          </select>
+        </label>
+      )}
       {keeps && <p className="small" style={{ marginTop: 10 }}>The lead stays <b>{keeps}</b>. The call is logged as {status}.</p>}
       {lead.timezone && <p className="small muted" style={{ marginTop: 10 }}>This lead's timezone vs Skopje: <b>{lead.timezone}</b></p>}
       <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
@@ -446,6 +467,11 @@ function SettingsModal() {
   const boot = useApp((s) => s.boot);
   const [st, setSt] = useState<Settings>(current);
   const up = (patch: Partial<Settings>) => setSt((p) => ({ ...p, ...patch }));
+  const pickup = useApp((s) => s.pickup);
+  const totalCalls = Object.values(pickup).reduce((n, c) => n + c.calls, 0);
+  // An example from the rep's own data: the country of the lead on the call, or the next one.
+  const topCountry = (engine.current || engine.pickNext())?.country || '';
+  const topHours = topCountry ? bestHours(pickup, topCountry).map((h) => `${String(h.hour).padStart(2, '0')}:00 (${Math.round(h.rate * 100)}% picked up)`).join(', ') : '';
   const save = async () => {
     await saveSettings({ ...st, setupDismissed: useApp.getState().settings.setupDismissed });
     closeModal();
@@ -529,6 +555,18 @@ function SettingsModal() {
             follow-ups you scheduled are always called at the agreed time.
           </div>
         </div>
+        <label>Smart order</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-smart" checked={st.smartOrder} onChange={(e) => up({ smartOrder: e.target.checked })} /> Call first the
+            leads most likely to pick up at this hour
+          </label>
+          <div className="small muted" style={{ marginTop: 3 }} data-testid="smart-info">
+            Learned from your own calls: {totalCalls} so far, in every list. It compares countries by how often calls were picked up at this
+            hour of the day, and needs about 8 calls for a country and hour before it trusts them. It is not used while you sort the list
+            yourself.{topHours ? ` Best hours for ${topCountry}: ${topHours}.` : ''}
+          </div>
+        </div>
         <label htmlFor="s_delay">Pause before next dial</label>
         <div>
           <select id="s_delay" data-testid="set-delay" value={st.dialDelaySec} onChange={(e) => up({ dialDelaySec: +e.target.value })}>
@@ -573,6 +611,164 @@ function SettingsModal() {
           <span className="small muted">Updates download in the background and install when you close the app.</span>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+/* ---------- Snooze ------------------------------------------------------------------- */
+
+function SnoozeModal({ leadId }: { leadId: string }) {
+  const lead = engine.leads.find((l) => l.id === leadId);
+  const [date, setDate] = useState(() => dateValue(new Date(Date.now() + 3 * 86400000)));
+  if (!lead) return null;
+  const inDays = (n: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    d.setHours(8, 0, 0, 0);
+    return d.getTime();
+  };
+  const picked = toStamp(date, '08:00');
+  return (
+    <Modal
+      title={`Snooze ${lead.name || lead.number}`}
+      size="narrow"
+      testId="snooze-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button onClick={closeModal}>Cancel</button>
+          <button className="primary" data-testid="snooze-save" disabled={picked == null || picked <= Date.now()} onClick={() => picked != null && snoozeLead(lead.id, picked)}>Snooze until this day</button>
+        </>
+      }
+    >
+      <p className="muted">
+        The lead leaves the list until the day you pick, then comes back as Queued by itself. No call is logged and its result does not change.
+      </p>
+      <div className="row cbQuick">
+        <button data-testid="snooze-1" onClick={() => snoozeLead(lead.id, inDays(1))}>Tomorrow</button>
+        <button data-testid="snooze-3" onClick={() => snoozeLead(lead.id, inDays(3))}>In 3 days</button>
+        <button data-testid="snooze-7" onClick={() => snoozeLead(lead.id, inDays(7))}>In 1 week</button>
+        <button data-testid="snooze-14" onClick={() => snoozeLead(lead.id, inDays(14))}>In 2 weeks</button>
+        <button data-testid="snooze-30" onClick={() => snoozeLead(lead.id, inDays(30))}>In 1 month</button>
+      </div>
+      <div className="whenRow">
+        <label>
+          <span>Or pick a day</span>
+          <input type="date" data-testid="snooze-date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- Do-not-call list --------------------------------------------------------------- */
+
+function DncModal() {
+  const dnc = useApp((s) => s.dnc);
+  const [q, setQ] = useState('');
+  const [number, setNumber] = useState('');
+  const [name, setName] = useState('');
+  const shown = dnc.filter((e) => !q.trim() || (e.number + ' ' + e.name + ' ' + e.reason).toLowerCase().includes(q.trim().toLowerCase()));
+  const add = async () => {
+    if (await dncAddNumber(number, name)) {
+      setNumber('');
+      setName('');
+    }
+  };
+  return (
+    <Modal title="Do-not-call list" testId="dnc-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+      <p className="muted">
+        Numbers here are never dialed by the dialer, in any list, and are left out when you import. A lead you mark Not Interested or Wrong
+        Number is added by itself. Taking a number off the list lets it be imported and called again.
+      </p>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <input data-testid="dnc-number" placeholder="Number to block" value={number} onChange={(e) => setNumber(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void add()} />
+        <input data-testid="dnc-name" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void add()} />
+        <button className="primary" data-testid="dnc-add" onClick={() => void add()}>Add</button>
+        <span className="spacer" />
+        <input type="search" data-testid="dnc-search" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="small muted" data-testid="dnc-count" style={{ marginBottom: 6 }}>{dnc.length} number{dnc.length === 1 ? '' : 's'} on the list</div>
+      <div className="preview" style={{ maxHeight: '40vh' }}>
+        <table>
+          <thead><tr><th>Number</th><th>Name</th><th>Why</th><th>Added</th><th /></tr></thead>
+          <tbody data-testid="dnc-rows">
+            {shown.slice(0, 500).map((e) => (
+              <tr key={e.number}>
+                <td className="mob">{e.number}</td>
+                <td>{e.name}</td>
+                <td>{e.reason}</td>
+                <td>{new Date(e.addedAt).toLocaleDateString()}</td>
+                <td className="act"><button className="ghost" data-testid="dnc-remove" onClick={() => void dncRemove([e.number])}>Take off</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!shown.length && <div className="empty">{dnc.length ? 'No number matches.' : 'The list is empty.'}</div>}
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- Email templates ------------------------------------------------------------------ */
+
+function EmailTemplatesModal() {
+  const stored = useApp((s) => s.emailTemplates);
+  const [list, setList] = useState<EmailTemplate[]>(stored);
+  const [activeId, setActiveId] = useState(stored[0]?.id || '');
+  const active = list.find((t) => t.id === activeId) || null;
+  const patch = (p: Partial<EmailTemplate>) => setList((l) => l.map((t) => (t.id === activeId ? { ...t, ...p } : t)));
+  const add = () => {
+    const t = { id: uid(), name: 'New template', subject: '', body: '' };
+    setList((l) => [...l, t]);
+    setActiveId(t.id);
+  };
+  const remove = () => {
+    const rest = list.filter((t) => t.id !== activeId);
+    setList(rest);
+    setActiveId(rest[0]?.id || '');
+  };
+  const save = async () => {
+    await saveEmailTemplates(list.filter((t) => t.name.trim() || t.subject.trim() || t.body.trim()));
+    toast('Email templates saved.');
+    closeModal();
+  };
+  return (
+    <Modal
+      title="Email templates"
+      testId="emails-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button onClick={closeModal}>Cancel</button>
+          <button className="primary" data-testid="emails-save" onClick={() => void save()}>Save</button>
+        </>
+      }
+    >
+      <p className="muted">
+        Ready-made emails for after a call. Choosing one opens a new message in your mail program, addressed to the lead, for you to check
+        and send. Use {'{first name}'}, {'{name}'}, {'{company}'}, {'{job title}'}, {'{industry}'}, {'{country}'} and {'{my name}'} to fill in the lead's details.
+      </p>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <select data-testid="emails-select" value={activeId} onChange={(e) => setActiveId(e.target.value)} disabled={!list.length}>
+          {list.map((t) => (<option key={t.id} value={t.id}>{t.name || 'Untitled'}</option>))}
+        </select>
+        <button data-testid="emails-new" onClick={add}>New template</button>
+        {active && <button className="ghost danger" onClick={remove}>Delete</button>}
+      </div>
+      {active ? (
+        <div className="form" style={{ gridTemplateColumns: '90px 1fr' }}>
+          <label htmlFor="t_name">Name</label><input id="t_name" data-testid="emails-name" value={active.name} onChange={(e) => patch({ name: e.target.value })} />
+          <label htmlFor="t_subject">Subject</label><input id="t_subject" data-testid="emails-subject" value={active.subject} onChange={(e) => patch({ subject: e.target.value })} />
+          <label htmlFor="t_body">Text</label>
+          <div>
+            <textarea id="t_body" data-testid="emails-body" rows={9} style={{ width: '100%' }} value={active.body} onChange={(e) => patch({ body: e.target.value })} />
+            <div className={'small ' + (active.body.length > 1500 ? 'err' : 'muted')}>{active.body.length} of 1500 characters. A longer text is cut when the email opens.</div>
+          </div>
+        </div>
+      ) : (
+        <div className="empty">No templates yet. Press "New template".</div>
+      )}
     </Modal>
   );
 }
@@ -771,6 +967,21 @@ function SheetsModal() {
           />{' '}
           Send each result to the sheet by itself, right after I tap it
         </label>
+        <label className="check" style={{ marginTop: 8 }}>
+          Check the sheet for new and changed leads by itself:{' '}
+          <select data-testid="sheets-autopull" value={settings.sheetAutoPullMin} onChange={(e) => void saveSettings({ ...useApp.getState().settings, sheetAutoPullMin: +e.target.value }, true)}>
+            <option value={0}>Never</option>
+            <option value={5}>Every 5 minutes</option>
+            <option value={15}>Every 15 minutes</option>
+            <option value={30}>Every 30 minutes</option>
+            <option value={60}>Every hour</option>
+          </select>{' '}
+          <button data-testid="sheets-pullnow" onClick={() => void pullNow()}>Check now</button>
+        </label>
+        <p className="small muted" style={{ marginTop: 4 }}>
+          The automatic check adds new people and updates known ones without asking. It needs a header row in the sheet, and it waits while a
+          dialog is open.
+        </p>
         <p className="small muted" style={{ marginTop: 8 }}>
           The key is stored on this computer, protected by Windows. Anyone who has both the Web app URL and the key could read and change
           this tab, so do not share them. To cut the connection, delete the deployment in Apps Script.
@@ -825,6 +1036,12 @@ function HelpModal() {
           <li><b>Sort and narrow the list:</b> click a column header (Timezone, Industry, Country, Company, Job Title, Name, Status, Calls) to sort, and pick a country or industry above the list to work on that group only. The dialer calls the leads you see, in the order you see them. Callbacks and follow-ups that are due are still called first.</li>
           <li><b>Google Sheets</b> (Sheet button): connect the dialer to your Google Sheet once, then get leads from it and send results back into the same rows. It can also send each result by itself as you tap it.</li>
           <li><b>Tailored pitch:</b> in the Pitch panel, Claude can rewrite your pitch for the lead you are calling. Without an API key use Copy prompt and Paste result with a Claude chat. With an API key (Claude setup) press Tailor with Claude, or let it happen by itself for every lead.</li>
+          <li><b>History and colleagues:</b> the call card shows every earlier call to this lead with its result and note, and the other people at the same company in your list with their results.</li>
+          <li><b>Snooze</b> (key Z) puts a lead aside until a day you pick, without logging a call. It comes back as Queued by itself.</li>
+          <li><b>Do-not-call list</b> (List options): numbers that are never dialed or imported, in any list. Not Interested and Wrong Number add to it by themselves.</li>
+          <li><b>Email templates</b> (Email button on the call card): ready-made emails that open in your mail program with the lead's details filled in. After Pitched you can have one open by itself.</li>
+          <li><b>Smart order</b> (Settings): calls first the leads most likely to pick up at this hour, learned from your own calls.</li>
+          <li><b>Undo for big changes:</b> after resetting statuses, removing all leads or deleting a list, a bar at the top offers Undo.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
@@ -847,5 +1064,8 @@ export function Modals() {
   if (modal.type === 'settings') return <SettingsModal />;
   if (modal.type === 'sheets') return <SheetsModal />;
   if (modal.type === 'claude') return <ClaudeModal />;
+  if (modal.type === 'snooze') return <SnoozeModal leadId={modal.leadId} />;
+  if (modal.type === 'dnc') return <DncModal />;
+  if (modal.type === 'emails') return <EmailTemplatesModal />;
   return <HelpModal />;
 }

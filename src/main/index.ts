@@ -6,6 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import JSZip from 'jszip';
 import type { BootData, ExportRequest, FileResult, ImportedFile, ImportedText, UpdateStatus } from '../shared/api';
+import { MAILTO_BODY_LIMIT, normalizeTemplates, pickupStats, type DncEntry } from '../shared/extras';
 import { docxXmlToText, isEmail, linkedinUrl, normalizePitch, type PitchData } from '../shared/pitch';
 import { parseDelimited } from '../shared/importer';
 import { isSafeSendKeys } from '../shared/hotkey';
@@ -243,6 +244,19 @@ function registerIpc(): void {
   handle('saveTailored', (id: string, text: string) => store.saveTailored(String(id), String(text).slice(0, 200_000)));
   handle('deleteTailored', (id: string) => store.deleteTailored(String(id)));
   handle('readClipboard', () => clipboard.readText());
+  handle('dncList', () => store.dncList());
+  handle('dncAdd', (entries: DncEntry[]) => store.dncAdd(Array.isArray(entries) ? entries : []));
+  handle('dncRemove', (numbers: string[]) => store.dncRemove(Array.isArray(numbers) ? numbers.map(String) : []));
+  handle('findElsewhere', (numbers: string[], listId: string) => store.findElsewhere(Array.isArray(numbers) ? numbers.map(String) : [], String(listId)));
+  handle('pickupStats', () => pickupStats(store.callStats()));
+  handle('addRecords', (records: CallRecord[]) => store.addRecords(Array.isArray(records) ? records : []));
+  handle('getEmailTemplates', () => normalizeTemplates(store.getJson('emailTemplates')));
+  handle('saveEmailTemplates', (t: unknown) => store.setJson('emailTemplates', normalizeTemplates(t)));
+  handle('openEmail', async (to: string, subject: string, body: string) => {
+    if (!isEmail(to)) throw new Error('That is not an email address.');
+    const q = `subject=${encodeURIComponent(String(subject || '').slice(0, 300))}&body=${encodeURIComponent(String(body || '').slice(0, MAILTO_BODY_LIMIT))}`;
+    await shell.openExternal(`mailto:${to.trim()}?${q}`);
+  });
   handle('getPitch', (): PitchData => normalizePitch(store.getJson('pitch')));
   handle('savePitch', (data: PitchData) => store.setJson('pitch', normalizePitch(data)));
   handle('importPitchFile', async (): Promise<ImportedText | null> => {

@@ -5,7 +5,7 @@ import { dialsWorkNumber } from '../../../shared/phone';
 import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
 import type { Lead } from '../../../shared/types';
 import { arrange, BLANK, describeView, distinct, isNarrowed, nextSort, type SortKey } from '../../../shared/view';
-import { addLead, addNoteTo, callLead, engine, importFile, loadSample, openModal, setView, useApp } from '../store';
+import { addLead, addNoteTo, callLead, engine, importFile, isOnDnc, loadSample, openModal, setView, useApp } from '../store';
 
 // Fixed column widths keep the table fast with thousands of rows (the browser does not re-measure every row).
 // #, Timezone, Industry, Country, Company, Job Title, Name, Mobile, Work Number, Email, Notes, Status, Calls, actions
@@ -27,12 +27,14 @@ const C = ({ children, title }: { children: ReactNode; title?: string }) => (
 );
 
 // `due` is passed in so a row redraws when its callback time comes, even though the lead itself did not change.
-const Row = memo(function Row({ lead, index, current, countdown, due, clock, closed }: {
+const Row = memo(function Row({ lead, index, current, countdown, due, clock, closed, blocked }: {
   lead: Lead; index: number; current: boolean; countdown: boolean; due: boolean;
   /** The lead's local time now ("14:32"), shown when calling hours are on. Empty otherwise. */
   clock: string;
   /** Outside calling hours right now. */
   closed: boolean;
+  /** Still to be called, but its number is on the do-not-call list. */
+  blocked: boolean;
 }) {
   const removed = isHidden(lead);
   const viaWork = dialsWorkNumber(lead);
@@ -70,7 +72,7 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, clo
       <td className="notes"><C title={lead.notes}>{lead.notes}</C></td>
       <td className="st">
         <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status)) + (due && !upNext ? ' due' : '')} data-testid="lead-status">
-          {upNext ? 'Up next' : statusLabel(lead)}
+          {upNext ? 'Up next' : blocked ? 'Do not call' : statusLabel(lead)}
         </span>
       </td>
       <td className="calls" data-testid="lead-calls">{lead.attempts || ''}</td>
@@ -303,6 +305,7 @@ export function ListPanel() {
               {shown.map(({ lead, index }) => (
                 <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)}
                   clock={hours.callingHours && parseOffset(lead.timezone) != null ? leadTime(lead.timezone) : ''}
+                  blocked={isOpen(lead) && isOnDnc(lead.number)}
                   closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead.timezone, hours)}
                 />
               ))}

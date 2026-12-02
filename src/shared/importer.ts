@@ -268,6 +268,8 @@ export interface BuildOptions {
    * updates that lead's details instead of being skipped.
    */
   existingLeads?: Lead[];
+  /** Numbers on the do-not-call list. New leads with one of these are left out. */
+  blocked?: Set<string>;
 }
 
 export interface BuildResult {
@@ -282,6 +284,8 @@ export interface BuildResult {
   updated: number;
   /** Rows that matched a lead already in the list and had nothing new. */
   unchanged: number;
+  /** New leads left out because their number is on the do-not-call list. */
+  blocked: number;
 }
 
 const DETAIL_KEYS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'email', 'linkedin', 'mobileRaw', 'workRaw'] as const;
@@ -410,6 +414,7 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
   let duplicates = 0;
   let noNumber = 0;
   let overLimit = 0;
+  let blocked = 0;
   const room = o.room ?? Infinity;
   let pos = o.startPosition;
   for (const r of data) {
@@ -436,18 +441,19 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
       }
       if (match || knownNumbers.has(l.number)) { duplicates++; continue; } // same person twice in this import
     }
+    if (o.blocked?.has(l.number)) { blocked++; continue; }
     if (leads.length >= room) { overLimit++; continue; }
     if (o.skipDuplicates) index.add(l);
     leads.push(l);
     pos++;
   }
   const updates = [...updatedById.values()];
-  return { leads, added: leads.length, duplicates, noNumber, overLimit, updates, updated: updates.length, unchanged };
+  return { leads, added: leads.length, duplicates, noNumber, overLimit, updates, updated: updates.length, unchanged, blocked };
 }
 
 /** "Added 4 leads, skipped 1 duplicate, 1 without a number." */
 export function importSummary(
-  r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number; updated?: number; unchanged?: number },
+  r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number; updated?: number; unchanged?: number; blocked?: number; elsewhere?: number },
 ): string {
   return (
     `Added ${r.added} lead${r.added === 1 ? '' : 's'}` +
@@ -455,6 +461,8 @@ export function importSummary(
     (r.unchanged ? `, ${r.unchanged} already up to date` : '') +
     (r.duplicates ? `, skipped ${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'}` : '') +
     (r.noNumber ? `, ${r.noNumber} without a number` : '') +
+    (r.blocked ? `, ${r.blocked} on the do-not-call list` : '') +
+    (r.elsewhere ? `, ${r.elsewhere} already in another list` : '') +
     '.' +
     (r.overLimit ? ` ${r.overLimit} left out: a list holds up to 9,999 leads. Put the rest in a new list.` : '')
   );

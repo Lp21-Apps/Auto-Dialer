@@ -137,6 +137,9 @@ test('export to Excel and CSV, then import the Excel file back with its progress
   await expect(page.getByTestId('import-col-6')).toHaveValue('mobile');
   await expect(page.getByTestId('import-col-10')).toHaveValue('status');
   await page.getByTestId('import-go').click();
+  // The same people are in the first list: the app asks, and here they are wanted in this list too.
+  await expect(page.getByTestId('ask-dialog')).toContainText('already in another list');
+  await page.getByTestId('ask-cancel').click();
   expect(await rowNames(page)).toEqual(['Elena Petrova', 'Ana Kovač', 'Stefan Nikolić', 'Marko Jovanovski']);
   await expect(page.getByTestId('lead-status')).toHaveText(['Pitched', /^Callback 20\d\d-\d\d-\d\d 10:00$/, 'Queued', 'No Answer, retry queued']);
   await expect(page.getByTestId('lead-calls')).toHaveText(['1', '1', '', '1']);

@@ -31,6 +31,12 @@ export interface EngineHost {
    * Without it the whole list is used, in list order.
    */
   callOrder?(leads: Lead[]): Lead[];
+  /** Is this lead's number on the do-not-call list? Such a lead is never dialed by the session. */
+  isBlocked?(lead: Lead): boolean;
+  /** A lead was removed (Not Interested, Wrong Number): put its number on the do-not-call list. */
+  block?(lead: Lead, reason: string): void;
+  /** That result was undone or changed: take the number off the do-not-call list again. */
+  unblock?(lead: Lead): void;
   /** End the call in the phone app, when the dialer can. */
   hangup?(): void | Promise<void>;
   toast(message: string, ms?: number): void;
@@ -189,7 +195,8 @@ export class SessionEngine {
     const pool = this.host.callOrder ? this.host.callOrder(L) : L;
     // 1 and 2. Queued leads, then retries, but only those whose own local time is inside calling hours.
     const s = this.host.settings();
-    const ok = (l: Lead) => inCallingHours(l.timezone, s, now);
+    // Not while a lead is on hold or snoozed, outside its calling hours, or on the do-not-call list.
+    const ok = (l: Lead) => l.holdUntil == null && inCallingHours(l.timezone, s, now) && !this.host.isBlocked?.(l);
     return pool.find((l) => l.status === 'Queued' && ok(l)) || pool.find((l) => l.pendingRetry && ok(l)) || null;
   }
 
@@ -197,7 +204,7 @@ export class SessionEngine {
   waitingOutsideSelection(): number {
     if (!this.host.callOrder) return 0;
     const inside = new Set(this.host.callOrder(this.leads).map((l) => l.id));
-    return this.leads.filter((l) => !inside.has(l.id) && (l.status === 'Queued' || l.pendingRetry) && l.holdUntil == null).length;
+    return this.leads.filter((l) => !inside.has(l.id) && (l.status === 'Queued' || l.pendingRetry) && l.holdUntil == null && !this.host.isBlocked?.(l)).length;
   }
 
   /**
@@ -212,7 +219,7 @@ export class SessionEngine {
     let count = 0;
     let opensAt: number | null = null;
     for (const l of this.leads) {
-      if (l.id === excludeId || !(l.status === 'Queued' || l.pendingRetry) || l.holdUntil != null) continue;
+      if (l.id === excludeId || !(l.status === 'Queued' || l.pendingRetry) || l.holdUntil != null || this.host.isBlocked?.(l)) continue;
       if (inside && !inside.has(l.id)) continue;
       const t = nextOpening(l.timezone, s, now);
       if (t == null) continue;
@@ -445,6 +452,25 @@ export class SessionEngine {
     else this.host.changed();
   }
 
+  /**
+   * Leave a lead alone until a date, without logging a call or changing its result. It leaves the list like a lead on
+   * hold and comes back as Queued when the date arrives. If it is the current lead, the session moves on.
+   */
+  snooze(id: string, until: number): void {
+    const l = this.leads.find((x) => x.id === id);
+    if (!l || until <= this.now()) return;
+    const wasCurrent = id === this.state.currentLeadId;
+    if (wasCurrent) {
+      this.releaseCurrent();
+      this.state.notes = '';
+    }
+    const next = this.patch(id, { holdUntil: until, pendingRetry: false, callbackAt: null })!;
+    this.host.saveLeads([next]);
+    this.host.toast(`${label(next)} snoozed until ${fmtWhen(until).slice(0, 10)}.`);
+    if (wasCurrent && this.state.running && !this.state.paused) this.goNext(id);
+    else this.host.changed();
+  }
+
   /** Send the current number again. During a countdown, dial right away. */
   redial(): void {
     const l = this.current;
@@ -556,6 +582,7 @@ export class SessionEngine {
 
     this.host.saveLeads([tagged]);
     this.host.addRecord(record);
+    if (def.removes && !sticky) this.host.block?.(tagged, status);
     this.host.tagged?.();
     const word = statusDef(finalStatus)?.scheduleWord || 'callback';
     const detail = sticky
@@ -644,6 +671,7 @@ export class SessionEngine {
 
     this.host.saveLeads([restored]);
     this.host.deleteRecords([u.recordId]);
+    if (statusDef(existing.status)?.removes) this.host.unblock?.(restored);
     this.host.changed();
     this.host.focusLead?.(restored.id);
     this.host.toast('Undone. Auto-dial is paused: tag this call again, then Resume.', 5000);
@@ -702,6 +730,11 @@ export class SessionEngine {
       pendingRetry: edit.pendingRetry && (calling || !!statusDef(status)?.retryable),
     })!;
     this.host.saveLeads([next]);
+    // Bringing a removed lead back by hand also takes it off the do-not-call list; removing one by hand puts it on.
+    const wasRemoved = !!statusDef(l.status)?.removes;
+    const nowRemoved = !!statusDef(next.status)?.removes;
+    if (wasRemoved && !nowRemoved) this.host.unblock?.(l);
+    else if (!wasRemoved && nowRemoved) this.host.block?.(next, next.status);
     this.host.changed();
   }
 

@@ -1,4 +1,5 @@
 import type { SheetSpec } from './exporter';
+import type { DncEntry, Elsewhere, EmailTemplate, PickupStats } from './extras';
 import type { PitchData } from './pitch';
 import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
 import type { TailorModel, TailorRequest } from './tailor';
@@ -86,6 +87,19 @@ export interface Api {
   saveTailored(leadId: string, text: string): Promise<void>;
   deleteTailored(leadId: string): Promise<void>;
   readClipboard(): Promise<string>;
+  /** The do-not-call list, shared by every list. */
+  dncList(): Promise<DncEntry[]>;
+  dncAdd(entries: DncEntry[]): Promise<void>;
+  dncRemove(numbers: string[]): Promise<void>;
+  /** Which of these numbers are already in another list. */
+  findElsewhere(numbers: string[], excludeListId: string): Promise<Elsewhere[]>;
+  /** How past calls went per country and hour, from every list. */
+  pickupStats(): Promise<PickupStats>;
+  addRecords(records: CallRecord[]): Promise<void>;
+  getEmailTemplates(): Promise<EmailTemplate[]>;
+  saveEmailTemplates(templates: EmailTemplate[]): Promise<void>;
+  /** Open a new email to the lead with a subject and body. Only a plain email address is accepted. */
+  openEmail(to: string, subject: string, body: string): Promise<void>;
   getPitch(): Promise<PitchData>;
   savePitch(data: PitchData): Promise<void>;
   /** Read a pitch from a .txt, .md or .docx file. */
