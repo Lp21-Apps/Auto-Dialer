@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import ExcelJS from 'exceljs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { currentName, key, launch, NUMBERS, newProfile, pasteList, rowNames, rows } from './harness';
+import { currentName, key, launch, NUMBERS, newProfile, pasteList, rowNames, rows, toastText } from './harness';
 
 test('data survives closing and reopening the app', async () => {
   const profile = newProfile();
@@ -76,7 +76,8 @@ test('export to Excel and CSV, then import the Excel file back with its progress
   await a.saveTo(xlsxPath);
   await page.getByTestId('btn-export').click();
   await page.getByTestId('export-xlsx').click();
-  await expect.poll(() => existsSync(xlsxPath)).toBe(true);
+  await expect(toastText(page)).toContainText('out.xlsx'); // shown once the file is fully written
+  expect(existsSync(xlsxPath)).toBe(true);
 
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(xlsxPath);
@@ -100,7 +101,8 @@ test('export to Excel and CSV, then import the Excel file back with its progress
   await a.saveTo(csvPath);
   await page.getByTestId('btn-export').click();
   await page.getByTestId('export-csv').click();
-  await expect.poll(() => existsSync(csvPath)).toBe(true);
+  await expect(toastText(page)).toContainText('out.csv');
+  expect(existsSync(csvPath)).toBe(true);
   const csv = readFileSync(csvPath, 'utf8');
   expect(csv.charCodeAt(0)).toBe(0xfeff); // UTF-8 BOM
   const lines = csv.slice(1).split('\r\n');
@@ -140,8 +142,9 @@ test('backup writes a database file that can be opened again', async () => {
   await a.page.getByTestId('btn-settings').click();
   await expect(a.page.getByTestId('data-dir')).toHaveText(a.userData);
   await a.page.getByTestId('btn-backup').click();
-  await expect.poll(() => existsSync(file)).toBe(true);
-  expect(readFileSync(file).subarray(0, 15).toString()).toBe('SQLite format 3');
+  // The file appears first and is filled a moment later, so wait for the content, not just the file.
+  await expect.poll(() => (existsSync(file) ? readFileSync(file).subarray(0, 15).toString() : '')).toBe('SQLite format 3');
+  await expect(toastText(a.page)).toContainText('Backup saved');
   // The automatic daily backup was made at start-up.
   await expect.poll(() => existsSync(join(a.userData, 'backups'))).toBe(true);
   await a.close();
