@@ -115,6 +115,8 @@ export interface Settings {
   callFrom: string;
   callTo: string;
   skipWeekends: boolean;
+  /** Send each result to the Google Sheet right after it is tapped. */
+  sheetAutoSend: boolean;
   /** The pitch script panel is showing. */
   pitchOpen: boolean;
   /** Text size in the pitch panel, in pixels. */
@@ -139,6 +141,7 @@ export const DEFAULT_SETTINGS: Settings = {
   callFrom: '09:00',
   callTo: '17:00',
   skipWeekends: true,
+  sheetAutoSend: false,
   pitchOpen: false,
   pitchFontSize: 15,
 };
@@ -168,6 +171,7 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     callFrom: parseTime(s.callFrom) || DEFAULT_SETTINGS.callFrom,
     callTo: parseTime(s.callTo) || DEFAULT_SETTINGS.callTo,
     skipWeekends: !!s.skipWeekends,
+    sheetAutoSend: !!s.sheetAutoSend,
     pitchOpen: !!s.pitchOpen,
     pitchFontSize: clamp(s.pitchFontSize, 12, 28, 15),
   };

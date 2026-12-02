@@ -57,7 +57,10 @@ export function parseStatus(text: unknown): StatusKey | null {
   if (!t) return null;
   if (t === 'queued') return 'Queued';
   const s = STATUSES.find((x) => x.key.toLowerCase() === t);
-  return s ? s.key : null;
+  if (s) return s.key;
+  // "No Answer - try the CEO": a result followed by a comment, as people write it in a Status / comment column.
+  const lead = [...STATUSES].sort((a, b) => b.key.length - a.key.length).find((x) => t.startsWith(x.key.toLowerCase()) && /^\s*[-:,;/|(]/.test(t.slice(x.key.length)));
+  return lead ? lead.key : null;
 }
 
 /** Taken out of the dialer list (Not Interested). Still stored and exported. */

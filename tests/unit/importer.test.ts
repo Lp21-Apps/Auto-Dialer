@@ -293,3 +293,30 @@ describe('the CRM sheet with call history', () => {
     for (const bad of ['', 'soon', '13/45/2026', 'Warm lead']) expect(parseStamp(bad)).toBeNull();
   });
 });
+
+describe('statuses written with a comment, and call history from the CRM', () => {
+  const HEAD = 'Country,Name,Mobile,Status / comment,Call 1,Call 2,Call 3,Call 4,Call 5\n';
+  it('reads the result at the start of a Status / comment cell', async () => {
+    const { parseStatus } = await import('../../src/shared/statuses');
+    expect(parseStatus('No Answer - try the CEO')).toBe('No Answer');
+    expect(parseStatus('pitched: wants a demo')).toBe('Pitched');
+    expect(parseStatus('Not Interested (too small)')).toBe('Not Interested');
+    expect(parseStatus('Warm lead')).toBeNull();
+    expect(parseStatus('Pitchedx')).toBeNull();
+    expect(parseStatus('No Answering machine')).toBeNull();
+  });
+  it('a lead that did not answer in the CRM is still to be called, and five calls start the two-week rest', () => {
+    const d = (daysAgo: number) => { const x = new Date(Date.now() - daysAgo * 86400000); return `${x.getMonth() + 1}/${x.getDate()}/${x.getFullYear()}`; };
+    const r = build(HEAD + [
+      `Bulgaria,Two Calls,0884127730,No Answer - gatekeeper,${d(3)},${d(2)},,,`,
+      `Bulgaria,Five Recent,0884127731,Voicemail,${d(9)},${d(8)},${d(7)},${d(6)},${d(5)}`,
+      `Bulgaria,Five Old,0884127732,No Answer,${d(40)},${d(39)},${d(38)},${d(37)},${d(36)}`,
+      `Bulgaria,Was Pitched,0884127733,Pitched,${d(4)},,,,`,
+    ].join('\n')).r.leads;
+    expect(r[0]).toMatchObject({ status: 'No Answer', attempts: 2, pendingRetry: true, holdUntil: null });
+    expect(r[1]).toMatchObject({ status: 'Voicemail', attempts: 5, pendingRetry: false });
+    expect(r[1].holdUntil).toBe(r[1].lastCalledAt! + 14 * 86400000); // resting until two weeks after the fifth call
+    expect(r[2]).toMatchObject({ status: 'No Answer', attempts: 5, pendingRetry: true, holdUntil: null }); // the rest is over
+    expect(r[3]).toMatchObject({ status: 'Pitched', attempts: 1, pendingRetry: false, holdUntil: null });
+  });
+});

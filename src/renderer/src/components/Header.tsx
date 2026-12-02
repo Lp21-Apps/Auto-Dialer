@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   clearLeads, deleteList, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
-  renameList, requeueNoAnswer, resetStatuses, switchList, testDial, togglePitch, useApp,
+  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, switchList, testDial, togglePitch, useApp,
 } from '../store';
 
 /** A button that opens a small menu. Closes on any click or Escape. */
@@ -37,6 +37,7 @@ export function Header() {
   const activeListId = useApp((s) => s.activeListId);
   const testMode = useApp((s) => s.settings.testMode);
   const pitchOpen = useApp((s) => s.settings.pitchOpen);
+  const sheetBusy = useApp((s) => s.sheet.busy);
   useApp((s) => s.v);
 
   return (
@@ -69,6 +70,12 @@ export function Header() {
       <div className="actions">
         <button data-testid="btn-paste" onClick={() => openModal({ type: 'import' })}>Paste list</button>
         <button data-testid="btn-import" onClick={() => void importFile()}>Import</button>
+        <Dropdown label={sheetBusy ? 'Sheet…' : 'Sheet'} testId="btn-sheet">
+          <button role="menuitem" data-testid="sheet-pull" disabled={sheetBusy} onClick={() => void sheetPull()}>Get leads from Google Sheets</button>
+          <button role="menuitem" data-testid="sheet-push" disabled={sheetBusy} onClick={() => void sheetPush()}>Send results to Google Sheets</button>
+          <hr />
+          <button role="menuitem" data-testid="sheet-setup" onClick={() => openModal({ type: 'sheets' })}>Set up the connection…</button>
+        </Dropdown>
         <Dropdown label="Export" testId="btn-export">
           <button role="menuitem" data-testid="export-xlsx" onClick={() => void exportList('xlsx')}>Excel (.xlsx)</button>
           <button role="menuitem" data-testid="export-csv" onClick={() => void exportList('csv')}>CSV</button>

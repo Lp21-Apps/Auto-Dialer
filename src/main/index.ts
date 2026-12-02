@@ -9,8 +9,10 @@ import { docxXmlToText, isEmail, linkedinUrl, normalizePitch, type PitchData } f
 import { parseDelimited } from '../shared/importer';
 import { isSafeSendKeys } from '../shared/hotkey';
 import { isValidDialUri } from '../shared/phone';
+import type { RowUpdate } from '../shared/sheetsync';
 import type { CallList, CallRecord, Lead, Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
+import { getSheetsConfig, readSheet, saveSheetsConfig, writeSheet } from './sheets';
 import { buildXlsx, readXlsx } from './xlsx';
 
 const DB_NAME = 'auto-next-dialer.db';
@@ -227,6 +229,10 @@ function registerIpc(): void {
       await shell.openExternal('mailto:' + value.trim());
     } else throw new Error('Blocked.');
   });
+  handle('sheetsGetConfig', () => getSheetsConfig());
+  handle('sheetsSaveConfig', (c: { url: string; tab: string; key?: string }) => saveSheetsConfig(c));
+  handle('sheetsRead', () => readSheet());
+  handle('sheetsWrite', (updates: RowUpdate[]) => writeSheet(updates));
   handle('getPitch', (): PitchData => normalizePitch(store.getJson('pitch')));
   handle('savePitch', (data: PitchData) => store.setJson('pitch', normalizePitch(data)));
   handle('importPitchFile', async (): Promise<ImportedText | null> => {

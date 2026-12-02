@@ -1,7 +1,7 @@
 import { countryCode, normKey } from './countries';
 import { cleanDial, cleanNumber, looksPhone } from './phone';
 import { parseStatus, statusDef } from './statuses';
-import { uid, type Lead } from './types';
+import { HOLD_AFTER_CALLS, HOLD_MS, uid, type Lead } from './types';
 
 export type FieldKey =
   | 'ignore'
@@ -206,9 +206,19 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
   let { number, warning } = cleanDial(f.mobile, f.work, f.country, defaultCountry);
   if (!number.startsWith('+') && /^\s*\+/.test(f.dialed || '')) ({ number, warning } = cleanNumber(f.dialed));
   const status = parseStatus(f.status) || 'Queued';
-  const wantsRetry = /^(yes|true|1|y)$/i.test(String(f.retry || '').trim());
+  // A dialer export says whether a retry is pending. A CRM sheet does not: there, a lead that did not answer is
+  // simply still to be called.
+  const wantsRetry = f.retry === undefined ? true : /^(yes|true|1|y)$/i.test(String(f.retry || '').trim());
   const minutes = parseFloat(String(f.minutes || '').replace(',', '.'));
   const priorCalls = parseCallDates(f.callDate);
+  const attempts = Math.max(0, parseInt(String(f.attempts || ''), 10) || 0) || priorCalls.length;
+  const lastCalledAt = parseStamp(f.lastCalled) ?? priorCalls.at(-1) ?? null;
+  const retryable = !!statusDef(status)?.retryable;
+  // Five calls without a pitch already in the CRM: the two-week rest applies from the last of them.
+  const restUntil =
+    f.holdUntil === undefined && retryable && attempts > 0 && attempts % HOLD_AFTER_CALLS === 0 && lastCalledAt && lastCalledAt + HOLD_MS > Date.now()
+      ? lastCalledAt + HOLD_MS
+      : null;
   return {
     id: uid(),
     listId,
@@ -229,12 +239,12 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
     status,
     prevStatus: null,
     // Only a retryable status (No Answer) can be waiting for a retry.
-    pendingRetry: wantsRetry && !!statusDef(status)?.retryable,
+    pendingRetry: wantsRetry && retryable && restUntil == null,
     // The number of calls: the Calls column when there is one, otherwise the number of call dates.
-    attempts: Math.max(0, parseInt(String(f.attempts || ''), 10) || 0) || priorCalls.length,
+    attempts,
     notes: (f.notes || '').trim(),
-    lastCalledAt: parseStamp(f.lastCalled) ?? priorCalls.at(-1) ?? null,
-    holdUntil: status === 'Queued' ? null : parseStamp(f.holdUntil),
+    lastCalledAt,
+    holdUntil: status === 'Queued' ? null : parseStamp(f.holdUntil) ?? restUntil,
     callbackAt: statusDef(status)?.schedules ? parseStamp(f.nextCall) : null,
     totalCallSeconds: Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes * 60) : 0,
     createdAt: Date.now(),
@@ -334,7 +344,7 @@ function namesCompatible(a: string, b: string): boolean {
  * A mobile is personal, so it always counts. An email or work number can be shared (info@..., a switchboard),
  * so those only count when the names do not clearly belong to different people.
  */
-class LeadIndex {
+export class LeadIndex {
   private byPerson = new Map<string, Lead>();
   private byEmail = new Map<string, Lead[]>();
   private byMobile = new Map<string, Lead>();
