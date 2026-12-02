@@ -33,8 +33,8 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
 | Result | What happens to the lead |
 |---|---|
 | **No Answer**, **Voicemail** | Goes to the end of the list and is called again |
-| **Pitched** | Asks when to follow up. Kept in the list and called again when that time comes |
-| **Callback** | Asks when to call back. Kept in the list and called again when that time comes |
+| **Pitched** | The pitch was made. Asks when to follow up, and calls again at that time |
+| **Callback** | For a lead who is not fully pitched and asks to be called later ("call me back in 2 hours"). Asks when, and calls again at that time |
 | **Not Interested**, **Wrong Number** | Removed from the list, never called again |
 
 ### Keyboard shortcuts

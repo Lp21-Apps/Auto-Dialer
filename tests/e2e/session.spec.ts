@@ -547,6 +547,7 @@ test('Callback asks when, shows the time, and the lead is dialed first once it i
   await key(page, 'p');
   await key(page, '5'); // Callback: asks when
   await expect(page.getByTestId('callback-modal')).toContainText('Call Elena Petrova back when?');
+  await expect(page.locator('.cbQuick button')).toHaveText(['In 30 minutes', 'In 1 hour', 'In 2 hours', 'Later today 16:00', 'Tomorrow 10:00']);
   await page.keyboard.press('Escape'); // changed my mind: nothing is saved
   await expect(currentName(page)).toHaveText('Elena Petrova');
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Calling');
@@ -606,6 +607,8 @@ test('Pitched asks for a follow-up time; a pitched lead that does not answer sta
   await key(page, '2');
   await expect(page.getByTestId('callback-modal')).toContainText('Pitched. Follow up with Elena Petrova when?');
   await expect(page.getByTestId('cb-none')).toHaveText('No follow-up');
+  await expect(page.getByTestId('cb-time')).toHaveValue('10:00'); // a follow-up defaults to tomorrow morning
+  await expect(page.locator('.cbQuick button')).toHaveText(['Tomorrow 10:00', 'In 3 days', 'Next week', 'In 2 weeks', 'In 1 month']);
   const past = await page.evaluate(() => {
     const d = new Date(Date.now() - 60_000);
     const p = (n: number) => String(n).padStart(2, '0');

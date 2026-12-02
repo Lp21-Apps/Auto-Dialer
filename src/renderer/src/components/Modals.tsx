@@ -226,10 +226,16 @@ function toStamp(date: string, time: string): number | null {
 function CallbackModal({ status }: { status: StatusKey }) {
   const lead = engine.current;
   const followUp = status === 'Pitched';
-  // Default: tomorrow at this hour.
+  // A callback is usually soon ("call me back in two hours"). A follow-up after a pitch is usually days away.
   const [when, setWhen] = useState(() => {
-    const d = new Date(Date.now() + 24 * 3600_000);
-    d.setMinutes(0, 0, 0);
+    const d = new Date();
+    if (status === 'Pitched') {
+      d.setDate(d.getDate() + 1);
+      d.setHours(10, 0, 0, 0);
+    } else {
+      d.setTime(d.getTime() + 2 * 3600_000);
+      d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+    }
     return { date: dateValue(d), time: timeValue(d) };
   });
   if (!lead) return null;
@@ -252,6 +258,7 @@ function CallbackModal({ status }: { status: StatusKey }) {
     d.setHours(hour, 0, 0, 0);
     return d;
   };
+  const inMinutes = (m: number) => () => new Date(Date.now() + m * 60_000);
   const save = () => stamp != null && tagCallback(status, stamp);
   return (
     <Modal
@@ -270,11 +277,23 @@ function CallbackModal({ status }: { status: StatusKey }) {
       }
     >
       <div className="row cbQuick">
-        {quick('In 1 hour', () => new Date(Date.now() + 3600_000), 'hour')}
-        {quick('Later today 16:00', at(0, 16), 'today')}
-        {quick('Tomorrow 10:00', at(1, 10), 'tomorrow')}
-        {quick('In 3 days', at(3, 10), '3days')}
-        {quick('Next week', at(7, 10), 'week')}
+        {followUp ? (
+          <>
+            {quick('Tomorrow 10:00', at(1, 10), 'tomorrow')}
+            {quick('In 3 days', at(3, 10), '3days')}
+            {quick('Next week', at(7, 10), 'week')}
+            {quick('In 2 weeks', at(14, 10), '2weeks')}
+            {quick('In 1 month', at(30, 10), 'month')}
+          </>
+        ) : (
+          <>
+            {quick('In 30 minutes', inMinutes(30), '30min')}
+            {quick('In 1 hour', inMinutes(60), 'hour')}
+            {quick('In 2 hours', inMinutes(120), '2hours')}
+            {quick('Later today 16:00', at(0, 16), 'today')}
+            {quick('Tomorrow 10:00', at(1, 10), 'tomorrow')}
+          </>
+        )}
       </div>
       <div className="row" style={{ marginTop: 12 }} onKeyDown={(e) => e.key === 'Enter' && save()}>
         <input type="date" data-testid="cb-date" data-autofocus value={when.date} onChange={(e) => setWhen((w) => ({ ...w, date: e.target.value }))} />
@@ -543,7 +562,7 @@ function HelpModal() {
           <li>After <b>5 calls</b> without a pitch, a lead goes <b>on hold for 2 weeks</b> from the last call. It leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the filter &quot;On hold&quot;. A lead marked <b>Pitched</b> or <b>Callback</b> is never put on hold or removed.</li>
           <li>The list has many columns. Use the slider under the list (or Shift + mouse wheel) to move left and right. Status, Calls and the Call, Note and Edit buttons always stay in view on the right.</li>
           <li><b>Pitched</b> asks when to follow up. The lead stays in the list as Pitched and comes to the front of the queue at that time. Choose &quot;No follow-up&quot; to just mark it. A pitched lead that does not answer a later call stays Pitched, and its follow-up moves to the next day.</li>
-          <li><b>Callback</b> asks when to call back. When that time comes the lead goes to the front of the queue and you get a reminder, also as a Windows notification. Choose &quot;No set time&quot; to just mark the lead: then it is not called again by the dialer.</li>
+          <li><b>Callback</b> is for a lead who is not fully pitched yet and asks to be called later, for example in 2 hours. It asks when to call back. When that time comes the lead goes to the front of the queue and you get a reminder, also as a Windows notification. Choose &quot;No set time&quot; to just mark the lead: then it is not called again by the dialer.</li>
           <li><b>End call</b> (key H) hangs up in Linkus by pressing its hang-up hotkey for you (Ctrl+Shift+F unless you changed it in Settings). The lead still needs a result. In Settings you can also have the app hang up by itself whenever you tap a result.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
