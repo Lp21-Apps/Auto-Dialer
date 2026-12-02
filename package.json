@@ -1,6 +1,6 @@
 {
   "name": "auto-next-dialer",
-  "version": "1.6.1",
+  "version": "1.8.0",
   "description": "Auto-Next Dialer: work through a lead list in Yeastar Linkus, tag each call, and the next number dials automatically.",
   "author": "LP21 Apps",
   "private": true,
@@ -33,6 +33,7 @@
     "zustand": "^5.1.0"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "better-sqlite3": "^13.2.0",
     "electron-updater": "^6.8.11",
     "exceljs": "^4.4.0",

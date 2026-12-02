@@ -117,6 +117,14 @@ export interface Settings {
   skipWeekends: boolean;
   /** Send each result to the Google Sheet right after it is tapped. */
   sheetAutoSend: boolean;
+  /** Call first the leads most likely to pick up at this hour, learned from the rep's own results. */
+  smartOrder: boolean;
+  /** Read the Google Sheet by itself every this many minutes. 0 turns it off. */
+  sheetAutoPullMin: number;
+  /** The rep's standing instructions for tailoring a pitch with Claude. */
+  tailorRules: string;
+  /** Tailor the pitch by itself for each lead as it comes up (needs an API key). */
+  tailorAuto: boolean;
   /** The pitch script panel is showing. */
   pitchOpen: boolean;
   /** Text size in the pitch panel, in pixels. */
@@ -142,6 +150,10 @@ export const DEFAULT_SETTINGS: Settings = {
   callTo: '17:00',
   skipWeekends: true,
   sheetAutoSend: false,
+  smartOrder: false,
+  sheetAutoPullMin: 0,
+  tailorRules: '',
+  tailorAuto: false,
   pitchOpen: false,
   pitchFontSize: 15,
 };
@@ -172,6 +184,10 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     callTo: parseTime(s.callTo) || DEFAULT_SETTINGS.callTo,
     skipWeekends: !!s.skipWeekends,
     sheetAutoSend: !!s.sheetAutoSend,
+    smartOrder: !!s.smartOrder,
+    sheetAutoPullMin: [0, 5, 15, 30, 60].includes(Number(s.sheetAutoPullMin)) ? Number(s.sheetAutoPullMin) : 0,
+    tailorRules: String(s.tailorRules || '').slice(0, 4000),
+    tailorAuto: !!s.tailorAuto,
     pitchOpen: !!s.pitchOpen,
     pitchFontSize: clamp(s.pitchFontSize, 12, 28, 15),
   };

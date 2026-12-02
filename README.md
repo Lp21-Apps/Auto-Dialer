@@ -50,6 +50,7 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
 | `R` | Redial the current number |
 | `U` | Undo the last status |
 | `H` | End the call in Linkus |
+| `Z` | Snooze this lead until a day you pick |
 
 Shortcuts only work while the app window is in front.
 
@@ -99,6 +100,43 @@ Shortcuts only work while the app window is in front.
   call count and history are not touched. Empty cells in the import never erase what is already there.
 - An exported file can be imported again later. Statuses, call counts and notes come back with it.
 
+## A pitch tailored to each lead
+
+In the **Pitch** panel, Claude can rewrite your pitch for the person you are about to call, using their industry,
+company, job title, country and your notes. Your own script is never changed, and a tailored pitch is kept with the lead.
+
+- **Without an API key:** press **Copy prompt**, paste it into a Claude chat (claude.ai), copy the answer, then press
+  **Paste result**. Nothing to set up.
+- **With an API key:** open **Claude setup**, paste a key from the Claude Console (platform.claude.com, billed by use,
+  separate from a Claude chat plan), and press **Tailor with Claude**. Tick **Automatic** to have it done for every lead
+  as it comes up, with the next lead's pitch prepared in advance.
+
+In **Claude setup** you can also write standing instructions (tone, what never to change, the language) and choose the
+model. What is sent: your pitch, your instructions, and the lead's name, job title, company, industry, country and
+notes. Phone numbers and email addresses are not sent.
+
+## Extra tools
+
+- **Snooze** (button on the call card, or `Z`): puts a lead aside until a day you pick, without logging a call. Use
+  it for "he is on holiday until the 15th". The lead shows as on hold and comes back by itself.
+- **Earlier calls**: the call card shows every earlier call to this person with the date, result and your note.
+- **Also at this company**: the call card lists the other people in the list from the same company and how their
+  calls went, so you know who you already spoke to there.
+- **Email templates** (List options > Email templates): write follow-up emails once, with `{first name}`, `{name}`,
+  `{company}`, `{title}` and `{my name}` filled in for you. On the call card press the template's button to open the
+  email in your mail program, ready to send. When you tap Pitched you can also pick a template to open right after.
+  Very long emails are cut short by Windows, so keep templates brief.
+- **Do-not-call list** (List options > Do-not-call list): a number marked Not Interested or Wrong Number goes on this
+  list by itself. Numbers on it are never dialed, in any list, and are left out of imports. You can add a number by
+  hand (with the country code) or take one off.
+- **Already in another list**: when you import someone who is already in one of your other lists, the dialer tells you
+  who and their status there, and asks whether to leave them out.
+- **Smart order** (Settings): calls first the leads whose country and industry picked up most often at this hour in
+  your own call history. It needs some history before it changes anything, and callbacks that are due still go first.
+- **Undo for big changes**: after Reset all statuses, Remove all leads or Delete this list, an Undo bar appears. Press
+  it to bring everything back, including the call history. It is there until your next big change or until you close
+  the app.
+
 ## Google Sheets
 
 The dialer can read leads from your Google Sheet and write results back into the same rows. Set it up once with
@@ -117,6 +155,8 @@ Then:
 - **Sheet > Send results to Google Sheets** writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each
   called lead's row. A comment already typed in Status / comment is kept, for example "Pitched - Warm lead".
 - Tick **Send each result to the sheet by itself** to have this happen after every result you tap.
+- Set **Check the sheet for new and changed leads by itself** to every 5, 15, 30 or 60 minutes to have new people
+  arrive without pressing anything. It waits while you are in a call or in a dialog.
 
 Good to know: the dialer never writes names, numbers or emails into the sheet, only the result columns. It does not add
 or delete rows. A lead that is not in the sheet is reported, not added. Keep the Web app URL and the key to yourself:

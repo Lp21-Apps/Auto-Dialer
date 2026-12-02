@@ -9,6 +9,10 @@ import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
+import { addPickup, fillTemplate, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
+import { guessMapping } from '../../shared/importer';
+import { normalizePitch, type PitchData } from '../../shared/pitch';
+import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead, type TailorModel } from '../../shared/tailor';
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
 import { applyUpdates, planPush } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
@@ -23,6 +27,10 @@ export type ModalState =
   | { type: 'callback'; status: StatusKey; /** The lead stays this (Pitched) and only gets a new follow-up time. */ keeps?: StatusKey }
   | { type: 'settings' }
   | { type: 'sheets' }
+  | { type: 'claude' }
+  | { type: 'snooze'; leadId: string }
+  | { type: 'dnc' }
+  | { type: 'emails' }
   | { type: 'help' }
   | null;
 
@@ -32,6 +40,7 @@ export interface AskState {
   message: string;
   defaultValue?: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   danger?: boolean;
   resolve: (value: string | null) => void;
 }
@@ -60,6 +69,19 @@ interface AppState {
   update: UpdateStatus;
   /** The Google Sheets connection. */
   sheet: { url: string; tab: string; hasKey: boolean; busy: boolean };
+  /** The do-not-call list, shared by every list. */
+  dnc: DncEntry[];
+  /** How past calls went per country and hour. */
+  pickup: PickupStats;
+  emailTemplates: EmailTemplate[];
+  /** A way back after a bulk action (reset, remove all, delete list). */
+  bulkUndo: { text: string; restore: () => Promise<void> } | null;
+  /** The rep's pitch scripts. Null until loaded. */
+  pitch: PitchData | null;
+  /** The Claude connection for tailoring. */
+  claude: { hasKey: boolean; model: TailorModel };
+  /** Tailored pitches by lead id, as far as they have been loaded. `text: ''` means none is saved. */
+  tailored: Record<string, { text: string; busy: boolean }>;
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
@@ -82,6 +104,13 @@ export const useApp = create<AppState>(() => ({
   view: DEFAULT_VIEW,
   update: { state: 'idle' },
   sheet: { url: '', tab: '', hasKey: false, busy: false },
+  dnc: [],
+  pickup: {},
+  emailTemplates: [],
+  bulkUndo: null,
+  pitch: null,
+  claude: { hasKey: false, model: DEFAULT_TAILOR_MODEL },
+  tailored: {},
   focus: null,
   taggedTick: 0,
 }));
@@ -104,6 +133,10 @@ function askUser(a: Omit<AskState, 'resolve'>): Promise<string | null> {
     set({ ask: { ...a, resolve: (v) => { set({ ask: null }); resolve(v); } } });
   });
 }
+/** A question with two named answers. True for the first one; false for the second, or when the dialog is closed. */
+const askChoice = async (title: string, message: string, yes: string, no: string): Promise<boolean> =>
+  (await askUser({ kind: 'confirm', title, message, confirmLabel: yes, cancelLabel: no })) !== null;
+
 export const confirmBox = async (title: string, message: string, confirmLabel = 'OK', danger = false): Promise<boolean> =>
   (await askUser({ kind: 'confirm', title, message, confirmLabel, danger })) !== null;
 export const promptBox = (title: string, message: string, defaultValue = '', confirmLabel = 'OK'): Promise<string | null> =>
@@ -160,12 +193,27 @@ export const engine = new SessionEngine({
   dial: (number, lead) => activeDialer().dial(number, lead),
   dialSource: () => (activeDialer().id === 'yeastar-api' ? 'api' : 'uri'),
   hangup: () => activeDialer().hangup?.(),
-  callOrder: (leads) => arrange(leads, get().view),
+  callOrder: (leads) => {
+    const { view, settings, pickup } = get();
+    const pool = arrange(leads, view);
+    // Smart order only when the rep has not chosen a sort of their own.
+    return settings.smartOrder && !view.sort ? smartOrder(pool, pickup) : pool;
+  },
+  isBlocked: (lead) => dncSet.has(lead.number),
+  block: (lead, reason) => void dncAdd([{ number: lead.number, name: lead.name, reason, addedAt: Date.now() }], true),
+  unblock: (lead) => void dncRemove([lead.number], true),
   toast,
   saveLeads: (leads) => void saved(window.api.saveLeads(leads)),
   deleteLeads: (ids) => void saved(window.api.deleteLeads(ids)),
   clearList: (id) => void saved(window.api.clearList(id)),
-  addRecord: (r) => void saved(window.api.addRecord(r)),
+  addRecord: (r) => {
+    void saved(window.api.addRecord(r));
+    // Keep learning which hours get picked up.
+    const lead = engine.leads.find((l) => l.id === r.leadId);
+    const pickup = { ...get().pickup };
+    addPickup(pickup, lead?.country || '', r.startedAt, r.status);
+    set({ pickup });
+  },
   deleteRecords: (ids) => void saved(window.api.deleteRecords(ids)),
   deleteRecordsForList: (id) => void saved(window.api.deleteRecordsForList(id)),
   changed: () => {
@@ -174,6 +222,7 @@ export const engine = new SessionEngine({
       lastCallInProgress = inCall;
       window.api.setCallInProgress(inCall);
     }
+    setTimeout(autoTailor, 0);
     set((s) => ({
       v: s.v + 1,
       lists: s.lists.map((l) => (l.id === engine.listId && l.leadCount !== engine.leads.length ? { ...l, leadCount: engine.leads.length } : l)),
@@ -200,6 +249,12 @@ export async function init(): Promise<void> {
     const data = await window.api.loadList(boot.activeListId);
     engine.load(boot.activeListId, data.leads, data.records);
     window.api.setCallInProgress(false);
+    void window.api.dncList().then(setDnc).catch(() => {});
+    void window.api.pickupStats().then((pickup) => set({ pickup })).catch(() => {});
+    void window.api.getEmailTemplates().then((emailTemplates) => set({ emailTemplates })).catch(() => {});
+    setInterval(() => void autoPull(), 60_000);
+    void window.api.getPitch().then((d) => set({ pitch: normalizePitch(d) })).catch(() => set({ pitch: normalizePitch(null) }));
+    void window.api.claudeGetConfig().then((c) => set({ claude: c })).catch(() => {});
     void window.api.sheetsGetConfig().then((c) => set((s) => ({ sheet: { ...s.sheet, ...c } }))).catch(() => {});
     window.api.onUpdateStatus((update) => {
       set({ update });
@@ -282,6 +337,10 @@ function checkCallbacks(firstRun = false): void {
 export async function callLead(id: string): Promise<void> {
   const target = engine.leads.find((l) => l.id === id);
   const s = get().settings;
+  if (target && dncSet.has(target.number) && engine.current?.id !== id) {
+    const ok = await confirmBox('On the do-not-call list', `${target.number} is on the do-not-call list. Call ${leadName(id)} anyway?`, 'Call anyway', true);
+    if (!ok) return;
+  }
   // A manual call outside the lead's calling hours is allowed, but the rep is told what time it is there.
   if (target && !isCallbackDue(target) && !inCallingHours(target.timezone, s) && engine.current?.id !== id) {
     const ok = await confirmBox(
@@ -311,6 +370,259 @@ export async function copyNumber(): Promise<void> {
     toast('Number copied.');
   } catch {
     toast('Could not copy the number.');
+  }
+}
+
+/* ---------- Do-not-call list ----------------------------------------------------------- */
+
+const dncSet = new Set<string>();
+function setDnc(entries: DncEntry[]): void {
+  dncSet.clear();
+  for (const e of entries) dncSet.add(e.number);
+  set((s) => ({ dnc: entries, v: s.v + 1 }));
+}
+
+export async function dncAdd(entries: DncEntry[], quiet = false): Promise<void> {
+  const fresh = entries.filter((e) => e.number && !dncSet.has(e.number));
+  if (!fresh.length) return;
+  await saved(window.api.dncAdd(fresh));
+  setDnc([...fresh, ...get().dnc]);
+  if (!quiet) toast(`${fresh.length} number${fresh.length === 1 ? '' : 's'} added to the do-not-call list.`);
+}
+
+export async function dncRemove(numbers: string[], quiet = false): Promise<void> {
+  const known = numbers.filter((n) => dncSet.has(n));
+  if (!known.length) return;
+  await saved(window.api.dncRemove(known));
+  setDnc(get().dnc.filter((e) => !known.includes(e.number)));
+  if (!quiet) toast(`${known.length} number${known.length === 1 ? '' : 's'} taken off the do-not-call list.`);
+}
+
+/** Add a number typed by hand. Returns false when it is not a usable number. */
+export async function dncAddNumber(raw: string, name: string): Promise<boolean> {
+  const { number } = cleanNumber(raw, '', get().settings.defaultCountry);
+  // Without a country code it could never match a lead's cleaned number, so it would block nothing.
+  if (!number || !number.startsWith('+') || number.replace(/\D/g, '').length < 6) {
+    toast('That does not look like a phone number. Write it with the country code, like +359 88 412 7732.');
+    return false;
+  }
+  if (dncSet.has(number)) {
+    toast(`${number} is already on the list.`);
+    return false;
+  }
+  await dncAdd([{ number, name: name.trim(), reason: 'Added by hand', addedAt: Date.now() }]);
+  return true;
+}
+
+export const isOnDnc = (number: string) => dncSet.has(number);
+
+/* ---------- Email templates ------------------------------------------------------------- */
+
+export async function saveEmailTemplates(templates: EmailTemplate[]): Promise<void> {
+  set({ emailTemplates: templates });
+  await saved(window.api.saveEmailTemplates(templates));
+}
+
+/** Open a new email to the lead from a template, with the lead's details filled in. */
+export async function emailLead(leadId: string, templateId: string): Promise<void> {
+  const lead = engine.leads.find((l) => l.id === leadId);
+  const t = get().emailTemplates.find((x) => x.id === templateId);
+  if (!lead || !t) return;
+  if (!lead.email) return toast(`${leadName(leadId)} has no email address.`);
+  const m = fillTemplate(t, lead, get().settings.repName);
+  try {
+    await window.api.openEmail(lead.email, m.subject, m.body);
+    toast(m.cut ? 'Email opened. The text was too long for a link and was cut: check the end of it.' : `Email to ${leadName(leadId)} opened.`, m.cut ? 7000 : undefined);
+  } catch (e) {
+    toast(errText(e), 6000);
+  }
+}
+
+/* ---------- Snooze -------------------------------------------------------------------------- */
+
+export function snoozeLead(id: string, until: number): void {
+  closeModal();
+  engine.snooze(id, until);
+}
+
+export function openSnooze(): void {
+  const l = engine.current || engine.pickNext();
+  if (l) openModal({ type: 'snooze', leadId: l.id });
+}
+
+/* ---------- Undo for bulk actions ------------------------------------------------------------ */
+
+/** Remember a list as it is now, so a bulk action on it can be taken back. */
+function rememberList(text: string, alsoList = false): void {
+  const list = activeList();
+  if (!list) return;
+  const leads = engine.leads.map((l) => (l.status === 'Calling' ? { ...l, status: l.prevStatus || ('Queued' as const), prevStatus: null } : l));
+  const records = engine.records.slice();
+  const { id, name, createdAt, archived } = list;
+  set({
+    bulkUndo: {
+      text,
+      restore: async () => {
+        if (alsoList) {
+          await window.api.saveList({ id, name, createdAt, archived });
+          set((s) => ({ lists: s.lists.some((l) => l.id === id) ? s.lists : [...s.lists, { id, name, createdAt, archived, leadCount: leads.length }] }));
+        }
+        await window.api.saveLeads(leads);
+        await window.api.deleteRecordsForList(id);
+        await window.api.addRecords(records);
+        set({ bulkUndo: null });
+        await showList(id);
+        toast('Brought back.');
+      },
+    },
+  });
+}
+
+export async function undoBulk(): Promise<void> {
+  const u = get().bulkUndo;
+  if (!u) return;
+  try {
+    await u.restore();
+  } catch (e) {
+    toast('Could not bring it back: ' + errText(e), 7000);
+  }
+}
+export const dismissBulkUndo = () => set({ bulkUndo: null });
+
+/* ---------- Pitch scripts and tailoring with Claude --------------------------------------- */
+
+let pitchTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Change the pitch scripts. Saved a moment after the last keystroke, or at once when `now` is set. */
+export function setPitch(next: PitchData, now = false): void {
+  set({ pitch: next });
+  if (pitchTimer) clearTimeout(pitchTimer);
+  const save = () => {
+    pitchTimer = null;
+    void window.api.savePitch(next).catch(() => toast('Could not save the pitch.', 5000));
+  };
+  if (now) save();
+  else pitchTimer = setTimeout(save, 600);
+}
+
+const activePitchText = () => {
+  const p = get().pitch;
+  return p?.scripts.find((s) => s.id === p.activeId)?.text || '';
+};
+const setTailored = (id: string, patch: Partial<{ text: string; busy: boolean }>) =>
+  set((s) => ({ tailored: { ...s.tailored, [id]: { ...(s.tailored[id] || { text: '', busy: false }), ...patch } } }));
+
+/** Load the tailored pitch saved for a lead, once. */
+export async function loadTailored(id: string): Promise<string> {
+  const known = get().tailored[id];
+  if (known) return known.text;
+  setTailored(id, {});
+  try {
+    const t = await window.api.getTailored(id);
+    setTailored(id, { text: t?.text || '' });
+    return t?.text || '';
+  } catch {
+    return '';
+  }
+}
+
+const tailorRequest = (id: string) => {
+  const lead = engine.leads.find((l) => l.id === id);
+  if (!lead) return null;
+  const s = get().settings;
+  return { pitch: activePitchText(), rules: s.tailorRules, repName: s.repName, lead: tailorLead(lead) };
+};
+
+/** With an API key: ask Claude to adapt the pitch to this lead, and keep the result for the lead. */
+export async function tailorWithClaude(id: string, quiet = false): Promise<void> {
+  if (get().tailored[id]?.busy) return;
+  if (!get().claude.hasKey) {
+    if (!quiet) openModal({ type: 'claude' });
+    return;
+  }
+  const req = tailorRequest(id);
+  if (!req) return;
+  if (!req.pitch.trim()) {
+    if (!quiet) toast('Write your pitch first: there is nothing to tailor yet.', 5000);
+    return;
+  }
+  setTailored(id, { busy: true });
+  try {
+    const text = await window.api.claudeTailor(req);
+    await window.api.saveTailored(id, text);
+    setTailored(id, { text, busy: false });
+    if (!quiet) toast(`Pitch tailored for ${leadName(id)}.`);
+  } catch (e) {
+    setTailored(id, { busy: false });
+    // In the background, say it once rather than for every lead.
+    if (!quiet || !autoTailorFailed) toast(errText(e), 8000);
+    if (quiet) autoTailorFailed = true;
+  }
+}
+
+/** Without an API key, step 1: put a ready-made prompt on the clipboard to paste into a Claude chat. */
+export async function copyTailorPrompt(id: string): Promise<void> {
+  const req = tailorRequest(id);
+  if (!req) return;
+  if (!req.pitch.trim()) return toast('Write your pitch first: there is nothing to tailor yet.', 5000);
+  try {
+    lastCopiedPrompt = tailorClipboardPrompt(req);
+    await navigator.clipboard.writeText(lastCopiedPrompt);
+    toast('Prompt copied. Paste it into Claude, copy the answer, then press "Paste result" here.', 8000);
+  } catch {
+    toast('Could not copy the prompt.', 5000);
+  }
+}
+
+/** Without an API key, step 2: take the answer from the clipboard and keep it as this lead's tailored pitch. */
+export async function pasteTailored(id: string): Promise<void> {
+  let text = '';
+  try {
+    text = cleanTailored(await window.api.readClipboard());
+  } catch {
+    /* handled below */
+  }
+  if (!text) return toast('The clipboard is empty. Copy Claude\'s answer first.', 5000);
+  if (lastCopiedPrompt && text === cleanTailored(lastCopiedPrompt)) {
+    return toast('The clipboard still holds the prompt. Copy Claude\'s answer, then press "Paste result" again.', 7000);
+  }
+  await saved(window.api.saveTailored(id, text));
+  setTailored(id, { text });
+  toast(`Tailored pitch saved for ${leadName(id)}.`);
+}
+
+export async function clearTailored(id: string): Promise<void> {
+  await saved(window.api.deleteTailored(id));
+  setTailored(id, { text: '' });
+}
+
+export async function saveClaudeConfig(config: { key?: string; model?: string }): Promise<boolean> {
+  try {
+    set({ claude: await window.api.claudeSaveConfig(config) });
+    autoTailorFailed = false;
+    return true;
+  } catch (e) {
+    toast(errText(e), 7000);
+    return false;
+  }
+}
+
+let lastCopiedPrompt = '';
+let autoTailorFailed = false;
+let lastAutoFor = '';
+
+/** Automatic tailoring: prepare the pitch for the lead on the call and for the one after, so there is no waiting. */
+function autoTailor(): void {
+  const s = get();
+  if (!s.settings.tailorAuto || !s.claude.hasKey || !activePitchText().trim()) return;
+  const ids = [engine.current?.id, engine.pickNext(engine.current?.id)?.id].filter(Boolean) as string[];
+  const key = ids.join(',');
+  if (!key || key === lastAutoFor) return;
+  lastAutoFor = key;
+  for (const id of ids) {
+    void loadTailored(id).then((text) => {
+      if (!text) void tailorWithClaude(id, true);
+    });
   }
 }
 
@@ -385,6 +697,36 @@ export async function sheetPush(): Promise<void> {
   } finally {
     busy(false);
   }
+}
+
+let lastPull = Date.now();
+let pullFailed = false;
+
+/** Read the Google Sheet by itself every so often, when that is switched on: new people are added, known ones updated. */
+async function autoPull(): Promise<void> {
+  const st = get();
+  const every = st.settings.sheetAutoPullMin;
+  if (!every || !sheetReady() || st.sheet.busy || st.modal || st.ask) return;
+  if (Date.now() - lastPull < every * 60_000 - 5000) return;
+  lastPull = Date.now();
+  try {
+    const r = await window.api.sheetsRead();
+    sheetRows = r.rows;
+    if (r.rows.length < 2) return;
+    const g = guessMapping(r.rows);
+    if (!g.hasHeader) return; // without a header row the columns cannot be matched safely without the rep looking
+    await importRows(r.rows, g.map, true, true, true);
+    pullFailed = false;
+  } catch (e) {
+    if (!pullFailed) toast('Automatic Google Sheets check failed: ' + errText(e), 8000);
+    pullFailed = true;
+  }
+}
+
+/** For the setup screen: run the automatic check now. */
+export async function pullNow(): Promise<void> {
+  lastPull = 0;
+  await autoPull();
 }
 
 const pendingSend = new Set<string>();
@@ -498,6 +840,7 @@ export async function resetStatuses(): Promise<void> {
   const list = activeList();
   if (!list) return;
   if (!(await confirmBox('Reset all statuses', `Set every lead in "${list.name}" back to Queued? Notes are kept, call counts and history are cleared.`, 'Reset statuses', true))) return;
+  rememberList(`All statuses in "${list.name}" were reset.`);
   engine.resetStatuses();
   toast('All leads are Queued again.');
 }
@@ -506,6 +849,7 @@ export async function clearLeads(): Promise<void> {
   const list = activeList();
   if (!list) return;
   if (!(await confirmBox('Remove all leads', `Remove all ${engine.leads.length} leads from "${list.name}"? Export first if you need the results.`, 'Remove all leads', true))) return;
+  rememberList(`All ${engine.leads.length} leads were removed from "${list.name}".`);
   engine.clearLeads();
 }
 
@@ -514,6 +858,7 @@ export async function deleteList(): Promise<void> {
   if (!list) return;
   if (!(await confirmBox('Delete list', `Delete the list "${list.name}" and all its results? Export first if you need them.`, 'Delete list', true))) return;
   engine.unload();
+  rememberList(`The list "${list.name}" was deleted.`, true);
   await saved(window.api.deleteList(list.id));
   const boot = await window.api.boot(); // storage always keeps at least one list
   set({ lists: boot.lists });
@@ -534,6 +879,10 @@ export async function addLead(fields: LeadFields): Promise<boolean> {
     toast('Enter a mobile or work number.');
     return false;
   }
+  if (dncSet.has(lead.number)) {
+    toast(`${lead.number} is on the do-not-call list, so it was not added. Take it off the list first (List options > Do-not-call list).`, 7000);
+    return false;
+  }
   if (s.skipDuplicates && engine.leads.some((x) => x.number === lead.number)) {
     if (!(await confirmBox('Number already in this list', `${lead.number} is already in this list. Add it anyway?`, 'Add anyway'))) return false;
   }
@@ -542,20 +891,26 @@ export async function addLead(fields: LeadFields): Promise<boolean> {
   return true;
 }
 
-export function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean, skipDuplicates: boolean): boolean {
+/**
+ * Bring rows into the list: new people are added, known people updated. Numbers on the do-not-call list are left out,
+ * and the rep is asked about people who are already in another list. `quiet` is for the automatic Google Sheets pull:
+ * no questions, and a message only when something changed.
+ */
+export async function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean, skipDuplicates: boolean, quiet = false): Promise<boolean> {
   const data = hasHeader ? rows.slice(1) : rows;
   if (!data.length) {
-    toast('Nothing to import yet. Paste some rows first.');
+    if (!quiet) toast('Nothing to import yet. Paste some rows first.');
     return false;
   }
   if (!map.includes('mobile') && !map.includes('work') && !map.includes('dialed')) {
-    toast('Choose which column holds the Mobile or Work number.');
+    if (!quiet) toast('Choose which column holds the Mobile or Work number.');
     return false;
   }
   const s = get().settings;
-  if (s.skipDuplicates !== skipDuplicates) void saveSettings({ ...s, skipDuplicates }, true);
+  if (!quiet && s.skipDuplicates !== skipDuplicates) void saveSettings({ ...s, skipDuplicates }, true);
+  const listId = engine.listId;
   const result = buildLeads(rows, {
-    listId: engine.listId,
+    listId,
     hasHeader,
     map,
     skipDuplicates,
@@ -564,10 +919,39 @@ export function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean
     startPosition: engine.nextPosition(),
     defaultCountry: s.defaultCountry,
     room: Math.max(0, MAX_LEADS_PER_LIST - engine.leads.length),
+    blocked: dncSet,
   });
+  let leads = result.leads;
+  let elsewhere = 0;
+  if (leads.length && !quiet) {
+    // People who are already in another list: show where and with what result, and let the rep decide.
+    let found: Awaited<ReturnType<typeof window.api.findElsewhere>> = [];
+    try {
+      found = await window.api.findElsewhere(leads.map((l) => l.number), listId);
+    } catch {
+      /* the check is a convenience: import as usual without it */
+    }
+    if (found.length) {
+      const sample = found.slice(0, 3).map((f) => `${f.name || f.number} (${f.status} in "${f.listName}")`).join(', ');
+      const skip = await askChoice(
+        'Already in another list',
+        `${found.length} of these lead${found.length === 1 ? ' is' : 's are'} already in another list: ${sample}${found.length > 3 ? ', and more' : ''}. Leave ${found.length === 1 ? 'it' : 'them'} out?`,
+        found.length === 1 ? 'Leave it out' : 'Leave them out',
+        found.length === 1 ? 'Import it too' : 'Import them too',
+      );
+      if (skip) {
+        const there = new Set(found.map((f) => f.number));
+        elsewhere = leads.filter((l) => there.has(l.number)).length;
+        leads = leads.filter((l) => !there.has(l.number));
+      }
+    }
+  }
+  if (engine.listId !== listId) return false; // the rep switched lists while being asked
   engine.replaceLeads(result.updates);
-  engine.addLeads(result.leads);
-  toast(importSummary(result), result.overLimit ? 9000 : 5500);
+  engine.addLeads(leads);
+  const changed = leads.length + result.updated;
+  if (!quiet) toast(importSummary({ ...result, added: leads.length, elsewhere }), result.overLimit ? 9000 : 5500);
+  else if (changed) toast(`Google Sheets: ${importSummary({ ...result, added: leads.length }).replace(/^Added/, 'added')}`, 6000);
   return true;
 }
 

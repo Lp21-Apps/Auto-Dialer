@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  clearLeads, deleteList, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
-  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, switchList, testDial, togglePitch, useApp,
+  clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
+  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, switchList, testDial, togglePitch, undoBulk, useApp,
 } from '../store';
 
 /** A button that opens a small menu. Closes on any click or Escape. */
@@ -62,6 +62,9 @@ export function Header() {
           <button role="menuitem" onClick={requeueNoAnswer}>Re-queue all No Answer and Voicemail leads</button>
           <button role="menuitem" onClick={() => void resetStatuses()}>Reset all statuses to Queued</button>
           <hr />
+          <button role="menuitem" data-testid="open-dnc" onClick={() => openModal({ type: 'dnc' })}>Do-not-call list…</button>
+          <button role="menuitem" data-testid="open-emails" onClick={() => openModal({ type: 'emails' })}>Email templates…</button>
+          <hr />
           <button role="menuitem" className="danger" onClick={() => void clearLeads()}>Remove all leads</button>
           <button role="menuitem" className="danger" onClick={() => void deleteList()}>Delete this list</button>
         </Dropdown>
@@ -97,8 +100,18 @@ export function Header() {
 export function Banners() {
   const setupDismissed = useApp((s) => s.settings.setupDismissed);
   const update = useApp((s) => s.update);
+  const bulkUndo = useApp((s) => s.bulkUndo);
   return (
     <>
+      {bulkUndo && (
+        <div className="banner undoBar" data-testid="bulk-undo">
+          <div className="grow"><p><b>{bulkUndo.text}</b> You can still take this back.</p></div>
+          <div className="btns">
+            <button className="primary" data-testid="bulk-undo-btn" onClick={() => void undoBulk()}>Undo</button>
+            <button className="ghost" title="Keep the change and hide this" onClick={dismissBulkUndo}>Dismiss</button>
+          </div>
+        </div>
+      )}
       {update.state === 'ready' && (
         <div className="banner update" data-testid="update-banner">
           <div className="grow">

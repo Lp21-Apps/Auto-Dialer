@@ -1,13 +1,14 @@
 import Database from 'better-sqlite3';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { DncEntry, Elsewhere } from '../shared/extras';
 import { recleanLead } from '../shared/phone';
 import {
   DEFAULT_SETTINGS, normalizeSettings, uid,
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 6;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
@@ -59,6 +60,17 @@ CREATE TABLE IF NOT EXISTS call_records (
 );
 CREATE INDEX IF NOT EXISTS records_list ON call_records(list_id, ended_at);
 CREATE INDEX IF NOT EXISTS records_lead ON call_records(lead_id);
+CREATE TABLE IF NOT EXISTS dnc (
+  number TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  added_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lead_pitch (
+  lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -162,7 +174,17 @@ export class Store {
         this.db.exec(`ALTER TABLE leads ADD COLUMN linkedin TEXT NOT NULL DEFAULT '';
                       ALTER TABLE leads ADD COLUMN prior_calls TEXT NOT NULL DEFAULT '[]';`);
       }
-      // Future schema changes: add "if (v < 5) { ... }" steps here.
+      if (v < 5) {
+        // 1.7: the pitch tailored for a lead.
+        this.db.exec(`CREATE TABLE IF NOT EXISTS lead_pitch (
+          lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE, text TEXT NOT NULL, created_at INTEGER NOT NULL);`);
+      }
+      if (v < 6) {
+        // 1.8: the do-not-call list, shared by every list.
+        this.db.exec(`CREATE TABLE IF NOT EXISTS dnc (
+          number TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', added_at INTEGER NOT NULL);`);
+      }
+      // Future schema changes: add "if (v < 7) { ... }" steps here.
     }
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
@@ -320,6 +342,70 @@ export class Store {
 
   deleteRecordsForList(listId: string): void {
     this.db.prepare('DELETE FROM call_records WHERE list_id = ?').run(listId);
+  }
+
+  /* ---------- Do-not-call list, other lists, call statistics ---------- */
+
+  dncList(): DncEntry[] {
+    return (this.db.prepare('SELECT number, name, reason, added_at FROM dnc ORDER BY added_at DESC').all() as { number: string; name: string; reason: string; added_at: number }[])
+      .map((r) => ({ number: r.number, name: r.name, reason: r.reason, addedAt: r.added_at }));
+  }
+
+  dncAdd(entries: DncEntry[]): void {
+    const stmt = this.db.prepare('INSERT INTO dnc (number, name, reason, added_at) VALUES (?, ?, ?, ?) ON CONFLICT(number) DO NOTHING');
+    this.db.transaction(() => {
+      for (const e of entries) if (e.number) stmt.run(e.number, e.name || '', e.reason || '', e.addedAt || Date.now());
+    })();
+  }
+
+  dncRemove(numbers: string[]): void {
+    const stmt = this.db.prepare('DELETE FROM dnc WHERE number = ?');
+    this.db.transaction(() => {
+      for (const n of numbers) stmt.run(n);
+    })();
+  }
+
+  /** Which of these numbers are already in another list, and with what result there. */
+  findElsewhere(numbers: string[], excludeListId: string): Elsewhere[] {
+    const out: Elsewhere[] = [];
+    const stmt = this.db.prepare(
+      `SELECT l.number, l.name, l.status, l.prev_status, s.name AS list_name FROM leads l JOIN lists s ON s.id = l.list_id
+       WHERE l.number = ? AND l.list_id <> ? LIMIT 1`,
+    );
+    for (const n of new Set(numbers.filter(Boolean))) {
+      const r = stmt.get(n, excludeListId) as { number: string; name: string; status: string; prev_status: string | null; list_name: string } | undefined;
+      if (r) out.push({ number: r.number, name: r.name, listName: r.list_name, status: r.status === 'Calling' ? r.prev_status || 'Queued' : r.status });
+    }
+    return out;
+  }
+
+  /** Every recorded call with the lead's country, for learning the best hours to call. */
+  callStats(): { country: string; startedAt: number; status: string }[] {
+    return (this.db.prepare('SELECT l.country AS country, r.started_at AS started_at, r.status AS status FROM call_records r JOIN leads l ON l.id = r.lead_id').all() as
+      { country: string; started_at: number; status: string }[]).map((r) => ({ country: r.country, startedAt: r.started_at, status: r.status }));
+  }
+
+  addRecords(records: CallRecord[]): void {
+    this.db.transaction(() => {
+      for (const r of records) this.addRecord(r);
+    })();
+  }
+
+  /* ---------- Tailored pitches ---------- */
+
+  getTailored(leadId: string): { text: string; at: number } | null {
+    const r = this.db.prepare('SELECT text, created_at FROM lead_pitch WHERE lead_id = ?').get(leadId) as { text: string; created_at: number } | undefined;
+    return r ? { text: r.text, at: r.created_at } : null;
+  }
+
+  saveTailored(leadId: string, text: string): void {
+    this.db
+      .prepare('INSERT INTO lead_pitch (lead_id, text, created_at) VALUES (?, ?, ?) ON CONFLICT(lead_id) DO UPDATE SET text = excluded.text, created_at = excluded.created_at')
+      .run(leadId, text, Date.now());
+  }
+
+  deleteTailored(leadId: string): void {
+    this.db.prepare('DELETE FROM lead_pitch WHERE lead_id = ?').run(leadId);
   }
 
   /* ---------- Backup ---------- */

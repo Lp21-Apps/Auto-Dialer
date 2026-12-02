@@ -77,9 +77,21 @@ added (`win.certificateFile` or Azure Trusted Signing in `electron-builder.yml`)
   The default for "calls per lead" is now 5.
 - A list holds up to 9,999 leads, and the table only draws the rows on screen.
 - Callback scheduling: `callbackAt` on the lead, asked for when Callback is tagged. A due callback is picked before
-  Queued leads. Database schema version 3.
+  Queued leads. Database schema version 6 (v4 linkedin/prior calls, v5 lead_pitch, v6 dnc).
 - Calling hours by lead timezone (`src/shared/hours.ts`), off by default.
 - Sorting and country / industry selection (`src/shared/view.ts`). The engine asks the host for the calling order.
 - Google Sheets sync through an Apps Script web app (`src/shared/sheetsScript.ts`, `src/shared/sheetsync.ts`,
   `src/main/sheets.ts`). The tests run the real script against `tests/helpers/fakeSheet.ts`. Not yet run against Google.
+- Pitch tailoring with Claude (`src/shared/tailor.ts` builds the prompt, `src/main/claude.ts` calls the API through the
+  official SDK with the key kept in the main process). A clipboard route works without a key. Tested against a stand-in
+  server, not yet against the real API.
 - A call log export (one row per call) and the rep name on each call record.
+
+## Extras (1.8.0)
+
+Pure logic lives in `src/shared/extras.ts` (email template filling, pickup statistics and smart order, lead history,
+colleagues). The do-not-call list is a `dnc` table keyed by cleaned number; the engine asks the host `isBlocked` in
+`pickNext` and calls `block` / `unblock` when a removing status is set or undone. Snooze sets `holdUntil` without a
+call record. Bulk undo keeps one in-memory snapshot (leads plus call records) of the last reset, clear or delete.
+The automatic sheet pull runs on a timer in the renderer store and skips while a call or a dialog is open.
+E2E coverage is in `tests/e2e/extras.spec.ts` and the end of `tests/e2e/sheets.spec.ts`.

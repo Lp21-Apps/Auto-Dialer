@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtDur, ordinal } from '../../../shared/format';
+import { colleagues, leadHistory } from '../../../shared/extras';
+import { fmtStamp } from '../../../shared/exporter';
 import { leadTime } from '../../../shared/hours';
 import { outsideHoursText } from '../../../shared/session';
 import { dialsWorkNumber } from '../../../shared/phone';
 import { listStats, sessionRate } from '../../../shared/stats';
-import { activeStatuses, isCallbackDue, isDone, statusToken } from '../../../shared/statuses';
+import { activeStatuses, isCallbackDue, isDone, statusLabel, statusToken } from '../../../shared/statuses';
 import { linkedinUrl } from '../../../shared/pitch';
 import { describeView } from '../../../shared/view';
-import { copyNumber, endCall, engine, exportList, openLink, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -29,6 +31,7 @@ function Timer({ since }: { since: number }) {
 
 function CurrentCard() {
   const { state, leads } = engine;
+  const templates = useApp((s) => s.emailTemplates);
   const view = useApp((s) => s.view);
   const l = engine.current;
 
@@ -108,6 +111,8 @@ function CurrentCard() {
   }
 
   const sub = [l.title, l.company].filter(Boolean).join(' at ');
+  const history = leadHistory(l, engine.records);
+  const peers = colleagues(l, leads);
   const counting = state.countdown != null;
   return (
     <div className="card current" data-testid="current-card" data-state={counting ? 'countdown' : 'calling'} aria-live="polite">
@@ -147,6 +152,42 @@ function CurrentCard() {
         {l.industry && (<><dt>Industry</dt><dd data-testid="current-industry">{l.industry}</dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
       </dl>
+      {isOnDnc(l.number) && <div className="dncWarn" data-testid="dnc-warn">This number is on the do-not-call list.</div>}
+      {l.email && (
+        <div className="emailRow">
+          {templates.map((t) => (
+            <button key={t.id} data-testid="email-template" title={`Open an email to ${l.email} from this template`} onClick={() => void emailLead(l.id, t.id)}>Email: {t.name}</button>
+          ))}
+          <button className="ghost" data-testid="email-templates" onClick={() => openModal({ type: 'emails' })}>{templates.length ? 'Edit templates' : 'Set up email templates'}</button>
+        </div>
+      )}
+      {history.length > 0 && (
+        <div className="cardBlock" data-testid="history">
+          <div className="blockTitle">Earlier calls ({history.length})</div>
+          <ul>
+            {history.slice(0, 8).map((h, i) => (
+              <li key={i}>
+                <span className="when">{fmtStamp(h.at)}</span> <span className={'pill ' + statusToken(h.status)}>{h.status}</span>
+                {h.durationSec > 0 && <span className="muted"> {fmtDur(h.durationSec)}</span>}
+                {h.note && <span> {h.note}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {peers.length > 0 && (
+        <div className="cardBlock" data-testid="colleagues">
+          <div className="blockTitle">Also at {l.company} ({peers.length})</div>
+          <ul>
+            {peers.slice(0, 6).map((c) => (
+              <li key={c.id}>
+                <b>{c.name || c.number}</b>{c.title ? `, ${c.title}` : ''} <span className={'pill ' + statusToken(c.status)}>{statusLabel(c)}</span>
+                {c.notes && <span className="muted"> {c.notes}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -225,6 +266,7 @@ function Controls() {
         End call
       </button>
       <button data-testid="btn-skip" title="Skip this lead for now (moves it to the end). Key: S" disabled={!hasCurrent} onClick={skip}>Skip</button>
+      <button data-testid="btn-snooze" title="Put this lead aside until a day you pick, without logging a call. Key: Z" disabled={!hasCurrent && !engine.pickNext()} onClick={openSnooze}>Snooze</button>
       <button data-testid="btn-redial" title="Dial the current number again. Key: R" disabled={!hasCurrent} onClick={redial}>Redial</button>
       <button data-testid="btn-undo" title="Undo the last status. Key: U" disabled={!state.undoDepth} onClick={undo}>Undo</button>
     </div>

@@ -112,3 +112,74 @@ describe('database upgrade from 1.1 and 1.2', () => {
     store.close();
   });
 });
+
+describe('tailored pitches', () => {
+  it('are kept per lead, replaced when written again, and go away with the lead', () => {
+    const store = new Store(tmpDb());
+    const listId = store.getActiveListId();
+    const a = makeLead({ name: 'A', mobile: '+359884127730' }, listId, 1);
+    const b = makeLead({ name: 'B', mobile: '+359884127731' }, listId, 2);
+    store.saveLeads([a, b]);
+    expect(store.getTailored(a.id)).toBeNull();
+    store.saveTailored(a.id, 'Hi A, first version');
+    store.saveTailored(a.id, 'Hi A, second version');
+    store.saveTailored(b.id, 'Hi B');
+    expect(store.getTailored(a.id)?.text).toBe('Hi A, second version');
+    store.deleteTailored(b.id);
+    expect(store.getTailored(b.id)).toBeNull();
+    store.deleteLeads([a.id]);
+    expect(store.getTailored(a.id)).toBeNull();
+    store.close();
+  });
+  it('are added by the upgrade from an older database', () => {
+    const file = tmpDb();
+    createV1(file);
+    const store = new Store(file);
+    store.saveTailored('a', 'Hi Elena');
+    expect(store.getTailored('a')?.text).toBe('Hi Elena');
+    store.close();
+  });
+});
+
+describe('do-not-call list, other lists and call statistics', () => {
+  it('keeps the do-not-call list across lists and through an upgrade', () => {
+    const file = tmpDb();
+    createV1(file);
+    const store = new Store(file);
+    expect(store.dncList()).toEqual([]);
+    store.dncAdd([{ number: '+359884127730', name: 'Elena', reason: 'Not Interested', addedAt: 2000 }, { number: '+359884127731', name: '', reason: 'Added by hand', addedAt: 3000 }, { number: '', name: 'ignored', reason: '', addedAt: 1 }]);
+    store.dncAdd([{ number: '+359884127730', name: 'Again', reason: 'Wrong Number', addedAt: 9000 }]); // already there: unchanged
+    expect(store.dncList()).toEqual([
+      { number: '+359884127731', name: '', reason: 'Added by hand', addedAt: 3000 },
+      { number: '+359884127730', name: 'Elena', reason: 'Not Interested', addedAt: 2000 },
+    ]);
+    store.dncRemove(['+359884127731', 'not there']);
+    expect(store.dncList().map((e) => e.number)).toEqual(['+359884127730']);
+    store.close();
+  });
+  it('finds leads that are in another list, and gathers call statistics', () => {
+    const file = tmpDb();
+    createV1(file);
+    const store = new Store(file);
+    store.saveList({ id: 'L2', name: 'Second list', createdAt: 2000, archived: false });
+    const other = makeLead({ name: 'Other', mobile: '+359884000000', country: 'Bulgaria' }, 'L2', 1);
+    store.saveLeads([other]);
+    expect(store.findElsewhere(['+359884127730', '+38970123456', '+359884000000', '+111', ''], 'L2')).toEqual([
+      { number: '+359884127730', name: 'Elena Petrova', listName: 'Sofia event', status: 'Pitched' },
+      { number: '+38970123456', name: 'Marko', listName: 'Sofia event', status: 'No Answer' },
+    ]);
+    expect(store.findElsewhere(['+359884127730'], 'L1')).toEqual([]);
+    store.addRecords([
+      { id: 'x1', leadId: other.id, listId: 'L2', startedAt: 7000, endedAt: 7100, durationSec: 100, status: 'No Answer', note: '', source: 'uri' },
+      { id: 'x2', leadId: other.id, listId: 'L2', startedAt: 8000, endedAt: 8100, durationSec: 100, status: 'Pitched', note: 'ok', source: 'uri' },
+    ]);
+    expect(store.callStats().sort((a, b) => a.startedAt - b.startedAt)).toEqual([
+      { country: 'Bulgaria', startedAt: 4900, status: 'Pitched' },
+      { country: 'Bulgaria', startedAt: 7000, status: 'No Answer' },
+      { country: 'Bulgaria', startedAt: 8000, status: 'Pitched' },
+    ]);
+    store.setJson('emailTemplates', [{ id: 't', name: 'Follow-up', subject: 'Hi', body: 'Text' }]);
+    expect(store.getJson('emailTemplates')).toEqual([{ id: 't', name: 'Follow-up', subject: 'Hi', body: 'Text' }]);
+    store.close();
+  });
+});

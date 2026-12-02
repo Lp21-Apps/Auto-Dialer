@@ -1,3 +1,4 @@
+import { clipboard } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -5,6 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import JSZip from 'jszip';
 import type { BootData, ExportRequest, FileResult, ImportedFile, ImportedText, UpdateStatus } from '../shared/api';
+import { MAILTO_BODY_LIMIT, normalizeTemplates, pickupStats, type DncEntry } from '../shared/extras';
 import { docxXmlToText, isEmail, linkedinUrl, normalizePitch, type PitchData } from '../shared/pitch';
 import { parseDelimited } from '../shared/importer';
 import { isSafeSendKeys } from '../shared/hotkey';
@@ -12,6 +14,8 @@ import { isValidDialUri } from '../shared/phone';
 import type { RowUpdate } from '../shared/sheetsync';
 import type { CallList, CallRecord, Lead, Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
+import { getClaudeConfig, saveClaudeConfig, tailorPitch } from './claude';
+import type { TailorRequest } from '../shared/tailor';
 import { getSheetsConfig, readSheet, saveSheetsConfig, writeSheet } from './sheets';
 import { buildXlsx, readXlsx } from './xlsx';
 
@@ -233,6 +237,26 @@ function registerIpc(): void {
   handle('sheetsSaveConfig', (c: { url: string; tab: string; key?: string }) => saveSheetsConfig(c));
   handle('sheetsRead', () => readSheet());
   handle('sheetsWrite', (updates: RowUpdate[]) => writeSheet(updates));
+  handle('claudeGetConfig', () => getClaudeConfig());
+  handle('claudeSaveConfig', (c: { key?: string; model?: string }) => saveClaudeConfig(c || {}));
+  handle('claudeTailor', (r: TailorRequest) => tailorPitch(r));
+  handle('getTailored', (id: string) => store.getTailored(String(id)));
+  handle('saveTailored', (id: string, text: string) => store.saveTailored(String(id), String(text).slice(0, 200_000)));
+  handle('deleteTailored', (id: string) => store.deleteTailored(String(id)));
+  handle('readClipboard', () => clipboard.readText());
+  handle('dncList', () => store.dncList());
+  handle('dncAdd', (entries: DncEntry[]) => store.dncAdd(Array.isArray(entries) ? entries : []));
+  handle('dncRemove', (numbers: string[]) => store.dncRemove(Array.isArray(numbers) ? numbers.map(String) : []));
+  handle('findElsewhere', (numbers: string[], listId: string) => store.findElsewhere(Array.isArray(numbers) ? numbers.map(String) : [], String(listId)));
+  handle('pickupStats', () => pickupStats(store.callStats()));
+  handle('addRecords', (records: CallRecord[]) => store.addRecords(Array.isArray(records) ? records : []));
+  handle('getEmailTemplates', () => normalizeTemplates(store.getJson('emailTemplates')));
+  handle('saveEmailTemplates', (t: unknown) => store.setJson('emailTemplates', normalizeTemplates(t)));
+  handle('openEmail', async (to: string, subject: string, body: string) => {
+    if (!isEmail(to)) throw new Error('That is not an email address.');
+    const q = `subject=${encodeURIComponent(String(subject || '').slice(0, 300))}&body=${encodeURIComponent(String(body || '').slice(0, MAILTO_BODY_LIMIT))}`;
+    await shell.openExternal(`mailto:${to.trim()}?${q}`);
+  });
   handle('getPitch', (): PitchData => normalizePitch(store.getJson('pitch')));
   handle('savePitch', (data: PitchData) => store.setJson('pitch', normalizePitch(data)));
   handle('importPitchFile', async (): Promise<ImportedText | null> => {
