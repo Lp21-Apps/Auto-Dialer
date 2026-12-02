@@ -276,3 +276,22 @@ input[type=date],input[type=time]{color-scheme:light dark}
 .whenHint{line-height:1.35;padding-bottom:4px}
 td.tz .clock{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 td.tz.closed .clock{color:var(--na);font-weight:600}
+/* ---------- Pitch script panel ---------- */
+.grid.withPitch{grid-template-columns:minmax(320px,380px) minmax(0,1fr) minmax(300px,420px)}
+@media (max-width:1250px){.grid.withPitch{grid-template-columns:minmax(320px,380px) minmax(0,1fr)}.grid.withPitch .pitch{grid-column:1/-1}}
+@media (max-width:900px){.grid.withPitch{grid-template-columns:1fr}}
+.pitch{display:flex;flex-direction:column;position:sticky;top:70px;max-height:calc(100vh - 90px);min-height:320px;overflow:hidden}
+@media (max-width:1250px){.pitch{position:static;max-height:60vh}}
+.pitchHead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.pitchHead h2{margin:0;font-size:16px}
+.pitchHead select{flex:1;min-width:0}
+.pitchTools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--soft)}
+.pitchTools button{padding:4px 9px;font-size:12px}
+.pitchTools .spacer{flex:1}
+.pitchRead{flex:1;overflow:auto;padding:14px 16px;white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere}
+.pitchEdit{flex:1;min-height:240px;border:0;border-radius:0;resize:none;padding:14px 16px;line-height:1.55;outline-offset:-2px}
+.pitchHint{padding:8px 12px;border-top:1px solid var(--line)}
+.pitchHint code{font-size:11px;background:var(--soft);padding:1px 4px;border-radius:4px;white-space:nowrap}
+.linkBtn{border:0;background:none;padding:0;color:var(--accent);text-decoration:underline;font-weight:400;text-align:left;word-break:break-all}
+.linkBtn:hover:not(:disabled){border:0;filter:brightness(1.15)}
+.menu{min-width:230px}

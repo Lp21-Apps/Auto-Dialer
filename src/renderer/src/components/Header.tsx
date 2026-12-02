@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   clearLeads, deleteList, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
-  renameList, requeueNoAnswer, resetStatuses, switchList, testDial, useApp,
+  renameList, requeueNoAnswer, resetStatuses, switchList, testDial, togglePitch, useApp,
 } from '../store';
 
 /** A button that opens a small menu. Closes on any click or Escape. */
@@ -36,6 +36,7 @@ export function Header() {
   const lists = useApp((s) => s.lists);
   const activeListId = useApp((s) => s.activeListId);
   const testMode = useApp((s) => s.settings.testMode);
+  const pitchOpen = useApp((s) => s.settings.pitchOpen);
   useApp((s) => s.v);
 
   return (
@@ -70,11 +71,15 @@ export function Header() {
         <button data-testid="btn-import" onClick={() => void importFile()}>Import</button>
         <Dropdown label="Export" testId="btn-export">
           <button role="menuitem" data-testid="export-xlsx" onClick={() => void exportList('xlsx')}>Excel (.xlsx)</button>
-          <button role="menuitem" data-testid="export-csv" onClick={() => void exportList('csv')}>CSV (for CRM import)</button>
+          <button role="menuitem" data-testid="export-csv" onClick={() => void exportList('csv')}>CSV</button>
+          <hr />
+          <button role="menuitem" data-testid="export-crm-copy" onClick={() => void exportList('crm-copy')}>CRM sheet layout: copy, to paste into Google Sheets</button>
+          <button role="menuitem" data-testid="export-crm-xlsx" onClick={() => void exportList('crm-xlsx')}>CRM sheet layout (.xlsx)</button>
           <hr />
           <button role="menuitem" onClick={() => void exportList('log-xlsx')}>Call log, one row per call (.xlsx)</button>
           <button role="menuitem" onClick={() => void exportList('log-csv')}>Call log, one row per call (CSV)</button>
         </Dropdown>
+        <button data-testid="btn-pitch" className={pitchOpen ? 'primary' : ''} title="Show or hide your pitch script. Key: T" onClick={togglePitch}>Pitch</button>
         <button data-testid="btn-settings" onClick={() => openModal({ type: 'settings' })}>Settings</button>
         <button data-testid="btn-help" onClick={() => openModal({ type: 'help' })}>Help</button>
       </div>

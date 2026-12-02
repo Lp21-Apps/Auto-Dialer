@@ -27,6 +27,10 @@ export interface Lead {
   /** Work number as entered. Dialed only when there is no mobile. */
   workRaw: string;
   email: string;
+  /** LinkedIn profile, as written in the CRM. */
+  linkedin: string;
+  /** Calls made before the lead was imported (the CRM's Call 1 to Call 5 dates), oldest first. */
+  priorCalls: number[];
   /** The number that is dialed, cleaned E.164-style, e.g. +359884127730. The mobile when there is one, otherwise the work number. */
   number: string;
   numberWarning: string;
@@ -111,6 +115,10 @@ export interface Settings {
   callFrom: string;
   callTo: string;
   skipWeekends: boolean;
+  /** The pitch script panel is showing. */
+  pitchOpen: boolean;
+  /** Text size in the pitch panel, in pixels. */
+  pitchFontSize: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -131,6 +139,8 @@ export const DEFAULT_SETTINGS: Settings = {
   callFrom: '09:00',
   callTo: '17:00',
   skipWeekends: true,
+  pitchOpen: false,
+  pitchFontSize: 15,
 };
 
 /** Clamp and fill a settings object that came from storage or the UI. */
@@ -158,6 +168,8 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     callFrom: parseTime(s.callFrom) || DEFAULT_SETTINGS.callFrom,
     callTo: parseTime(s.callTo) || DEFAULT_SETTINGS.callTo,
     skipWeekends: !!s.skipWeekends,
+    pitchOpen: !!s.pitchOpen,
+    pitchFontSize: clamp(s.pitchFontSize, 12, 28, 15),
   };
 }
 

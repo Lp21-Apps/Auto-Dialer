@@ -7,7 +7,7 @@ import {
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS leads (
   mobile_raw TEXT NOT NULL DEFAULT '',
   work_raw TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
+  linkedin TEXT NOT NULL DEFAULT '',
+  prior_calls TEXT NOT NULL DEFAULT '[]',
   number TEXT NOT NULL DEFAULT '',
   number_warning TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'Queued',
@@ -65,7 +67,7 @@ CREATE TABLE IF NOT EXISTS settings (
 
 interface LeadRow {
   id: string; list_id: string; position: number; name: string; company: string; title: string; country: string;
-  timezone: string; industry: string; work_raw: string; email: string;
+  timezone: string; industry: string; work_raw: string; email: string; linkedin: string; prior_calls: string;
   mobile_raw: string; number: string; number_warning: string; status: string; prev_status: string | null;
   pending_retry: number; attempts: number; notes: string; last_called_at: number | null; hold_until: number | null; callback_at: number | null; total_call_seconds: number; created_at: number;
 }
@@ -74,16 +76,25 @@ interface RecordRow {
   status: string; note: string; source: string; user_name: string | null;
 }
 
+const parseStamps = (json: string | null): number[] => {
+  try {
+    const a = JSON.parse(json || '[]');
+    return Array.isArray(a) ? a.filter((n) => typeof n === 'number') : [];
+  } catch {
+    return [];
+  }
+};
+
 const toLead = (r: LeadRow): Lead => ({
   id: r.id, listId: r.list_id, position: r.position, name: r.name, company: r.company, title: r.title, country: r.country,
-  timezone: r.timezone || '', industry: r.industry || '', workRaw: r.work_raw || '', email: r.email || '',
+  timezone: r.timezone || '', industry: r.industry || '', workRaw: r.work_raw || '', email: r.email || '', linkedin: r.linkedin || '', priorCalls: parseStamps(r.prior_calls),
   mobileRaw: r.mobile_raw, number: r.number, numberWarning: r.number_warning, status: r.status as StatusKey,
   prevStatus: (r.prev_status as StatusKey | null) || null, pendingRetry: !!r.pending_retry, attempts: r.attempts, notes: r.notes,
   lastCalledAt: r.last_called_at || null, holdUntil: r.hold_until || null, callbackAt: r.callback_at || null, totalCallSeconds: r.total_call_seconds, createdAt: r.created_at,
 });
 const fromLead = (l: Lead) => ({
   id: l.id, list_id: l.listId, position: l.position, name: l.name, company: l.company, title: l.title, country: l.country,
-  timezone: l.timezone || '', industry: l.industry || '', work_raw: l.workRaw || '', email: l.email || '',
+  timezone: l.timezone || '', industry: l.industry || '', work_raw: l.workRaw || '', email: l.email || '', linkedin: l.linkedin || '', prior_calls: JSON.stringify(l.priorCalls || []),
   mobile_raw: l.mobileRaw, number: l.number, number_warning: l.numberWarning, status: l.status, prev_status: l.prevStatus,
   pending_retry: l.pendingRetry ? 1 : 0, attempts: l.attempts, notes: l.notes, last_called_at: l.lastCalledAt, hold_until: l.holdUntil ?? null, callback_at: l.callbackAt ?? null,
   total_call_seconds: l.totalCallSeconds, created_at: l.createdAt,
@@ -146,7 +157,12 @@ export class Store {
         // 1.3: the time agreed for a callback.
         this.db.exec('ALTER TABLE leads ADD COLUMN callback_at INTEGER;');
       }
-      // Future schema changes: add "if (v < 4) { ... }" steps here.
+      if (v < 4) {
+        // 1.5: LinkedIn, and the call dates a lead had before it was imported.
+        this.db.exec(`ALTER TABLE leads ADD COLUMN linkedin TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE leads ADD COLUMN prior_calls TEXT NOT NULL DEFAULT '[]';`);
+      }
+      // Future schema changes: add "if (v < 5) { ... }" steps here.
     }
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
@@ -169,6 +185,18 @@ export class Store {
   }
   private setValue(key: string, value: string): void {
     this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+
+  /** Small JSON documents kept next to the settings (the pitch scripts). */
+  getJson(key: string): unknown {
+    try {
+      return JSON.parse(this.getValue(key) || 'null');
+    } catch {
+      return null;
+    }
+  }
+  setJson(key: string, value: unknown): void {
+    this.setValue(key, JSON.stringify(value));
   }
 
   getSettings(): Settings {
@@ -251,13 +279,13 @@ export class Store {
   saveLeads(leads: Lead[]): void {
     if (!leads.length) return;
     const stmt = this.db.prepare(
-      `INSERT INTO leads (id, list_id, position, name, company, title, country, timezone, industry, mobile_raw, work_raw, email, number, number_warning, status,
+      `INSERT INTO leads (id, list_id, position, name, company, title, country, timezone, industry, mobile_raw, work_raw, email, linkedin, prior_calls, number, number_warning, status,
          prev_status, pending_retry, attempts, notes, last_called_at, hold_until, callback_at, total_call_seconds, created_at)
-       VALUES (@id, @list_id, @position, @name, @company, @title, @country, @timezone, @industry, @mobile_raw, @work_raw, @email, @number, @number_warning, @status,
+       VALUES (@id, @list_id, @position, @name, @company, @title, @country, @timezone, @industry, @mobile_raw, @work_raw, @email, @linkedin, @prior_calls, @number, @number_warning, @status,
          @prev_status, @pending_retry, @attempts, @notes, @last_called_at, @hold_until, @callback_at, @total_call_seconds, @created_at)
        ON CONFLICT(id) DO UPDATE SET
          list_id = excluded.list_id, position = excluded.position, name = excluded.name, company = excluded.company,
-         title = excluded.title, country = excluded.country, timezone = excluded.timezone, industry = excluded.industry, mobile_raw = excluded.mobile_raw, work_raw = excluded.work_raw, email = excluded.email, number = excluded.number,
+         title = excluded.title, country = excluded.country, timezone = excluded.timezone, industry = excluded.industry, mobile_raw = excluded.mobile_raw, work_raw = excluded.work_raw, email = excluded.email, linkedin = excluded.linkedin, prior_calls = excluded.prior_calls, number = excluded.number,
          number_warning = excluded.number_warning, status = excluded.status, prev_status = excluded.prev_status,
          pending_retry = excluded.pending_retry, attempts = excluded.attempts, notes = excluded.notes,
          last_called_at = excluded.last_called_at, hold_until = excluded.hold_until, callback_at = excluded.callback_at, total_call_seconds = excluded.total_call_seconds`,

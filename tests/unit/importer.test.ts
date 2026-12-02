@@ -113,13 +113,13 @@ describe('CRM sheet layout', () => {
     const { g, r } = build(CRM);
     expect(g.hasHeader).toBe(true);
     expect(g.map).toEqual([
-      'timezone', 'industry', 'country', 'company', 'title', 'name', 'mobile', 'work', 'email', 'ignore', 'notes',
-      'ignore', 'nextCall', 'ignore', 'ignore', 'ignore', 'ignore', 'ignore',
+      'timezone', 'industry', 'country', 'company', 'title', 'name', 'mobile', 'work', 'email', 'linkedin', 'notes',
+      'status', 'nextCall', 'callDate', 'callDate', 'callDate', 'callDate', 'callDate',
     ]);
     expect(r.added).toBe(2);
     expect(r.leads[0]).toMatchObject({
       timezone: '+1', industry: 'Logistics', country: 'Bulgaria', company: 'Balkan Freight Group', title: 'Head of Procurement',
-      name: 'Elena Petrova', number: '+359884127730', workRaw: '+359 2 555 0100', email: 'elena@example.com', notes: 'Met at the Sofia expo', status: 'Queued',
+      name: 'Elena Petrova', number: '+359884127730', workRaw: '+359 2 555 0100', email: 'elena@example.com', linkedin: 'linkedin.com/in/elena', notes: 'Met at the Sofia expo', status: 'Queued', // "Warm lead" is not a result
       callbackAt: null, // the sheet's Next Call date is only used for a lead that is a Callback
     });
     expect(r.leads[1]).toMatchObject({ timezone: '-6', industry: 'Retail', name: 'John Smith', number: '+14155552671' });
@@ -266,5 +266,30 @@ describe('shared numbers and first names', () => {
   it('two people with the same first name on one switchboard number stay separate', () => {
     const r = build('Country,Company,Name,Mobile,Work Number\nBulgaria,Shop,Ivan Petrov,,02 555 0300\nBulgaria,Shop,Ivan Georgiev,,02 555 0300').r;
     expect(r).toMatchObject({ added: 2, duplicates: 0 });
+  });
+});
+
+describe('the CRM sheet with call history', () => {
+  const HEAD = 'Country,Name,Mobile,LinkedIn,Status / comment,Next Call,Call 1,Call 2,Call 3,Call 4,Call 5\n';
+  it('counts the calls already made from the Call 1 to Call 5 dates', () => {
+    const { g, r } = build(HEAD + 'Bulgaria,Elena,0884127730,linkedin.com/in/elena,No Answer,,12/1/2026,12/2/2026,11/28/2026,,\nBulgaria,New One,0884127731,,,,,,,,\nBulgaria,Later,0884127732,,Callback,12/4/2026 14:30,12/2/2026,,,,');
+    expect(g.map.slice(3)).toEqual(['linkedin', 'status', 'nextCall', 'callDate', 'callDate', 'callDate', 'callDate', 'callDate']);
+    const d = (m: number, day: number, h = 0, min = 0) => new Date(2026, m - 1, day, h, min).getTime();
+    expect(r.leads[0]).toMatchObject({ name: 'Elena', status: 'No Answer', attempts: 3, linkedin: 'linkedin.com/in/elena', priorCalls: [d(11, 28), d(12, 1), d(12, 2)], lastCalledAt: d(12, 2) });
+    expect(r.leads[1]).toMatchObject({ name: 'New One', status: 'Queued', attempts: 0, priorCalls: [], lastCalledAt: null });
+    expect(r.leads[2]).toMatchObject({ status: 'Callback', callbackAt: d(12, 4, 14, 30), attempts: 1 });
+  });
+  it('a CRM-layout export imports back with the same statuses and call counts', async () => {
+    const { crmRows, CRM_COLS, toTsv } = await import('../../src/shared/exporter');
+    const first = build(HEAD + 'Bulgaria,Elena,0884127730,linkedin.com/in/elena,Pitched,12/9/2026 10:00,12/1/2026,12/2/2026,,,').r.leads;
+    const back = build(toTsv(CRM_COLS, crmRows(first, []))).r.leads;
+    expect(back[0]).toMatchObject({ name: 'Elena', status: 'Pitched', attempts: 2, linkedin: 'linkedin.com/in/elena', callbackAt: first[0].callbackAt, priorCalls: first[0].priorCalls });
+  });
+  it('reads both date styles', async () => {
+    const { parseStamp } = await import('../../src/shared/importer');
+    expect(parseStamp('12/2/2026')).toBe(new Date(2026, 11, 2).getTime());
+    expect(parseStamp('2026-12-02 14:30')).toBe(new Date(2026, 11, 2, 14, 30).getTime());
+    expect(parseStamp('12/2/2026 9:05')).toBe(new Date(2026, 11, 2, 9, 5).getTime());
+    for (const bad of ['', 'soon', '13/45/2026', 'Warm lead']) expect(parseStamp(bad)).toBeNull();
   });
 });

@@ -3,8 +3,9 @@ import { activeStatuses } from '../../shared/statuses';
 import { CallPanel } from './components/CallPanel';
 import { Banners, Header } from './components/Header';
 import { ListPanel } from './components/ListPanel';
+import { PitchPanel } from './components/PitchPanel';
 import { AskDialog, Modals, Toasts } from './components/Modals';
-import { closeModal, endCall, init, redial, skip, startOrPause, tag, undo, useApp } from './store';
+import { closeModal, endCall, init, togglePitch, redial, skip, startOrPause, tag, undo, useApp } from './store';
 
 /**
  * The digit a key press stands for. Numpad digits count (with NumLock on), and the top row works by
@@ -55,6 +56,7 @@ function useHotkeys(): void {
       else if (k === 'r') { e.preventDefault(); redial(); }
       else if (k === 'u') { e.preventDefault(); undo(); }
       else if (k === 'h') { e.preventDefault(); endCall(); }
+      else if (k === 't') { e.preventDefault(); togglePitch(); }
     };
     // Hotkeys only work while the app window has focus: there are no global shortcuts.
     document.addEventListener('keydown', onKey);
@@ -65,6 +67,7 @@ function useHotkeys(): void {
 export function App() {
   const ready = useApp((s) => s.ready);
   const fatal = useApp((s) => s.fatal);
+  const pitchOpen = useApp((s) => s.settings.pitchOpen);
   useHotkeys();
   useEffect(() => {
     void init();
@@ -85,9 +88,10 @@ export function App() {
     <>
       <Header />
       <Banners />
-      <main className="grid">
+      <main className={'grid' + (pitchOpen ? ' withPitch' : '')}>
         <CallPanel />
         <ListPanel />
+        {pitchOpen && <PitchPanel />}
       </main>
       <Modals />
       <AskDialog />

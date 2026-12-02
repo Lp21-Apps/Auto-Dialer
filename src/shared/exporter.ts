@@ -17,6 +17,13 @@ export const EXPORT_COLS = [
 ];
 export const EXPORT_WIDTHS = [18, 20, 16, 26, 24, 22, 20, 20, 28, 18, 16, 13, 8, 40, 17, 17, 17, 18, 60];
 
+/** The team's CRM sheet, column for column. */
+export const CRM_COLS = [
+  'Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'LinkedIn',
+  'Notes', 'Status / comment', 'Next Call', 'Call 1', 'Call 2', 'Call 3', 'Call 4', 'Call 5',
+];
+export const CRM_WIDTHS = [18, 20, 16, 26, 24, 22, 20, 20, 28, 30, 40, 22, 18, 12, 12, 12, 12, 12];
+
 export const CALL_LOG_COLS = [
   'Called At', 'Name', 'Company', 'Job Title', 'Industry', 'Country', 'Dialed Number', 'Status', 'Duration (sec)', 'Note', 'Rep',
 ];
@@ -70,6 +77,42 @@ export function exportRows(leads: Lead[], records: CallRecord[]): Cell[][] {
   ]);
 }
 
+/** 12/2/2026: month/day/year without leading zeros, the way the CRM sheet writes dates. */
+export function fmtCrmDate(t: number | null | undefined): string {
+  if (!t) return '';
+  const d = new Date(t);
+  return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+}
+
+/** The dates of a lead's calls, oldest first: those made before the import, then those made in the dialer. */
+export function callDates(lead: Lead, leadRecords: CallRecord[]): number[] {
+  return [...(lead.priorCalls || []), ...leadRecords.map((r) => r.endedAt)].sort((a, b) => a - b);
+}
+
+/** One row per lead in the CRM sheet's own layout, ready to paste back. Call 1 to Call 5 hold the last five call dates. */
+export function crmRows(leads: Lead[], records: CallRecord[]): Cell[][] {
+  const byLead = groupRecords(records);
+  return leads.map((l) => {
+    const calls = callDates(l, byLead.get(l.id) || []).slice(-5).map(fmtCrmDate);
+    while (calls.length < 5) calls.push('');
+    const next = l.callbackAt ? `${fmtCrmDate(l.callbackAt)} ${p2(new Date(l.callbackAt).getHours())}:${p2(new Date(l.callbackAt).getMinutes())}` : '';
+    return [
+      l.timezone, l.industry, l.country, l.company, l.title, l.name, l.mobileRaw, l.workRaw, l.email, l.linkedin,
+      l.notes, settledStatus(l), next, ...calls,
+    ];
+  });
+}
+
+export function crmSheet(listName: string, leads: Lead[], records: CallRecord[]): SheetSpec {
+  return { sheetName: safeSheetName(listName), columns: CRM_COLS, widths: CRM_WIDTHS, rows: crmRows(leads, records) };
+}
+
+/** Tab-separated text for pasting straight into Google Sheets or Excel. Tabs and line breaks inside a cell become spaces. */
+export function toTsv(columns: string[], rows: Cell[][]): string {
+  const cell = (v: Cell) => String(v == null ? '' : v).replace(/[\t\r\n]+/g, ' ');
+  return [columns as Cell[]].concat(rows).map((r) => r.map(cell).join('\t')).join('\n');
+}
+
 /** One row per tagged call, oldest first. */
 export function callLogRows(leads: Lead[], records: CallRecord[]): Cell[][] {
   const byId = new Map(leads.map((l) => [l.id, l]));
@@ -106,7 +149,7 @@ export function toCsv(columns: string[], rows: Cell[][]): string {
 export const safeFileName = (name: string): string => name.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** "<list name> results YYYY-MM-DD" */
-export function fileBase(listName: string, kind: 'results' | 'call log' = 'results', now = new Date()): string {
+export function fileBase(listName: string, kind: 'results' | 'call log' | 'CRM' = 'results', now = new Date()): string {
   const base = safeFileName(listName) || 'call-list';
   return `${base} ${kind} ${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callLogRows, EXPORT_COLS, exportRows, fileBase, fmtStamp, safeSheetName, toCsv } from '../../src/shared/exporter';
+import { callLogRows, CRM_COLS, crmRows, EXPORT_COLS, exportRows, fileBase, fmtCrmDate, fmtStamp, safeSheetName, toCsv, toTsv } from '../../src/shared/exporter';
 import { buildLeads, guessMapping, parseDelimited } from '../../src/shared/importer';
 import { listStats, sessionRate } from '../../src/shared/stats';
 import type { CallRecord, Lead } from '../../src/shared/types';
@@ -7,7 +7,7 @@ import { fmtDur, ordinal } from '../../src/shared/format';
 
 const at = (h: number, m: number) => new Date(2026, 11, 2, h, m).getTime();
 const lead = (p: Partial<Lead>): Lead => ({
-  id: 'x', listId: 'L', position: 1, name: '', company: '', title: '', country: '', timezone: '', industry: '', mobileRaw: '', workRaw: '', email: '', number: '', numberWarning: '',
+  id: 'x', listId: 'L', position: 1, name: '', company: '', title: '', country: '', timezone: '', industry: '', mobileRaw: '', workRaw: '', email: '', linkedin: '', priorCalls: [], number: '', numberWarning: '',
   status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, notes: '', lastCalledAt: null, holdUntil: null, callbackAt: null, totalCallSeconds: 0, createdAt: 0, ...p,
 });
 const rec = (p: Partial<CallRecord>): CallRecord => ({
@@ -114,5 +114,68 @@ describe('typed times', () => {
       ['', null], ['25:00', null], ['12:60', null], ['13pm', null], ['abc', null], ['1:2:3', null],
     ];
     for (const [input, expected] of cases) expect([input, parseTime(input)]).toEqual([input, expected]);
+  });
+});
+
+describe('CRM sheet layout export', () => {
+  const day = (d: number, h = 10) => new Date(2026, 11, d, h, 0).getTime();
+  it('has the columns of the team sheet, in order', () => {
+    expect(CRM_COLS).toEqual([
+      'Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'LinkedIn',
+      'Notes', 'Status / comment', 'Next Call', 'Call 1', 'Call 2', 'Call 3', 'Call 4', 'Call 5',
+    ]);
+  });
+  it('writes dates as month/day/year without leading zeros', () => {
+    expect(fmtCrmDate(day(2))).toBe('12/2/2026');
+    expect(fmtCrmDate(new Date(2027, 0, 15).getTime())).toBe('1/15/2027');
+    expect(fmtCrmDate(null)).toBe('');
+  });
+  it('fills one row per lead with the status, next call and call dates only', () => {
+    const l = lead({
+      id: 'a', name: 'Elena Petrova', company: 'Balkan Freight', title: 'Buyer', country: 'Bulgaria', timezone: '+1', industry: 'Logistics',
+      mobileRaw: '0884 127 730', workRaw: '02 555 0100', email: 'e@example.com', linkedin: 'linkedin.com/in/elena', number: '+359884127730',
+      notes: 'Met at the expo', status: 'Callback', callbackAt: day(4, 14) + 30 * 60000, attempts: 2,
+    });
+    const rows = crmRows([l], [rec({ id: 'r1', leadId: 'a', endedAt: day(1), status: 'No Answer' }), rec({ id: 'r2', leadId: 'a', endedAt: day(2), status: 'Callback' })]);
+    expect(rows[0]).toEqual([
+      '+1', 'Logistics', 'Bulgaria', 'Balkan Freight', 'Buyer', 'Elena Petrova', '0884 127 730', '02 555 0100', 'e@example.com', 'linkedin.com/in/elena',
+      'Met at the expo', 'Callback', '12/4/2026 14:30', '12/1/2026', '12/2/2026', '', '', '',
+    ]);
+  });
+  it('keeps the call dates a lead had before the import, and shows the last five calls', () => {
+    const l = lead({ id: 'a', status: 'No Answer', priorCalls: [day(1), day(2), day(3)], attempts: 6 });
+    const records = [4, 5, 6].map((d) => rec({ id: 'r' + d, leadId: 'a', endedAt: day(d), status: 'No Answer' }));
+    expect(crmRows([l], records)[0].slice(13)).toEqual(['12/2/2026', '12/3/2026', '12/4/2026', '12/5/2026', '12/6/2026']);
+    expect(crmRows([lead({ id: 'b' })], [])[0].slice(11)).toEqual(['Queued', '', '', '', '', '', '']);
+  });
+  it('makes tab-separated text that pastes one value per cell', () => {
+    expect(toTsv(['A', 'B'], [['x\ty', 'two\nlines'], [3, '']])).toBe('A\tB\nx y\ttwo lines\n3\t');
+  });
+});
+
+describe('pitch script helpers', () => {
+  it('fills in the lead details and leaves unknown placeholders alone', async () => {
+    const { fillPitch } = await import('../../src/shared/pitch');
+    const l = lead({ name: 'Elena Petrova', company: 'Balkan Freight', title: 'Buyer', country: 'Bulgaria', industry: 'Logistics' });
+    expect(fillPitch('Hi {first name}, {My Name} here. Is {company} in {industry}? {Job Title} / {country} / {name} / {unknown} / {email}', l, 'Filip'))
+      .toBe('Hi Elena, Filip here. Is Balkan Freight in Logistics? Buyer / Bulgaria / Elena Petrova / {unknown} / {email}');
+    expect(fillPitch('Hi {first name}', null)).toBe('Hi {first name}');
+    expect(fillPitch('At {company}', lead({ name: 'X' }))).toBe('At {company}'); // empty detail: keep the placeholder visible
+  });
+  it('reads the text of a Word document', async () => {
+    const { docxXmlToText } = await import('../../src/shared/pitch');
+    const xml = '<w:document><w:body><w:p><w:r><w:t>Hello </w:t></w:r><w:r><w:t xml:space="preserve">Elena &amp; team</w:t></w:r></w:p><w:p></w:p><w:p><w:r><w:t>Line</w:t><w:br/><w:t>two</w:t><w:tab/><w:t>tabbed</w:t></w:r></w:p></w:body></w:document>';
+    expect(docxXmlToText(xml)).toBe('Hello Elena & team\n\nLine\ntwo\ttabbed');
+  });
+  it('only accepts LinkedIn addresses and plain emails', async () => {
+    const { linkedinUrl, isEmail, normalizePitch } = await import('../../src/shared/pitch');
+    expect(linkedinUrl('linkedin.com/in/elena')).toBe('https://linkedin.com/in/elena');
+    expect(linkedinUrl('http://www.linkedin.com/in/elena?x=1')).toBe('https://www.linkedin.com/in/elena?x=1');
+    expect(linkedinUrl('https://mk.linkedin.com/in/elena')).toBe('https://mk.linkedin.com/in/elena');
+    for (const bad of ['', 'https://evil.example/linkedin.com', 'https://linkedin.com.evil.example/in/x', 'javascript:alert(1)', 'file:///c:/x', 'notlinkedin.com/in/x']) expect(linkedinUrl(bad)).toBe('');
+    expect(isEmail('elena@example.com')).toBe(true);
+    for (const bad of ['', 'elena', 'a@b', 'a b@c.com', 'a@b.com?subject=x&body=<script>', null]) expect(isEmail(bad)).toBe(false);
+    expect(normalizePitch({ scripts: [{ id: 'a', name: 'One', text: 'x' }, { nope: 1 }], activeId: 'zzz' })).toEqual({ scripts: [{ id: 'a', name: 'One', text: 'x' }], activeId: 'a' });
+    expect(normalizePitch(null)).toEqual({ scripts: [], activeId: '' });
   });
 });
