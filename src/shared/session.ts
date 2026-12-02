@@ -25,6 +25,8 @@ export interface EngineHost {
   /** Hand the number to the active dialer adapter. */
   dial(number: string, lead: Lead): void | Promise<void>;
   dialSource(): DialSource;
+  /** End the call in the phone app, when the dialer can. */
+  hangup?(): void | Promise<void>;
   toast(message: string, ms?: number): void;
   saveLeads(leads: Lead[]): void;
   deleteLeads(ids: string[]): void;
@@ -65,6 +67,8 @@ export interface LeadEdit {
 }
 
 const MAX_UNDO = 20;
+/** Wait after hanging up before the next number is sent, so the phone app is ready for it. */
+export const HANGUP_WAIT_MS = 800;
 const byPosition = (a: Lead, b: Lead) => a.position - b.position || a.createdAt - b.createdAt;
 const label = (l: Lead) => l.name || l.number || 'Lead';
 
@@ -88,6 +92,8 @@ export class SessionEngine {
 
   private undoStack: UndoEntry[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Short wait between hanging up and dialing the next lead. */
+  private advanceTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private host: EngineHost) {}
 
@@ -192,6 +198,8 @@ export class SessionEngine {
   private clearCountdown(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.advanceTimer) clearTimeout(this.advanceTimer);
+    this.advanceTimer = null;
     this.state.countdown = null;
   }
 
@@ -447,8 +455,35 @@ export class SessionEngine {
     this.host.addRecord(record);
     this.host.tagged?.();
     this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : hold ? ` (${HOLD_AFTER_CALLS} calls: on hold for ${HOLD_DAYS} days)` : def.removes ? ' (removed from the list)' : ''}`, hold ? 5000 : undefined);
-    if (this.state.running && !this.state.paused) this.goNext(tagged.id);
-    else this.host.changed();
+    const advance = () => {
+      this.advanceTimer = null;
+      if (this.state.running && !this.state.paused && !this.current) this.goNext(tagged.id);
+      else this.host.changed();
+    };
+    if (settings.hangupOnTag && this.host.hangup) {
+      // End the call first, and give the phone app a moment before the next number arrives.
+      this.endCall(true);
+      this.host.changed();
+      this.advanceTimer = setTimeout(advance, HANGUP_WAIT_MS);
+    } else advance();
+  }
+
+  /** End the current call in the phone app. The lead still needs a status. */
+  endCall(quiet = false): void {
+    if (!this.host.hangup) return;
+    let result: void | Promise<void>;
+    try {
+      result = this.host.hangup();
+    } catch (e) {
+      this.host.toast('Could not end the call: ' + (e instanceof Error ? e.message : String(e)), 6000);
+      return;
+    }
+    if (result && typeof result.then === 'function') {
+      result.then(
+        () => { if (!quiet) this.host.toast('Hang up sent to Linkus. Now tap the result.'); },
+        (e) => this.host.toast('Could not end the call: ' + (e instanceof Error ? e.message : String(e)), 6000),
+      );
+    } else if (!quiet) this.host.toast('Hang up sent to Linkus. Now tap the result.');
   }
 
   /**
@@ -468,8 +503,8 @@ export class SessionEngine {
       this.host.changed();
       return;
     }
+    this.clearCountdown();
     if (this.state.currentLeadId !== u.lead.id) this.releaseCurrent();
-    else this.clearCountdown();
 
     // Restore the call state. Contact details edited since then are kept.
     const restored = this.patch(u.lead.id, {
@@ -555,7 +590,7 @@ export class SessionEngine {
     this.host.changed();
   }
 
-  /** Put finished retryable leads (No Answer) back in the queue. Returns how many. */
+  /** Put finished retryable leads (No Answer, Voicemail) back in the queue. Returns how many. */
   requeueNoAnswer(): number {
     const changed: Lead[] = [];
     this.leads = this.leads.map((l) => {

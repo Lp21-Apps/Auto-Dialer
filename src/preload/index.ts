@@ -22,6 +22,7 @@ const api: Api = {
   dial: call('dial'),
   setCallInProgress: (inProgress) => ipcRenderer.send('callInProgress', !!inProgress),
   openDefaultApps: call('openDefaultApps'),
+  hangup: call('hangup'),
   exportFile: call('exportFile'),
   importFile: call('importFile'),
   backup: call('backup'),

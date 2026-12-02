@@ -13,7 +13,7 @@ export type CallEvent =
 export interface Dialer {
   id: 'uri' | 'yeastar-api' | 'test';
   dial(number: string, lead: Lead): Promise<void>;
-  /** API only */
+  /** Ends the current call. URI dialer: by pressing the Linkus hang-up shortcut. API dialer: through the PBX. */
   hangup?(): Promise<void>;
   /** API only: ringing, answered, ended. Returns an unsubscribe function. */
   onCallEvent?(cb: (e: CallEvent) => void): () => void;

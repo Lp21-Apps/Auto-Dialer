@@ -11,6 +11,8 @@ export interface Launched {
   userData: string;
   /** Every URI the app handed to the operating system, in order (the fake dialer). */
   dialed(): Promise<string[]>;
+  /** Every shortcut the app pressed to hang up in Linkus (recorded, not really pressed). */
+  hotkeys(): Promise<string[]>;
   /** Make the next native "Save" dialog answer with this path. */
   saveTo(path: string): Promise<void>;
   /** Make the next native "Open" dialog answer with this path. */
@@ -25,7 +27,7 @@ export const newProfile = () => mkdtempSync(join(tmpdir(), 'auto-dialer-e2e-'));
 export async function launch(userData = newProfile()): Promise<Launched> {
   const app = await electron.launch({
     args: ['.', '--no-sandbox'],
-    env: { ...process.env, AUTO_DIALER_USER_DATA: userData, ELECTRON_RENDERER_URL: '' },
+    env: { ...process.env, AUTO_DIALER_USER_DATA: userData, AUTO_DIALER_FAKE_HOTKEYS: '1', ELECTRON_RENDERER_URL: '' },
   });
   // Fake dialer: record what would be handed to Windows instead of opening Linkus.
   await app.evaluate(({ shell }) => {
@@ -42,6 +44,7 @@ export async function launch(userData = newProfile()): Promise<Launched> {
     page,
     userData,
     dialed: () => app.evaluate(() => (globalThis as unknown as { __dialed: string[] }).__dialed.slice()),
+    hotkeys: () => app.evaluate(() => ((globalThis as unknown as { __hotkeys?: string[] }).__hotkeys || []).slice()),
     saveTo: (path) =>
       app.evaluate(({ dialog }, p) => {
         dialog.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as unknown as typeof dialog.showSaveDialog;

@@ -1,3 +1,5 @@
+import { parseHotkey } from './hotkey';
+
 export type StatusKey =
   | 'Queued'
   | 'Calling'
@@ -94,6 +96,12 @@ export interface Settings {
   skipDuplicates: boolean;
   repName: string;
   setupDismissed: boolean;
+  /** The Linkus shortcut that ends a call, e.g. "Ctrl+Shift+F". Empty turns End call off. */
+  hangupHotkey: string;
+  /** Bring Linkus to the front before pressing the shortcut (for when the shortcut only works inside Linkus). */
+  hangupFocusLinkus: boolean;
+  /** Hang up automatically when a status is tapped, before the next number dials. */
+  hangupOnTag: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -107,6 +115,9 @@ export const DEFAULT_SETTINGS: Settings = {
   skipDuplicates: true,
   repName: '',
   setupDismissed: false,
+  hangupHotkey: 'Ctrl+Shift+F',
+  hangupFocusLinkus: false,
+  hangupOnTag: false,
 };
 
 /** Clamp and fill a settings object that came from storage or the UI. */
@@ -127,6 +138,9 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     skipDuplicates: !!s.skipDuplicates,
     repName: String(s.repName || '').trim(),
     setupDismissed: !!s.setupDismissed,
+    hangupHotkey: String(s.hangupHotkey ?? '').trim() === '' ? '' : parseHotkey(s.hangupHotkey)?.label || DEFAULT_SETTINGS.hangupHotkey,
+    hangupFocusLinkus: !!s.hangupFocusLinkus,
+    hangupOnTag: !!s.hangupOnTag,
   };
 }
 

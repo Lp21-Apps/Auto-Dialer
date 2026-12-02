@@ -3,6 +3,7 @@ import type { BootData, UpdateStatus } from '../../shared/api';
 import type { Dialer } from '../../shared/dialer';
 import { callLogSheet, exportRows, EXPORT_COLS, fileBase, resultsSheet, toCsv, CALL_LOG_COLS, callLogRows } from '../../shared/exporter';
 import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type LeadFields } from '../../shared/importer';
+import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
@@ -107,6 +108,13 @@ const uriDialer: Dialer = {
     if (!isValidDialUri(uri)) throw new Error('the number is not valid');
     await window.api.dial(uri);
   },
+  // Click-to-call cannot control the call, so hanging up is done by pressing the Linkus shortcut.
+  async hangup() {
+    const s = get().settings;
+    const hk = parseHotkey(s.hangupHotkey);
+    if (!hk) throw new Error('set the Linkus hang-up shortcut in Settings first');
+    await window.api.hangup(hk.sendKeys, s.hangupFocusLinkus);
+  },
   capabilities: { detectsHangup: false, accurateDuration: false },
 };
 
@@ -115,6 +123,9 @@ const testDialer: Dialer = {
   id: 'test',
   async dial(number) {
     toast('Test mode: would dial ' + number);
+  },
+  async hangup() {
+    /* nothing to hang up in Test mode */
   },
   capabilities: { detectsHangup: false, accurateDuration: false },
 };
@@ -133,6 +144,7 @@ export const engine = new SessionEngine({
   settings: () => get().settings,
   dial: (number, lead) => activeDialer().dial(number, lead),
   dialSource: () => (activeDialer().id === 'yeastar-api' ? 'api' : 'uri'),
+  hangup: () => activeDialer().hangup?.(),
   toast,
   saveLeads: (leads) => void saved(window.api.saveLeads(leads)),
   deleteLeads: (ids) => void saved(window.api.deleteLeads(ids)),
@@ -196,6 +208,11 @@ export const stop = () => engine.stop();
 export const skip = () => engine.skip();
 export const redial = () => engine.redial();
 export const undo = () => engine.undo();
+export const endCall = () => {
+  if (!engine.callInProgress) return;
+  if (!get().settings.hangupHotkey) toast('Set the Linkus hang-up shortcut in Settings first.', 5000);
+  else engine.endCall();
+};
 export const tag = (status: StatusKey) => engine.tag(status);
 
 export async function callLead(id: string): Promise<void> {
