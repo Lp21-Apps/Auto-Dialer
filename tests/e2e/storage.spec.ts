@@ -250,7 +250,7 @@ test('CRM sheet layout: copy for Google Sheets and the Excel file, with call dat
   await page.getByTestId('btn-export').click();
   await page.getByTestId('export-crm-copy').click();
   await expect(toastText(page)).toContainText('Copied 2 leads in the CRM layout');
-  const lines = (await a.app.evaluate(({ clipboard }) => clipboard.readText())).split('\n').map((l) => l.split('\t'));
+  const lines = (await a.app.evaluate(({ clipboard }) => clipboard.readText())).split(/\r?\n/).map((l) => l.split('\t')); // Windows puts CRLF on the clipboard
   expect(lines[0]).toEqual(['Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'LinkedIn', 'Notes', 'Status / comment', 'Next Call', 'Call 1', 'Call 2', 'Call 3', 'Call 4', 'Call 5']);
   expect(lines[1]).toEqual(['+1', 'Logistics', 'Bulgaria', 'Balkan Freight', 'Buyer', 'Elena Petrova', '0884 127 730', '02 555 0100', 'elena@example.com', 'linkedin.com/in/elena', 'Met at the expo', 'Callback', `${tomorrow} 10:00`, '11/30/2026', '12/1/2026', today, '', '']);
   expect(lines[2].slice(5, 7)).toEqual(['Ivan Ivanov', '0884127731']);
