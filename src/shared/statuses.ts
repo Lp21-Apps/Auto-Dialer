@@ -2,7 +2,7 @@ import type { Lead, StatusKey } from './types';
 
 export interface StatusDef {
   key: StatusKey;
-  hotkey: '1' | '2' | '3' | '4' | '5' | '6';
+  hotkey: '1' | '2' | '3' | '4' | '5' | '6' | '7';
   /** CSS color token suffix: na, pi, vm, cb, ni, wn */
   colorToken: string;
   /** Shown by default. Extra statuses are behind one toggle in Settings. */
@@ -13,8 +13,10 @@ export interface StatusDef {
   noHold?: boolean;
   /** Tagging this status asks when to call again. The lead is dialed again once that time comes. */
   schedules?: boolean;
-  /** What the scheduled call is called: "callback" or "follow-up". */
+  /** What the scheduled time is called: "callback", "follow-up" or "meeting". */
   scheduleWord?: string;
+  /** The scheduled time is not a call: the dialer never dials the lead by itself (a booked meeting). */
+  noAutoCall?: boolean;
   /** The mark stays when a later call is not answered (Pitched): the lead is still Pitched, and its follow-up moves on a day. */
   sticky?: boolean;
   /** Tagging this status takes the lead out of the dialer list. It is kept for exports and can be restored. */
@@ -33,6 +35,8 @@ export const STATUSES: StatusDef[] = [
   { key: 'Not Interested', hotkey: '4', colorToken: 'ni', core: true, removes: true },
   { key: 'Callback', hotkey: '5', colorToken: 'cb', core: true, noHold: true, schedules: true, scheduleWord: 'callback' },
   { key: 'Wrong Number', hotkey: '6', colorToken: 'wn', core: true, removes: true },
+  // A meeting was agreed: kept in the list with the meeting time, counted apart from Pitched, never dialed by itself.
+  { key: 'Meeting Booked', hotkey: '7', colorToken: 'mb', core: true, noHold: true, schedules: true, scheduleWord: 'meeting', noAutoCall: true, sticky: true },
 ];
 
 export const CORE_STATUSES = STATUSES.filter((s) => s.core);
@@ -73,8 +77,11 @@ export const isOnHold = (l: Lead, now = Date.now()): boolean => l.holdUntil != n
 export const isHidden = (l: Lead): boolean => l.status !== 'Calling' && (isRemoved(l) || l.holdUntil != null);
 
 /** A callback whose agreed time has come. */
-export const isCallbackDue = (l: Lead, now = Date.now()): boolean =>
-  l.callbackAt != null && l.callbackAt <= now && !!statusDef(l.status)?.schedules;
+export const isCallbackDue = (l: Lead, now = Date.now()): boolean => {
+  if (l.callbackAt == null || l.callbackAt > now) return false;
+  const d = statusDef(l.status);
+  return !!d?.schedules && !d.noAutoCall;
+};
 
 /** Still to be called. */
 export const isOpen = (l: Lead, now = Date.now()): boolean =>
@@ -85,7 +92,9 @@ export const statusLabel = (l: Lead): string => {
   if (l.status === 'Calling') return l.status;
   if (l.holdUntil != null) return `${l.status}, on hold until ${dateOnly(l.holdUntil)}`;
   if (l.callbackAt != null && statusDef(l.status)?.schedules) {
-    const word = statusDef(l.status)?.scheduleWord === 'follow-up' ? ', follow-up' : '';
+    const sw = statusDef(l.status)?.scheduleWord;
+    if (sw === 'meeting') return `${l.status}, ${dateTime(l.callbackAt)}`;
+    const word = sw === 'follow-up' ? ', follow-up' : '';
     return isCallbackDue(l) ? `${l.status}${word} due now` : `${l.status}${word} ${dateTime(l.callbackAt)}`;
   }
   return l.pendingRetry ? `${l.status}, retry queued` : l.status;

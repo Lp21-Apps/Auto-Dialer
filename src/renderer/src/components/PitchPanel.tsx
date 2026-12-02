@@ -16,6 +16,9 @@ export function PitchPanel() {
   const [editing, setEditing] = useState(false);
   // Which version is showing: the tailored one when there is one, unless the rep asked for their own script.
   const [wantScript, setWantScript] = useState(false);
+  const objections = useApp((s) => s.objections);
+  const [tab, setTab] = useState<'pitch' | 'objections'>('pitch');
+  const [openObj, setOpenObj] = useState('');
   const change = (next: PitchData, now = false) => setPitch(next, now);
 
   // The lead the pitch is for: the one on the call, or the one coming up next.
@@ -85,6 +88,23 @@ export function PitchPanel() {
         )}
         <button className="ghost" title="Hide the pitch. Key: T" aria-label="Hide the pitch" onClick={() => void saveSettings({ ...settings, pitchOpen: false }, true)}>✕</button>
       </div>
+      <div className="seg pitchTabs">
+        <button className={tab === 'pitch' ? 'on' : ''} data-testid="tab-pitch" onClick={() => setTab('pitch')}>Pitch</button>
+        <button className={tab === 'objections' ? 'on' : ''} data-testid="tab-objections" onClick={() => setTab('objections')}>Objections ({objections.length})</button>
+      </div>
+      {tab === 'objections' && (
+        <div className="objections" data-testid="objections" style={{ fontSize: settings.pitchFontSize }}>
+          {objections.length === 0 && <div className="muted">No objection answers yet.</div>}
+          {objections.map((o) => (
+            <div key={o.id} className={'objection' + (openObj === o.id ? ' open' : '')}>
+              <button data-testid="objection" aria-expanded={openObj === o.id} onClick={() => setOpenObj(openObj === o.id ? '' : o.id)}>{o.title}</button>
+              {openObj === o.id && <div className="answer" data-testid="objection-answer">{fillPitch(o.answer, target, settings.repName) || <span className="muted">No answer written yet.</span>}</div>}
+            </div>
+          ))}
+          <button className="ghost small" data-testid="objections-edit" onClick={() => openModal({ type: 'objections' })}>Edit the answers</button>
+        </div>
+      )}
+      {tab === 'pitch' && (<>
       <div className="pitchTools">
         <button data-testid="pitch-edit" className={editing ? 'primary' : ''} onClick={() => setEditing((e) => !e)}>{editing ? 'Done' : 'Write / edit'}</button>
         <button data-testid="pitch-load" title="Load the pitch from a Word (.docx) or text file" onClick={() => void load()}>Load document</button>
@@ -143,6 +163,7 @@ export function PitchPanel() {
           {shown || <span className="muted">This pitch is empty. Press "Write / edit" to type it, or "Load document".</span>}
         </div>
       )}
+      </>)}
     </aside>
   );
 }

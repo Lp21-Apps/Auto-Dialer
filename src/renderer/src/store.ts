@@ -11,13 +11,14 @@ import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
 import { addPickup, fillTemplate, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
 import { guessMapping } from '../../shared/importer';
+import { calendarEvent, dayStart, type AgendaItem, type Objection, type SearchHit } from '../../shared/daily';
 import { normalizePitch, type PitchData } from '../../shared/pitch';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead, type TailorModel } from '../../shared/tailor';
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
 import { applyUpdates, planPush } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
-import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
+import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
 /* ---------- UI state --------------------------------------------------------- */
 
@@ -31,6 +32,10 @@ export type ModalState =
   | { type: 'snooze'; leadId: string }
   | { type: 'dnc' }
   | { type: 'emails' }
+  | { type: 'agenda' }
+  | { type: 'search' }
+  | { type: 'recap' }
+  | { type: 'objections' }
   | { type: 'help' }
   | null;
 
@@ -74,6 +79,11 @@ interface AppState {
   /** How past calls went per country and hour. */
   pickup: PickupStats;
   emailTemplates: EmailTemplate[];
+  /** Every call made today, in every list. */
+  today: CallRecord[];
+  /** Scheduled callbacks, follow-ups and meetings in every list. */
+  agenda: AgendaItem[];
+  objections: Objection[];
   /** A way back after a bulk action (reset, remove all, delete list). */
   bulkUndo: { text: string; restore: () => Promise<void> } | null;
   /** The rep's pitch scripts. Null until loaded. */
@@ -107,6 +117,9 @@ export const useApp = create<AppState>(() => ({
   dnc: [],
   pickup: {},
   emailTemplates: [],
+  today: [],
+  agenda: [],
+  objections: [],
   bulkUndo: null,
   pitch: null,
   claude: { hasKey: false, model: DEFAULT_TAILOR_MODEL },
@@ -203,19 +216,37 @@ export const engine = new SessionEngine({
   block: (lead, reason) => void dncAdd([{ number: lead.number, name: lead.name, reason, addedAt: Date.now() }], true),
   unblock: (lead) => void dncRemove([lead.number], true),
   toast,
-  saveLeads: (leads) => void saved(window.api.saveLeads(leads)),
-  deleteLeads: (ids) => void saved(window.api.deleteLeads(ids)),
-  clearList: (id) => void saved(window.api.clearList(id)),
+  saveLeads: (leads) => {
+    void saved(window.api.saveLeads(leads));
+    refreshDay();
+  },
+  deleteLeads: (ids) => {
+    void saved(window.api.deleteLeads(ids));
+    refreshDay();
+  },
+  clearList: (id) => {
+    void saved(window.api.clearList(id));
+    refreshDay();
+  },
   addRecord: (r) => {
     void saved(window.api.addRecord(r));
     // Keep learning which hours get picked up.
     const lead = engine.leads.find((l) => l.id === r.leadId);
     const pickup = { ...get().pickup };
     addPickup(pickup, lead?.country || '', r.startedAt, r.status);
-    set({ pickup });
+    // Today's numbers move at once; the database is read again right after.
+    set((s) => ({ pickup, today: r.endedAt >= dayStart() ? [...s.today.filter((x) => x.id !== r.id), r] : s.today }));
+    refreshDay();
   },
-  deleteRecords: (ids) => void saved(window.api.deleteRecords(ids)),
-  deleteRecordsForList: (id) => void saved(window.api.deleteRecordsForList(id)),
+  deleteRecords: (ids) => {
+    void saved(window.api.deleteRecords(ids));
+    set((s) => ({ today: s.today.filter((x) => !ids.includes(x.id)) }));
+    refreshDay();
+  },
+  deleteRecordsForList: (id) => {
+    void saved(window.api.deleteRecordsForList(id));
+    refreshDay();
+  },
   changed: () => {
     const inCall = engine.callInProgress;
     if (inCall !== lastCallInProgress) {
@@ -231,6 +262,33 @@ export const engine = new SessionEngine({
   focusLead: (id) => set((s) => ({ focus: { id, n: (s.focus?.n || 0) + 1 } })),
   tagged: () => set((s) => ({ taggedTick: s.taggedTick + 1 })),
 });
+
+/* ---------- Today and the agenda, from every list ----------------------------------------- */
+
+let dayTimer: ReturnType<typeof setTimeout> | null = null;
+/** Read today's calls and the scheduled calls again, shortly after something changed. */
+export function refreshDay(): void {
+  if (dayTimer) clearTimeout(dayTimer);
+  dayTimer = setTimeout(() => {
+    dayTimer = null;
+    void Promise.all([window.api.recordsSince(dayStart()), window.api.agenda()])
+      .then(([today, agenda]) => set({ today, agenda }))
+      .catch(() => {});
+  }, 250);
+}
+
+/** The agenda as it is this moment: the open list from memory, the other lists as last read. */
+export function agendaNow(): AgendaItem[] {
+  const { agenda, activeListId, lists } = get();
+  const listName = lists.find((l) => l.id === activeListId)?.name || '';
+  const here = engine.leads
+    .filter((l) => l.callbackAt != null && !!statusDef(l.status === 'Calling' ? l.prevStatus || '' : l.status)?.schedules)
+    .map((l) => ({
+      id: l.id, listId: l.listId, listName, name: l.name, company: l.company, number: l.number,
+      status: l.status === 'Calling' ? l.prevStatus || 'Queued' : l.status, callbackAt: l.callbackAt!, timezone: l.timezone,
+    }));
+  return [...agenda.filter((i) => i.listId !== activeListId), ...here];
+}
 
 const leadName = (id: string) => {
   const l = engine.leads.find((x) => x.id === id);
@@ -252,6 +310,9 @@ export async function init(): Promise<void> {
     void window.api.dncList().then(setDnc).catch(() => {});
     void window.api.pickupStats().then((pickup) => set({ pickup })).catch(() => {});
     void window.api.getEmailTemplates().then((emailTemplates) => set({ emailTemplates })).catch(() => {});
+    void window.api.getObjections().then((objections) => set({ objections })).catch(() => {});
+    refreshDay();
+    setInterval(refreshDay, 60_000);
     setInterval(() => void autoPull(), 60_000);
     void window.api.getPitch().then((d) => set({ pitch: normalizePitch(d) })).catch(() => set({ pitch: normalizePitch(null) }));
     void window.api.claudeGetConfig().then((c) => set({ claude: c })).catch(() => {});
@@ -309,20 +370,105 @@ export const tag = (status: StatusKey) => {
   if (!engine.callInProgress) engine.tag(status);
   else if (statusDef(status)?.schedules) openModal({ type: 'callback', status });
   // A pitched lead did not answer: it stays Pitched, so ask for the new follow-up time.
-  else if (statusDef(status)?.retryable && prev && statusDef(prev)?.sticky) openModal({ type: 'callback', status, keeps: prev });
+  else if (statusDef(status)?.retryable && prev && statusDef(prev)?.sticky && !statusDef(prev)?.noAutoCall) openModal({ type: 'callback', status, keeps: prev });
   else tagAndSend(() => engine.tag(status));
 };
 
 /** Save a Callback or Pitched result with the agreed time (or none). */
-export function tagCallback(status: StatusKey, callbackAt: number | null): void {
+export function tagCallback(status: StatusKey, callbackAt: number | null, calendar = false): void {
+  const lead = engine.current;
   closeModal();
   tagAndSend(() => engine.tag(status, { callbackAt }));
+  // What the entry is called follows what the lead now is: a pitched lead that did not answer still gets a follow-up.
+  const now = lead && engine.leads.find((l) => l.id === lead.id);
+  if (calendar && now && callbackAt != null) void addToCalendar(now.id, now.status, callbackAt);
+}
+
+/** Put a scheduled call or meeting in the rep's calendar (Google Calendar or Outlook, as chosen in Settings). */
+export async function addToCalendar(leadId: string, status: string, at: number): Promise<void> {
+  const kind = get().settings.calendar;
+  const lead = engine.leads.find((l) => l.id === leadId);
+  if (kind === 'off' || !lead) return;
+  try {
+    await window.api.openCalendar(kind, calendarEvent(lead, status, at));
+    toast(kind === 'google' ? 'Google Calendar opened: press Save there.' : 'Appointment opened in your calendar: press Save there.', 5000);
+  } catch (e) {
+    toast('Could not open the calendar: ' + errText(e), 7000);
+  }
+}
+
+/* ---------- Quick notes, work number, objections ------------------------------------------- */
+
+/** Add a one-tap phrase to the notes of the current call. */
+export function addQuickNote(text: string): void {
+  if (!engine.current) return;
+  const cur = engine.state.notes.trim();
+  if (cur.split(/\s*[,|]\s*/).includes(text)) return;
+  engine.setNotes(cur ? `${cur}, ${text}` : text);
+}
+
+/** Dial the lead's work number instead of the mobile (or back). On a live call the new number is dialed at once. */
+export async function useWorkNumber(id: string, on: boolean): Promise<void> {
+  const lead = engine.leads.find((x) => x.id === id);
+  if (!lead) return;
+  const target = cleanDial(lead.mobileRaw, lead.workRaw, lead.country, get().settings.defaultCountry, on).number;
+  if (dncSet.has(target) && !(await confirmBox('On the do-not-call list', `${target} is on the do-not-call list. Call ${leadName(id)} on it anyway?`, 'Call anyway', true))) return;
+  if (!engine.setDialWork(id, on)) return toast(on ? 'This lead has no work number.' : 'This lead has no mobile number.');
+  const l = engine.leads.find((x) => x.id === id);
+  if (engine.current?.id === id && engine.state.dialed) engine.redial();
+  else toast(`${leadName(id)} will be called on the ${on ? 'work number' : 'mobile'}: ${l?.number}.`, 4000);
+}
+
+export async function saveObjections(list: Objection[]): Promise<void> {
+  set({ objections: list });
+  await saved(window.api.saveObjections(list));
+}
+
+/* ---------- Agenda and search: go to a lead in any list ----------------------------------------- */
+
+/** Show a lead in the list, in whichever list it is. Optionally call it. */
+export async function goToLead(listId: string, id: string, call = false): Promise<void> {
+  if (listId !== get().activeListId) {
+    if (!get().lists.some((l) => l.id === listId)) return toast('That list is no longer there.');
+    if (!(await confirmLeaveCall('Switch list'))) return;
+    await showList(listId);
+  }
+  const l = engine.leads.find((x) => x.id === id);
+  if (!l) return toast('That lead is no longer in the list.');
+  closeModal();
+  // Make sure the row is showing: clear the search and selection, and pick the filter that holds it.
+  const filter = l.status === 'Calling' ? 'all' : l.holdUntil != null ? 'hold' : statusDef(l.status)?.removes ? l.status : 'all';
+  set((s) => ({ search: '', filter, view: DEFAULT_VIEW, focus: { id, n: (s.focus?.n || 0) + 1 }, v: s.v + 1 }));
+  if (call) await callLead(id);
+}
+
+export async function searchEverywhere(query: string): Promise<SearchHit[]> {
+  try {
+    return await window.api.searchLeads(query);
+  } catch {
+    return [];
+  }
+}
+
+export async function restoreAuto(name: string): Promise<void> {
+  if (!(await confirmLeaveCall('Restore'))) return;
+  await fileAction(() => window.api.restoreAuto(name), 'Restored from'); // the page reloads on success
 }
 
 const announcedCallbacks = new Set<string>();
 
 /** Tell the rep when a callback becomes due: a toast, and a Windows notification if the app is in the background. */
 function checkCallbacks(firstRun = false): void {
+  // A meeting is not dialed, so the rep is reminded shortly before it starts.
+  const now = Date.now();
+  for (const m of agendaNow()) {
+    if (!statusDef(m.status)?.noAutoCall || m.callbackAt < now || m.callbackAt > now + 15 * 60_000 || announcedCallbacks.has('m:' + m.id + ':' + m.callbackAt)) continue;
+    announcedCallbacks.add('m:' + m.id + ':' + m.callbackAt);
+    const at = new Date(m.callbackAt);
+    const text = `Meeting with ${m.name || m.number}${m.company ? ' at ' + m.company : ''} at ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}.`;
+    toast(text, 10000);
+    window.api.notify('Meeting soon', text);
+  }
   const fresh = engine.dueCallbacks().filter((l) => !announcedCallbacks.has(l.id + ':' + l.callbackAt));
   if (!fresh.length) return;
   for (const l of fresh) announcedCallbacks.add(l.id + ':' + l.callbackAt);
@@ -784,6 +930,7 @@ async function showList(id: string): Promise<void> {
   set({ activeListId: id, search: '', filter: 'all', view: DEFAULT_VIEW });
   engine.load(id, data.leads, data.records);
   checkCallbacks(true);
+  refreshDay();
   void saved(window.api.setActiveList(id));
 }
 
@@ -822,7 +969,7 @@ export async function duplicateList(): Promise<void> {
   const copy = { id: uid(), name: list.name + ' (copy)', createdAt: Date.now(), archived: false };
   const leads = engine.leads.map((l, i) => ({
     ...makeLead({}, copy.id, i + 1),
-    name: l.name, company: l.company, title: l.title, country: l.country, timezone: l.timezone, industry: l.industry, mobileRaw: l.mobileRaw, workRaw: l.workRaw, email: l.email, linkedin: l.linkedin, number: l.number, numberWarning: l.numberWarning,
+    name: l.name, company: l.company, title: l.title, country: l.country, timezone: l.timezone, industry: l.industry, mobileRaw: l.mobileRaw, workRaw: l.workRaw, email: l.email, linkedin: l.linkedin, number: l.number, numberWarning: l.numberWarning, dialWork: !!l.dialWork,
   }));
   await saved(window.api.saveList(copy));
   await saved(window.api.saveLeads(leads));
@@ -896,7 +1043,7 @@ export async function addLead(fields: LeadFields): Promise<boolean> {
  * and the rep is asked about people who are already in another list. `quiet` is for the automatic Google Sheets pull:
  * no questions, and a message only when something changed.
  */
-export async function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean, skipDuplicates: boolean, quiet = false): Promise<boolean> {
+export async function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean, skipDuplicates: boolean, quiet = false, skipWarned = false): Promise<boolean> {
   const data = hasHeader ? rows.slice(1) : rows;
   if (!data.length) {
     if (!quiet) toast('Nothing to import yet. Paste some rows first.');
@@ -920,6 +1067,7 @@ export async function importRows(rows: string[][], map: FieldKey[], hasHeader: b
     defaultCountry: s.defaultCountry,
     room: Math.max(0, MAX_LEADS_PER_LIST - engine.leads.length),
     blocked: dncSet,
+    skipWarned,
   });
   let leads = result.leads;
   let elsewhere = 0;
@@ -1000,7 +1148,7 @@ export async function deleteLead(id: string): Promise<boolean> {
   return true;
 }
 
-export const previewNumber = (mobile: string, work: string, country: string) => cleanDial(mobile, work, country, get().settings.defaultCountry);
+export const previewNumber = (mobile: string, work: string, country: string, preferWork = false) => cleanDial(mobile, work, country, get().settings.defaultCountry, preferWork);
 
 /* ---------- Settings ----------------------------------------------------------------------- */
 

@@ -183,3 +183,57 @@ describe('do-not-call list, other lists and call statistics', () => {
     store.close();
   });
 });
+
+describe('today, agenda, search and the work number choice', () => {
+  it('reads calls, scheduled leads and search hits from every list, and keeps the work number choice', () => {
+    const store = new Store(tmpDb());
+    const a = store.getLists()[0];
+    store.saveList({ id: 'B', name: 'Second', createdAt: 2, archived: false });
+    const elena = { ...makeLead({ name: 'Elena Petrova', company: 'Balkan Freight', mobile: '+359884127730', work: '+35928001234', email: 'elena@example.com', status: 'Callback' }, a.id, 1), callbackAt: 5000, dialWork: true, number: '+35928001234' };
+    const marko = { ...makeLead({ name: 'Marko 100%', company: 'Vardar', mobile: '+38970123456', notes: 'asked about pricing', status: 'Meeting Booked' }, 'B', 1), callbackAt: 9000 };
+    const ana = { ...makeLead({ name: 'Ana', mobile: '+385915550101', status: 'No Answer' }, 'B', 2), callbackAt: 7000 }; // not a scheduling status
+    store.saveLeads([elena, marko, ana]);
+    const loaded = store.loadList(a.id).leads[0];
+    expect(loaded).toMatchObject({ dialWork: true, number: '+35928001234' });
+    expect(store.loadList('B').leads[0].dialWork).toBe(false);
+    // A change of default country keeps the chosen number.
+    store.saveSettings({ ...store.getSettings(), defaultCountry: 'Bulgaria' });
+    expect(store.loadList(a.id).leads[0].number).toBe('+35928001234');
+
+    expect(store.agenda().map((i) => [i.name, i.listName, i.status, i.callbackAt])).toEqual([
+      ['Elena Petrova', a.name, 'Callback', 5000], ['Marko 100%', 'Second', 'Meeting Booked', 9000],
+    ]);
+
+    const rec = (id: string, leadId: string, listId: string, endedAt: number) => ({ id, leadId, listId, startedAt: endedAt - 10, endedAt, durationSec: 10, status: 'No Answer' as const, note: '', source: 'uri' as const });
+    store.addRecords([rec('r1', elena.id, a.id, 100), rec('r2', marko.id, 'B', 200), rec('r3', ana.id, 'B', 300)]);
+    expect(store.recordsSince(200).map((r) => r.id)).toEqual(['r2', 'r3']);
+
+    const names = (q: string) => store.searchLeads(q).map((h) => h.name);
+    expect(names('elena')).toEqual(['Elena Petrova']);
+    expect(names('VARDAR')).toEqual(['Marko 100%']);
+    expect(names('pricing')).toEqual(['Marko 100%']);
+    expect(names('example.com')).toEqual(['Elena Petrova']);
+    expect(names('070 123')).toEqual(['Marko 100%']); // a number, however it is typed
+    expect(names('2800 1234')).toEqual(['Elena Petrova']);
+    expect(names('100%')).toEqual(['Marko 100%']); // % is a plain character, not a wildcard
+    expect(names('%')).toEqual([]);
+    expect(names('a')).toEqual([]); // too short
+    expect(names('000')).toEqual([]); // zeros alone match nobody, not everybody
+    store.saveLeads([makeLead({ name: 'Иван Петров', company: 'Čelik d.o.o.', mobile: '+359884000111' }, 'B', 3)]);
+    expect(names('иван')).toEqual(['Иван Петров']); // capitals in Cyrillic and with accents
+    expect(names('ПЕТРОВ')).toEqual(['Иван Петров']);
+    expect(names('čelik')).toEqual(['Иван Петров']);
+    expect(store.searchLeads('marko')[0]).toMatchObject({ listName: 'Second', status: 'Meeting Booked', attempts: 0 });
+    store.close();
+  });
+  it('adds the work number choice in the upgrade from an older database', () => {
+    const file = tmpDb();
+    createV1(file);
+    const store = new Store(file);
+    const lead = store.loadList('L1').leads[0];
+    expect(lead.dialWork).toBe(false);
+    store.saveLeads([{ ...lead, dialWork: true }]);
+    expect(store.loadList('L1').leads[0].dialWork).toBe(true);
+    store.close();
+  });
+});

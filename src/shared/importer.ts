@@ -270,6 +270,8 @@ export interface BuildOptions {
   existingLeads?: Lead[];
   /** Numbers on the do-not-call list. New leads with one of these are left out. */
   blocked?: Set<string>;
+  /** Leave out new leads whose number looks wrong (too short, too long, no country code). */
+  skipWarned?: boolean;
 }
 
 export interface BuildResult {
@@ -286,6 +288,11 @@ export interface BuildResult {
   unchanged: number;
   /** New leads left out because their number is on the do-not-call list. */
   blocked: number;
+  /** New leads whose number looks wrong. Added anyway, unless skipWarned is on: then they are in leftOut. */
+  warned: number;
+  leftOut: number;
+  /** A few of those, to show the rep. */
+  problems: { name: string; number: string; warning: string }[];
 }
 
 const DETAIL_KEYS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'email', 'linkedin', 'mobileRaw', 'workRaw'] as const;
@@ -310,7 +317,8 @@ export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = ''
     changed = true;
   }
   if (!changed) return null;
-  const dial = cleanDial(next.mobileRaw, next.workRaw, next.country, defaultCountry);
+  const dial = cleanDial(next.mobileRaw, next.workRaw, next.country, defaultCountry, !!next.dialWork);
+  if (next.dialWork && !(dial.source === 'work' && /\d/.test(next.mobileRaw))) next.dialWork = false;
   if (dial.number && (dial.number.startsWith('+') || !existing.number.startsWith('+'))) {
     next.number = dial.number;
     next.numberWarning = dial.warning;
@@ -415,6 +423,9 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
   let noNumber = 0;
   let overLimit = 0;
   let blocked = 0;
+  let warned = 0;
+  let leftOut = 0;
+  const problems: BuildResult['problems'] = [];
   const room = o.room ?? Infinity;
   let pos = o.startPosition;
   for (const r of data) {
@@ -442,18 +453,23 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
       if (match || knownNumbers.has(l.number)) { duplicates++; continue; } // same person twice in this import
     }
     if (o.blocked?.has(l.number)) { blocked++; continue; }
+    if (l.numberWarning) {
+      if (problems.length < 5) problems.push({ name: l.name, number: l.number, warning: l.numberWarning });
+      if (o.skipWarned) { leftOut++; continue; }
+      warned++;
+    }
     if (leads.length >= room) { overLimit++; continue; }
     if (o.skipDuplicates) index.add(l);
     leads.push(l);
     pos++;
   }
   const updates = [...updatedById.values()];
-  return { leads, added: leads.length, duplicates, noNumber, overLimit, updates, updated: updates.length, unchanged, blocked };
+  return { leads, added: leads.length, duplicates, noNumber, overLimit, updates, updated: updates.length, unchanged, blocked, warned, leftOut, problems };
 }
 
 /** "Added 4 leads, skipped 1 duplicate, 1 without a number." */
 export function importSummary(
-  r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number; updated?: number; unchanged?: number; blocked?: number; elsewhere?: number },
+  r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number; updated?: number; unchanged?: number; blocked?: number; elsewhere?: number; leftOut?: number },
 ): string {
   return (
     `Added ${r.added} lead${r.added === 1 ? '' : 's'}` +
@@ -462,6 +478,7 @@ export function importSummary(
     (r.duplicates ? `, skipped ${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'}` : '') +
     (r.noNumber ? `, ${r.noNumber} without a number` : '') +
     (r.blocked ? `, ${r.blocked} on the do-not-call list` : '') +
+    (r.leftOut ? `, ${r.leftOut} left out because the number looks wrong` : '') +
     (r.elsewhere ? `, ${r.elsewhere} already in another list` : '') +
     '.' +
     (r.overLimit ? ` ${r.overLimit} left out: a list holds up to 9,999 leads. Put the rest in a new list.` : '')

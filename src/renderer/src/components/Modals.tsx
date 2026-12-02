@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { COUNTRY_NAMES } from '../../../shared/countries';
 import { fmtDur, parseTime } from '../../../shared/format';
 import { parseHotkey } from '../../../shared/hotkey';
-import { FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
+import { buildLeads, FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
+import { dayRecap, dayStart, groupAgenda, recapText, type AgendaItem, type Objection, type SearchHit } from '../../../shared/daily';
+import { fmtStamp } from '../../../shared/exporter';
+import { leadTime } from '../../../shared/hours';
+import { statusDef, statusToken } from '../../../shared/statuses';
 import { bestHours, type EmailTemplate } from '../../../shared/extras';
-import { uid } from '../../../shared/types';
+import { MAX_LEADS_PER_LIST, uid } from '../../../shared/types';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
@@ -13,7 +17,7 @@ import type { Settings, StatusKey } from '../../../shared/types';
 import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
   dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
-  testSheet, toast, useApp,
+  testSheet, toast, useApp, agendaNow, goToLead, isOnDnc, restoreAuto, saveObjections, searchEverywhere,
 } from '../store';
 
 /* ---------- Building blocks ---------------------------------------------------- */
@@ -119,8 +123,22 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
   const mapping = Array.from({ length: ncol }, (_, i) => map[i] || 'ignore');
   const data = hasHeader ? parsed.slice(1) : parsed;
   const noMobile = !mapping.includes('mobile') && !mapping.includes('work') && !mapping.includes('dialed');
+  const [skipWarned, setSkipWarned] = useState(false);
+  const defaultCountry = useApp((s) => s.settings.defaultCountry);
+  const dncCount = useApp((s) => s.dnc.length);
+  const mapKey = mapping.join(',');
+  // A dry run of the import, so problems show before anything is added.
+  const checkRows = useDeferredValue(parsed);
+  const check = useMemo(() => {
+    if (!data.length || noMobile) return null;
+    return buildLeads(checkRows, {
+      listId: engine.listId, hasHeader, map: mapping, skipDuplicates: skipDup, existingNumbers: engine.leads.map((l) => l.number), existingLeads: engine.leads,
+      startPosition: 0, defaultCountry, room: Math.max(0, MAX_LEADS_PER_LIST - engine.leads.length),
+      blocked: { has: (n: string) => isOnDnc(n) } as Set<string>, skipWarned,
+    });
+  }, [checkRows, mapKey, hasHeader, skipDup, skipWarned, defaultCountry, dncCount]); // eslint-disable-line react-hooks/exhaustive-deps
   const doImport = () => {
-    void importRows(parsed, mapping, hasHeader, skipDup).then((ok) => ok && closeModal());
+    void importRows(parsed, mapping, hasHeader, skipDup, false, skipWarned).then((ok) => ok && closeModal());
   };
 
   return (
@@ -175,6 +193,31 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
             <b>{data.length}</b> row{data.length === 1 ? '' : 's'} found{data.length > 6 ? ', first 6 shown' : ''}.{' '}
             {noMobile && <span className="err">Pick which column is the Mobile (or Work) number.</span>}
           </div>
+          {check && (
+            <div className="importCheck" data-testid="import-check">
+              <b>Check before importing:</b>{' '}
+              <span className="ok" data-testid="check-add">{check.added} new</span>
+              {check.updated > 0 && <span data-testid="check-update">{check.updated} already in the list, updated</span>}
+              {check.unchanged > 0 && <span>{check.unchanged} already up to date</span>}
+              {check.duplicates > 0 && <span className="bad" data-testid="check-dup">{check.duplicates} duplicate{check.duplicates === 1 ? '' : 's'} left out</span>}
+              {check.noNumber > 0 && <span className="bad" data-testid="check-nonumber">{check.noNumber} without a number left out</span>}
+              {check.blocked > 0 && <span className="bad" data-testid="check-dnc">{check.blocked} on the do-not-call list left out</span>}
+              {check.overLimit > 0 && <span className="bad">{check.overLimit} over the 9,999 limit left out</span>}
+              {check.warned + check.leftOut > 0 && (
+                <div className="checkWarn" data-testid="check-warned">
+                  <span className="bad">{check.warned + check.leftOut} number{check.warned + check.leftOut === 1 ? '' : 's'} look wrong</span>:{' '}
+                  {check.problems.map((p) => `${p.name || p.number} (${p.number}: ${p.warning.toLowerCase()})`).join(', ')}
+                  {check.warned + check.leftOut > check.problems.length ? ', and more' : ''}.{' '}
+                  <label className="check">
+                    <input type="checkbox" data-testid="import-skipwarned" checked={skipWarned} onChange={(e) => setSkipWarned(e.target.checked)} /> Leave these out
+                  </label>
+                  {!defaultCountry && check.problems.some((p) => /country code/i.test(p.warning)) && (
+                    <div className="small muted">Tip: add a Country column, or set a Default country in Settings, so the dialing code is added.</div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div className="preview">
             <table>
               <thead>
@@ -233,11 +276,15 @@ function toStamp(date: string, typedTime: string): number | null {
 
 function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey }) {
   const lead = engine.current;
-  const followUp = status === 'Pitched' || !!keeps;
+  const meeting = status === 'Meeting Booked' && !keeps;
+  const followUp = status === 'Pitched' || !!keeps || meeting;
+  const calendar = useApp((s) => s.settings.calendar);
+  // A meeting or a follow-up days away belongs in the calendar. A callback in an hour usually does not.
+  const [toCalendar, setToCalendar] = useState(status !== 'Callback' || !!keeps);
   // A callback is usually soon ("call me back in two hours"). A follow-up after a pitch is usually days away.
   const [when, setWhen] = useState(() => {
     const d = new Date();
-    if (status === 'Pitched' || keeps) {
+    if (status === 'Pitched' || keeps || status === 'Meeting Booked') {
       d.setDate(d.getDate() + 1);
       d.setHours(10, 0, 0, 0);
     } else {
@@ -246,7 +293,6 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
     }
     return { date: dateValue(d), time: timeValue(d) };
   });
-  if (!lead) return null;
   const stamp = toStamp(when.date, when.time);
   const timeOk = parseTime(when.time) != null;
   const quick = (label: string, make: () => Date, id: string) => (
@@ -270,11 +316,13 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
   const inMinutes = (m: number) => () => new Date(Date.now() + m * 60_000);
   const templates = useApp((s) => s.emailTemplates);
   const [emailAfter, setEmailAfter] = useState('');
+  if (!lead) return null;
   const canEmail = followUp && !keeps && !!lead?.email && templates.length > 0;
+  const canCalendar = calendar !== 'off';
   // The follow-up email opens after the result is saved, so the call is logged first.
   const finish = (at: number | null) => {
     const id = lead?.id || '';
-    tagCallback(status, at);
+    tagCallback(status, at, canCalendar && toCalendar && at != null);
     if (canEmail && emailAfter && id) void emailLead(id, emailAfter);
   };
   const save = () => stamp != null && finish(stamp);
@@ -283,7 +331,9 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
       title={
         keeps
           ? `${status}. Follow up with ${lead.name || lead.number} again when?`
-          : followUp
+          : meeting
+            ? `Meeting booked with ${lead.name || lead.number}. When is it?`
+            : followUp
             ? `Pitched. Follow up with ${lead.name || lead.number} when?`
             : `Call ${lead.name || lead.number} back when?`
       }
@@ -293,10 +343,10 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
       footer={
         <>
           <button className="left" data-testid="cb-none" title={keeps ? `Keep the lead as ${keeps} without a new follow-up. The dialer will not call it again by itself.` : `Mark as ${status} without a time. The dialer will not call this lead again by itself.`} onClick={() => finish(null)}>
-            {followUp ? 'No follow-up' : 'No set time'}
+            {meeting ? 'No set time' : followUp ? 'No follow-up' : 'No set time'}
           </button>
           <button onClick={closeModal}>Cancel</button>
-          <button className="primary" data-testid="cb-save" disabled={stamp == null} onClick={save}>{followUp ? 'Save follow-up' : 'Save callback'}</button>
+          <button className="primary" data-testid="cb-save" disabled={stamp == null} onClick={save}>{meeting ? 'Save meeting' : followUp ? 'Save follow-up' : 'Save callback'}</button>
         </>
       }
     >
@@ -352,11 +402,18 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
           </select>
         </label>
       )}
+      {canCalendar && (
+        <label className="check small" style={{ marginTop: 12 }}>
+          <input type="checkbox" data-testid="cb-calendar" checked={toCalendar} onChange={(e) => setToCalendar(e.target.checked)} /> Add to my calendar ({calendar === 'google' ? 'Google Calendar' : 'Outlook'})
+        </label>
+      )}
       {keeps && <p className="small" style={{ marginTop: 10 }}>The lead stays <b>{keeps}</b>. The call is logged as {status}.</p>}
       {lead.timezone && <p className="small muted" style={{ marginTop: 10 }}>This lead's timezone vs Skopje: <b>{lead.timezone}</b></p>}
       <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
-        When the time comes the lead moves to the front of the queue and you get a reminder. The call is not marked until you save or
-        choose "{followUp ? 'No follow-up' : 'No set time'}".
+        {meeting
+          ? 'The lead stays in the list as Meeting Booked and shows in your Agenda. The dialer does not call it by itself.'
+          : 'When the time comes the lead moves to the front of the queue and you get a reminder.'}{' '}
+        The call is not marked until you save or choose "{meeting ? 'No set time' : followUp ? 'No follow-up' : 'No set time'}".
       </p>
     </Modal>
   );
@@ -374,7 +431,7 @@ function EditLeadModal({ leadId }: { leadId: string }) {
   }));
   if (!lead) return null;
   const calling = lead.status === 'Calling';
-  const clean = previewNumber(f.mobileRaw, f.workRaw, f.country);
+  const clean = previewNumber(f.mobileRaw, f.workRaw, f.country, !!lead.dialWork && /\d/.test(f.mobileRaw));
   const history = engine.records.filter((r) => r.leadId === lead.id);
   const field = (k: keyof typeof f) => ({
     value: f[k] as string,
@@ -431,9 +488,9 @@ function EditLeadModal({ leadId }: { leadId: string }) {
             <input type="checkbox" checked={f.pendingRetry} onChange={(e) => setF((p) => ({ ...p, pendingRetry: e.target.checked }))} /> Retry queued
           </label>
         </div>
-        {(f.status === 'Callback' || f.status === 'Pitched' || (calling && (lead.prevStatus === 'Callback' || lead.prevStatus === 'Pitched'))) && (
+        {!!statusDef(calling ? lead.prevStatus || '' : f.status)?.schedules && (
           <>
-            <label htmlFor="e_cbdate">{(calling ? lead.prevStatus : f.status) === 'Pitched' ? 'Follow up at' : 'Call back at'}</label>
+            <label htmlFor="e_cbdate">{{ 'follow-up': 'Follow up at', meeting: 'Meeting at' }[statusDef(calling ? lead.prevStatus || '' : f.status)?.scheduleWord || ''] || 'Call back at'}</label>
             <div className="row">
               <input id="e_cbdate" type="date" data-testid="edit-cbdate" value={f.cbDate} onChange={(e) => setF((p) => ({ ...p, cbDate: e.target.value }))} />
               <input type="text" data-testid="edit-cbtime" placeholder="14:30" style={{ width: 80 }} value={f.cbTime} onChange={(e) => setF((p) => ({ ...p, cbTime: e.target.value }))} />
@@ -472,8 +529,17 @@ function SettingsModal() {
   // An example from the rep's own data: the country of the lead on the call, or the next one.
   const topCountry = (engine.current || engine.pickNext())?.country || '';
   const topHours = topCountry ? bestHours(pickup, topCountry).map((h) => `${String(h.hour).padStart(2, '0')}:00 (${Math.round(h.rate * 100)}% picked up)`).join(', ') : '';
+  const [quickText, setQuickText] = useState(current.quickNotes.join('\n'));
+  const [autos, setAutos] = useState<{ name: string; at: number; size: number }[]>([]);
+  const [autoPick, setAutoPick] = useState('');
+  useEffect(() => {
+    void window.api.autoBackups().then((a) => {
+      setAutos(a);
+      setAutoPick(a[0]?.name || '');
+    }).catch(() => {});
+  }, []);
   const save = async () => {
-    await saveSettings({ ...st, setupDismissed: useApp.getState().settings.setupDismissed });
+    await saveSettings({ ...st, quickNotes: quickText.split('\n'), setupDismissed: useApp.getState().settings.setupDismissed });
     closeModal();
   };
   return (
@@ -567,6 +633,16 @@ function SettingsModal() {
             yourself.{topHours ? ` Best hours for ${topCountry}: ${topHours}.` : ''}
           </div>
         </div>
+        <label>Work number</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-workfallback" checked={st.workFallback} onChange={(e) => up({ workFallback: e.target.checked })} /> After two
+            unanswered calls on the mobile, call the work number on the next try
+          </label>
+          <div className="small muted" style={{ marginTop: 3 }}>
+            Only for leads that have both numbers. You can also switch by hand with "Call this number" on the call card.
+          </div>
+        </div>
         <label htmlFor="s_delay">Pause before next dial</label>
         <div>
           <select id="s_delay" data-testid="set-delay" value={st.dialDelaySec} onChange={(e) => up({ dialDelaySec: +e.target.value })}>
@@ -581,6 +657,30 @@ function SettingsModal() {
           <input id="s_country" data-testid="set-country" list="settingsCountries" style={{ width: '100%' }} placeholder="e.g. North Macedonia" value={st.defaultCountry} onChange={(e) => up({ defaultCountry: e.target.value })} />
           <datalist id="settingsCountries">{COUNTRY_NAMES.map((c) => (<option key={c} value={c} />))}</datalist>
           <div className="small muted" style={{ marginTop: 3 }}>Used to add the dialing code when a lead has no country and its number has no + code.</div>
+        </div>
+
+        <h4>Your day</h4>
+        <label>Daily goal</label>
+        <div className="row small">
+          <input data-testid="set-goal-calls" type="number" min={0} max={999} style={{ width: 80 }} value={st.goalCalls || ''} placeholder="0" onChange={(e) => up({ goalCalls: +e.target.value || 0 })} /> calls and
+          <input data-testid="set-goal-pitches" type="number" min={0} max={999} style={{ width: 80 }} value={st.goalPitches || ''} placeholder="0" onChange={(e) => up({ goalPitches: +e.target.value || 0 })} /> pitches a day
+          <span className="muted">Leave empty for no goal. Meetings booked count as pitches.</span>
+        </div>
+        <label htmlFor="s_quick">Quick notes</label>
+        <div>
+          <textarea id="s_quick" data-testid="set-quicknotes" rows={4} style={{ width: '100%' }} value={quickText} onChange={(e) => setQuickText(e.target.value)} />
+          <div className="small muted" style={{ marginTop: 3 }}>One per line, up to 12. They show as buttons under the notes box: one tap adds the phrase to the note.</div>
+        </div>
+        <label htmlFor="s_cal">Calendar</label>
+        <div>
+          <select id="s_cal" data-testid="set-calendar" value={st.calendar} onChange={(e) => up({ calendar: e.target.value as Settings['calendar'] })}>
+            <option value="off">Do not add follow-ups to a calendar</option>
+            <option value="google">Google Calendar (opens in the browser)</option>
+            <option value="outlook">Outlook or another calendar program (opens an appointment)</option>
+          </select>
+          <div className="small muted" style={{ marginTop: 3 }}>
+            When you save a follow-up, callback or meeting time, the appointment opens filled in. You press Save there.
+          </div>
         </div>
 
         <h4>This computer</h4>
@@ -603,7 +703,21 @@ function SettingsModal() {
             <button data-testid="btn-backup" onClick={() => void backup()}>Back up now...</button>
             <button onClick={() => void restore()}>Restore from a backup...</button>
           </div>
-          <div className="small muted" style={{ marginTop: 3 }}>The app also keeps one automatic backup per day (last 7 days) in the data folder.</div>
+          <div className="small muted" style={{ marginTop: 6 }}>
+            The app also backs up by itself: a copy from the start of each day (the last 7 days) and a latest copy every few hours.
+          </div>
+          {autos.length > 0 ? (
+            <div className="row" style={{ marginTop: 6 }}>
+              <select data-testid="auto-backups" value={autoPick} onChange={(e) => setAutoPick(e.target.value)}>
+                {autos.map((a) => (
+                  <option key={a.name} value={a.name}>{a.name === 'auto-latest.db' ? 'Latest' : a.name.slice(5, 15) + ', start of the day'}, saved {new Date(a.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</option>
+                ))}
+              </select>
+              <button data-testid="auto-restore" disabled={!autoPick} onClick={() => void restoreAuto(autoPick)}>Go back to this day...</button>
+            </div>
+          ) : (
+            <div className="small muted" data-testid="auto-none">No automatic backup yet.</div>
+          )}
         </div>
         <label>Updates</label>
         <div className="row">
@@ -768,6 +882,227 @@ function EmailTemplatesModal() {
         </div>
       ) : (
         <div className="empty">No templates yet. Press "New template".</div>
+      )}
+    </Modal>
+  );
+}
+
+/* ---------- Agenda: what is due, from every list ------------------------------------------ */
+
+const dayLabel = (t: number) => new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const clock = (t: number) => `${p2(new Date(t).getHours())}:${p2(new Date(t).getMinutes())}`;
+
+function AgendaModal() {
+  useApp((s) => s.agenda);
+  const items = agendaNow();
+  const activeListId = useApp((s) => s.activeListId);
+  const a = groupAgenda(items);
+  const total = a.overdue.length + a.today.length + a.tomorrow.length + a.later.length;
+  const kind = (i: AgendaItem) => {
+    const w = statusDef(i.status)?.scheduleWord;
+    return w === 'meeting' ? 'Meeting' : w === 'follow-up' ? 'Follow-up' : 'Callback';
+  };
+  const section = (title: string, list: AgendaItem[], id: string, withDay = false) =>
+    list.length > 0 && (
+      <div className="agendaSection" data-testid={'agenda-' + id}>
+        <h4>{title} ({list.length})</h4>
+        <ul className="agendaList">
+          {list.slice(0, 100).map((i) => (
+            <li key={i.id} data-testid="agenda-item">
+              <span className="when">{withDay ? dayLabel(i.callbackAt) + ' ' : ''}{clock(i.callbackAt)}</span>
+              <span className={'pill ' + statusToken(i.status)}>{kind(i)}</span>
+              <span className="who">
+                <b>{i.name || i.number}</b>{i.company ? `, ${i.company}` : ''}
+                {i.listId !== activeListId && <span className="muted small"> in "{i.listName}"</span>}
+                {i.timezone && <span className="muted small"> ({leadTime(i.timezone)} there now)</span>}
+              </span>
+              <span className="btns">
+                <button className="small" data-testid="agenda-show" onClick={() => void goToLead(i.listId, i.id)}>Show</button>
+                <button className="small primary" data-testid="agenda-call" onClick={() => void goToLead(i.listId, i.id, true)}>Call</button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  return (
+    <Modal title="Agenda" size="wide" testId="agenda-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+      <p className="muted">
+        Callbacks, follow-ups and meetings you agreed, from all your lists. Overdue callbacks and follow-ups in the open list are
+        dialed first when you press Start.
+      </p>
+      {total === 0 && <div className="empty" data-testid="agenda-empty">Nothing scheduled. Times you set with Pitched, Callback or Meeting Booked show up here.</div>}
+      {section('Overdue', a.overdue, 'overdue', true)}
+      {section('Today', a.today, 'today')}
+      {section('Tomorrow', a.tomorrow, 'tomorrow')}
+      {section('Later', a.later, 'later', true)}
+    </Modal>
+  );
+}
+
+/* ---------- Find a person in any list ---------------------------------------------------------- */
+
+function SearchModal() {
+  const activeListId = useApp((s) => s.activeListId);
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  useEffect(() => {
+    if (q.trim().length < 2) return setHits(null);
+    let live = true;
+    const t = setTimeout(() => void searchEverywhere(q).then((h) => live && setHits(h)), 180);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [q]);
+  return (
+    <Modal title="Find a person" size="wide" testId="search-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+      <input
+        type="search"
+        data-testid="find-input"
+        data-autofocus
+        style={{ width: '100%' }}
+        placeholder="Name, company, email, phone number or a word from a note. Searches every list."
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      {hits == null ? (
+        <div className="empty">Type at least 2 characters.</div>
+      ) : hits.length === 0 ? (
+        <div className="empty" data-testid="find-none">Nobody found in any list.</div>
+      ) : (
+        <>
+          <div className="small muted" style={{ margin: '8px 0 4px' }} data-testid="find-count">{hits.length}{hits.length >= 60 ? ' or more' : ''} found</div>
+          <ul className="agendaList findList">
+            {hits.map((h) => (
+              <li key={h.id} data-testid="find-hit">
+                <span className="who">
+                  <b>{h.name || h.number}</b>{h.title ? `, ${h.title}` : ''}{h.company ? ` at ${h.company}` : ''}
+                  <span className="muted small"> {h.number}{h.email ? `, ${h.email}` : ''}</span>
+                  <br />
+                  <span className={'pill ' + statusToken(h.status)}>{h.status}</span>{' '}
+                  <span className="muted small">
+                    in "{h.listName}"{h.listId === activeListId ? ' (this list)' : ''}, {h.attempts} call{h.attempts === 1 ? '' : 's'}
+                    {h.lastCalledAt ? `, last ${fmtStamp(h.lastCalledAt)}` : ''}{isOnDnc(h.number) ? ', on the do-not-call list' : ''}
+                  </span>
+                  {h.notes && <span className="small"> {h.notes.slice(0, 160)}</span>}
+                </span>
+                <span className="btns">
+                  <button className="small primary" data-testid="find-show" onClick={() => void goToLead(h.listId, h.id)}>Show</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+/* ---------- Today's recap ------------------------------------------------------------------------ */
+
+function RecapModal() {
+  const today = useApp((s) => s.today);
+  const repName = useApp((s) => s.settings.repName);
+  const s = useApp((x) => x.settings);
+  useApp((x) => x.agenda);
+  const agenda = agendaNow();
+  const r = dayRecap(today, dayStart());
+  const tomorrow = groupAgenda(agenda).tomorrow.length;
+  const text = recapText(r, repName, Date.now(), tomorrow);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Recap copied.');
+    } catch {
+      toast('Could not copy the recap.');
+    }
+  };
+  const row = (label: string, value: string | number, id: string) => (
+    <div className="recapItem" data-testid={'recap-' + id}><b>{value}</b><span>{label}</span></div>
+  );
+  return (
+    <Modal
+      title="Today's recap"
+      testId="recap-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button onClick={closeModal}>Close</button>
+          <button className="primary" data-testid="recap-copy" onClick={() => void copy()}>Copy as text</button>
+        </>
+      }
+    >
+      <div className="recapGrid">
+        {row('Calls', r.calls + (s.goalCalls ? ` / ${s.goalCalls}` : ''), 'calls')}
+        {row('Conversations', r.conversations, 'conversations')}
+        {row('Pitched', r.byStatus['Pitched'] || 0, 'pitched')}
+        {row('Meetings booked', r.byStatus['Meeting Booked'] || 0, 'meetings')}
+        {row('Callbacks agreed', r.byStatus['Callback'] || 0, 'callbacks')}
+        {row('Time on calls', fmtDur(r.talkSec), 'time')}
+      </div>
+      <pre className="recapText" data-testid="recap-text">{text}</pre>
+      <p className="small muted" style={{ marginBottom: 0 }}>
+        Counts every call you made today, in all lists{r.lists > 1 ? ` (${r.lists} lists)` : ''}. Time on calls is from dialing to tapping the result.
+      </p>
+    </Modal>
+  );
+}
+
+/* ---------- Objection answers ------------------------------------------------------------------- */
+
+function ObjectionsModal() {
+  const stored = useApp((s) => s.objections);
+  const [list, setList] = useState<Objection[]>(stored);
+  const [activeId, setActiveId] = useState(stored[0]?.id || '');
+  const active = list.find((t) => t.id === activeId) || null;
+  const patch = (p: Partial<Objection>) => setList((l) => l.map((t) => (t.id === activeId ? { ...t, ...p } : t)));
+  const add = () => {
+    const t = { id: uid(), title: 'New objection', answer: '' };
+    setList((l) => [...l, t]);
+    setActiveId(t.id);
+  };
+  const remove = () => {
+    const rest = list.filter((t) => t.id !== activeId);
+    setList(rest);
+    setActiveId(rest[0]?.id || '');
+  };
+  const save = async () => {
+    await saveObjections(list.filter((t) => t.title.trim()));
+    toast('Objection answers saved.');
+    closeModal();
+  };
+  return (
+    <Modal
+      title="Objection answers"
+      testId="objections-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button onClick={closeModal}>Cancel</button>
+          <button className="primary" data-testid="obj-save" onClick={() => void save()}>Save</button>
+        </>
+      }
+    >
+      <p className="muted">
+        Your standard answers to what people say on calls. They show in the Pitch panel under "Objections": one click shows the answer.
+        The examples are only a start: replace them with your own. {'{first name}'} and {'{company}'} are filled in.
+      </p>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <select data-testid="obj-select" value={activeId} onChange={(e) => setActiveId(e.target.value)} disabled={!list.length}>
+          {list.map((t) => (<option key={t.id} value={t.id}>{t.title || 'Untitled'}</option>))}
+        </select>
+        <button data-testid="obj-new" onClick={add}>New objection</button>
+        {active && <button className="ghost danger" data-testid="obj-delete" onClick={remove}>Delete</button>}
+      </div>
+      {active ? (
+        <div className="form" style={{ gridTemplateColumns: '110px 1fr' }}>
+          <label htmlFor="o_title">They say</label><input id="o_title" data-testid="obj-title" value={active.title} onChange={(e) => patch({ title: e.target.value })} />
+          <label htmlFor="o_answer">You answer</label>
+          <textarea id="o_answer" data-testid="obj-answer" rows={7} style={{ width: '100%' }} value={active.answer} onChange={(e) => patch({ answer: e.target.value })} />
+        </div>
+      ) : (
+        <div className="empty">No objections yet. Press "New objection".</div>
       )}
     </Modal>
   );
@@ -1014,9 +1349,9 @@ function HelpModal() {
         </ol>
         <h4>Keyboard shortcuts</h4>
         <ul>
-          <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail, <kbd>4</kbd> Not Interested, <kbd>5</kbd> Callback, <kbd>6</kbd> Wrong Number</li>
+          <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail, <kbd>4</kbd> Not Interested, <kbd>5</kbd> Callback, <kbd>6</kbd> Wrong Number, <kbd>7</kbd> Meeting Booked</li>
           <li>While typing notes: <kbd>Alt</kbd>+number, or <kbd>Esc</kbd> to leave the notes box</li>
-          <li><kbd>P</kbd> start, pause or resume. <kbd>S</kbd> skip. <kbd>R</kbd> redial. <kbd>U</kbd> undo the last status. <kbd>H</kbd> end the call. <kbd>T</kbd> show or hide the pitch.</li>
+          <li><kbd>P</kbd> start, pause or resume. <kbd>S</kbd> skip. <kbd>R</kbd> redial. <kbd>U</kbd> undo the last status. <kbd>H</kbd> end the call. <kbd>T</kbd> show or hide the pitch. <kbd>Z</kbd> snooze. <kbd>A</kbd> agenda. <kbd>F</kbd> find a person.</li>
           <li>Shortcuts only work while this window is in front.</li>
         </ul>
         <h4>Good to know</h4>
@@ -1042,6 +1377,15 @@ function HelpModal() {
           <li><b>Email templates</b> (Email button on the call card): ready-made emails that open in your mail program with the lead's details filled in. After Pitched you can have one open by itself.</li>
           <li><b>Smart order</b> (Settings): calls first the leads most likely to pick up at this hour, learned from your own calls.</li>
           <li><b>Undo for big changes:</b> after resetting statuses, removing all leads or deleting a list, a bar at the top offers Undo.</li>
+          <li><b>Meeting Booked</b> (key 7) is for a call that ends with a meeting agreed. It asks when the meeting is, counts apart from Pitched, and the dialer never calls that lead by itself.</li>
+          <li><b>Agenda</b> (key A) shows every callback, follow-up and meeting that is overdue, today or tomorrow, from all your lists. <b>Find</b> (key F) finds a person in any list.</li>
+          <li><b>Quick notes:</b> the buttons under the notes box add a phrase with one tap. Change them in Settings.</li>
+          <li><b>Objections:</b> in the Pitch panel, the Objections tab shows your standard answers. Edit them under List options.</li>
+          <li><b>Local time warning:</b> the call card warns when it is early, lunch time, late or the weekend for the lead.</li>
+          <li><b>Work number:</b> for a lead with both numbers, "Call this number" on the call card switches to the work number. Settings can do this by itself after two unanswered calls on the mobile.</li>
+          <li><b>Daily goal and recap</b> (under the counters): set your own goal in Settings, and press Today's recap for your numbers, ready to copy.</li>
+          <li><b>Calendar</b> (Settings): a follow-up, callback or meeting can also open as an appointment in Google Calendar or Outlook.</li>
+          <li><b>Import check:</b> before an import is added, the dialer shows how many are new, duplicates, without a number or with a number that looks wrong.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
@@ -1067,5 +1411,9 @@ export function Modals() {
   if (modal.type === 'snooze') return <SnoozeModal leadId={modal.leadId} />;
   if (modal.type === 'dnc') return <DncModal />;
   if (modal.type === 'emails') return <EmailTemplatesModal />;
+  if (modal.type === 'agenda') return <AgendaModal />;
+  if (modal.type === 'search') return <SearchModal />;
+  if (modal.type === 'recap') return <RecapModal />;
+  if (modal.type === 'objections') return <ObjectionsModal />;
   return <HelpModal />;
 }

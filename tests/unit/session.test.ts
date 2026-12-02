@@ -610,7 +610,7 @@ describe('what each result does to the lead', () => {
     const { STATUSES, isRemoved, isOpen } = await import('../../src/shared/statuses');
     expect(STATUSES.filter((s) => s.retryable).map((s) => s.key)).toEqual(['No Answer', 'Voicemail']);
     expect(STATUSES.filter((s) => s.removes).map((s) => s.key)).toEqual(['Not Interested', 'Wrong Number']);
-    expect(STATUSES.filter((s) => s.noHold).map((s) => s.key)).toEqual(['Pitched', 'Callback']);
+    expect(STATUSES.filter((s) => s.noHold).map((s) => s.key)).toEqual(['Pitched', 'Callback', 'Meeting Booked']);
     expect(STATUSES.every((s) => s.core)).toBe(true);
 
     const r = rig(4, { maxAttempts: 5 });

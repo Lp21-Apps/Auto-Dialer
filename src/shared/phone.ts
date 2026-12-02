@@ -67,7 +67,12 @@ export interface DialResult extends CleanResult {
 }
 
 /** The number to dial for a lead: always the mobile when there is one, otherwise the work number. */
-export function cleanDial(mobileRaw: unknown, workRaw: unknown, country?: unknown, defaultCountry?: unknown): DialResult {
+export function cleanDial(mobileRaw: unknown, workRaw: unknown, country?: unknown, defaultCountry?: unknown, preferWork = false): DialResult {
+  if (preferWork) {
+    // The rep (or the fallback rule) chose the work number. Without one, the mobile is still dialed.
+    const w = cleanNumber(workRaw, country, defaultCountry);
+    if (w.number) return { ...w, source: 'work' };
+  }
   const m = cleanNumber(mobileRaw, country, defaultCountry);
   if (m.number) return { ...m, source: 'mobile' };
   const w = cleanNumber(workRaw, country, defaultCountry);
@@ -76,17 +81,21 @@ export function cleanDial(mobileRaw: unknown, workRaw: unknown, country?: unknow
 }
 
 /** True when the lead has no mobile, so its work number is the one dialed. */
-export const dialsWorkNumber = (l: { mobileRaw: string; workRaw: string }): boolean => !/\d/.test(l.mobileRaw) && /\d/.test(l.workRaw);
+export const dialsWorkNumber = (l: { mobileRaw: string; workRaw: string; dialWork?: boolean }): boolean =>
+  /\d/.test(l.workRaw) && (!!l.dialWork || !/\d/.test(l.mobileRaw));
+
+/** The lead has a mobile and a work number, so the rep can choose which one is dialed. */
+export const hasBothNumbers = (l: { mobileRaw: string; workRaw: string }): boolean => /\d/.test(l.mobileRaw) && /\d/.test(l.workRaw);
 
 /**
  * Clean a stored lead's number again (the default country changed).
  * A number that already has its country code is never downgraded to one without.
  */
-export function recleanLead<T extends { mobileRaw: string; workRaw: string; country: string; number: string; numberWarning: string }>(
+export function recleanLead<T extends { mobileRaw: string; workRaw: string; country: string; number: string; numberWarning: string; dialWork?: boolean }>(
   lead: T,
   defaultCountry: string,
 ): T {
-  const { number, warning } = cleanDial(lead.mobileRaw, lead.workRaw, lead.country, defaultCountry);
+  const { number, warning } = cleanDial(lead.mobileRaw, lead.workRaw, lead.country, defaultCountry, !!lead.dialWork);
   if (number === lead.number && warning === lead.numberWarning) return lead;
   if (lead.number.startsWith('+') && !number.startsWith('+')) return lead;
   return { ...lead, number, numberWarning: warning };

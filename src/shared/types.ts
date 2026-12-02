@@ -8,6 +8,7 @@ export type StatusKey =
   | 'Pitched'
   | 'Voicemail'
   | 'Callback'
+  | 'Meeting Booked'
   | 'Not Interested'
   | 'Wrong Number';
 
@@ -34,6 +35,8 @@ export interface Lead {
   /** The number that is dialed, cleaned E.164-style, e.g. +359884127730. The mobile when there is one, otherwise the work number. */
   number: string;
   numberWarning: string;
+  /** Dial the work number although there is a mobile (the mobile was not answered). */
+  dialWork?: boolean;
   status: StatusKey;
   /** Status before the lead became "Calling", so it can be restored. */
   prevStatus: StatusKey | null;
@@ -121,6 +124,15 @@ export interface Settings {
   smartOrder: boolean;
   /** Read the Google Sheet by itself every this many minutes. 0 turns it off. */
   sheetAutoPullMin: number;
+  /** One-tap phrases for the notes box. */
+  quickNotes: string[];
+  /** The rep's own daily goals. 0 turns one off. */
+  goalCalls: number;
+  goalPitches: number;
+  /** After two unanswered calls on the mobile, dial the work number on the next try. */
+  workFallback: boolean;
+  /** Where "Add to my calendar" puts a follow-up, callback or meeting. */
+  calendar: 'off' | 'google' | 'outlook';
   /** The rep's standing instructions for tailoring a pitch with Claude. */
   tailorRules: string;
   /** Tailor the pitch by itself for each lead as it comes up (needs an API key). */
@@ -152,6 +164,11 @@ export const DEFAULT_SETTINGS: Settings = {
   sheetAutoSend: false,
   smartOrder: false,
   sheetAutoPullMin: 0,
+  quickNotes: ['Gatekeeper', 'Call after lunch', 'Asked for email', 'On holiday', 'Not the right person', 'Call next week'],
+  goalCalls: 0,
+  goalPitches: 0,
+  workFallback: false,
+  calendar: 'off',
   tailorRules: '',
   tailorAuto: false,
   pitchOpen: false,
@@ -186,6 +203,14 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     sheetAutoSend: !!s.sheetAutoSend,
     smartOrder: !!s.smartOrder,
     sheetAutoPullMin: [0, 5, 15, 30, 60].includes(Number(s.sheetAutoPullMin)) ? Number(s.sheetAutoPullMin) : 0,
+    quickNotes: (Array.isArray(s.quickNotes) ? s.quickNotes : DEFAULT_SETTINGS.quickNotes)
+      .map((x) => String(x ?? '').trim().slice(0, 60))
+      .filter(Boolean)
+      .slice(0, 12),
+    goalCalls: clamp(s.goalCalls, 0, 999, 0),
+    goalPitches: clamp(s.goalPitches, 0, 999, 0),
+    workFallback: !!s.workFallback,
+    calendar: (['off', 'google', 'outlook'] as const).includes(s.calendar) ? s.calendar : 'off',
     tailorRules: String(s.tailorRules || '').slice(0, 4000),
     tailorAuto: !!s.tailorAuto,
     pitchOpen: !!s.pitchOpen,

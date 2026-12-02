@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { groupAgenda } from '../../../shared/daily';
 import {
-  clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
+  agendaNow, clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
   renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, switchList, testDial, togglePitch, undoBulk, useApp,
 } from '../store';
 
@@ -38,10 +39,24 @@ export function Header() {
   const testMode = useApp((s) => s.settings.testMode);
   const pitchOpen = useApp((s) => s.settings.pitchOpen);
   const sheetBusy = useApp((s) => s.sheet.busy);
+  useApp((s) => s.agenda);
   useApp((s) => s.v);
+  const ag = groupAgenda(agendaNow());
+  // The header can take two rows on a narrow window. Panels that sit under it follow its real height.
+  const top = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = top.current;
+    if (!el) return;
+    const apply = () => document.documentElement.style.setProperty('--top-h', el.offsetHeight + 'px');
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const dueToday = ag.overdue.length + ag.today.length;
 
   return (
-    <header className="top">
+    <header className="top" ref={top}>
       <div className="brand">
         <span className="dot" />
         Auto-Next Dialer
@@ -64,6 +79,7 @@ export function Header() {
           <hr />
           <button role="menuitem" data-testid="open-dnc" onClick={() => openModal({ type: 'dnc' })}>Do-not-call list…</button>
           <button role="menuitem" data-testid="open-emails" onClick={() => openModal({ type: 'emails' })}>Email templates…</button>
+          <button role="menuitem" data-testid="open-objections" onClick={() => openModal({ type: 'objections' })}>Objection answers…</button>
           <hr />
           <button role="menuitem" className="danger" onClick={() => void clearLeads()}>Remove all leads</button>
           <button role="menuitem" className="danger" onClick={() => void deleteList()}>Delete this list</button>
@@ -71,6 +87,10 @@ export function Header() {
       </div>
       <div className="spacer" />
       <div className="actions">
+        <button data-testid="btn-agenda" className={ag.overdue.length ? 'attn' : ''} title="Callbacks, follow-ups and meetings that are due, from every list. Key: A" onClick={() => openModal({ type: 'agenda' })}>
+          Agenda{dueToday ? <span className="badge" data-testid="agenda-badge">{dueToday}</span> : null}
+        </button>
+        <button data-testid="btn-find" title="Find a person in any list. Key: F" onClick={() => openModal({ type: 'search' })}>Find</button>
         <button data-testid="btn-paste" onClick={() => openModal({ type: 'import' })}>Paste list</button>
         <button data-testid="btn-import" onClick={() => void importFile()}>Import</button>
         <Dropdown label={sheetBusy ? 'Sheet…' : 'Sheet'} testId="btn-sheet">

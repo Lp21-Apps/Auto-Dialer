@@ -1,14 +1,16 @@
 import Database from 'better-sqlite3';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { AgendaItem, SearchHit } from '../shared/daily';
 import type { DncEntry, Elsewhere } from '../shared/extras';
+import { STATUSES } from '../shared/statuses';
 import { recleanLead } from '../shared/phone';
 import {
   DEFAULT_SETTINGS, normalizeSettings, uid,
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
@@ -34,6 +36,7 @@ CREATE TABLE IF NOT EXISTS leads (
   prior_calls TEXT NOT NULL DEFAULT '[]',
   number TEXT NOT NULL DEFAULT '',
   number_warning TEXT NOT NULL DEFAULT '',
+  dial_work INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'Queued',
   prev_status TEXT,
   pending_retry INTEGER NOT NULL DEFAULT 0,
@@ -80,7 +83,7 @@ CREATE TABLE IF NOT EXISTS settings (
 interface LeadRow {
   id: string; list_id: string; position: number; name: string; company: string; title: string; country: string;
   timezone: string; industry: string; work_raw: string; email: string; linkedin: string; prior_calls: string;
-  mobile_raw: string; number: string; number_warning: string; status: string; prev_status: string | null;
+  mobile_raw: string; number: string; number_warning: string; dial_work?: number; status: string; prev_status: string | null;
   pending_retry: number; attempts: number; notes: string; last_called_at: number | null; hold_until: number | null; callback_at: number | null; total_call_seconds: number; created_at: number;
 }
 interface RecordRow {
@@ -100,14 +103,14 @@ const parseStamps = (json: string | null): number[] => {
 const toLead = (r: LeadRow): Lead => ({
   id: r.id, listId: r.list_id, position: r.position, name: r.name, company: r.company, title: r.title, country: r.country,
   timezone: r.timezone || '', industry: r.industry || '', workRaw: r.work_raw || '', email: r.email || '', linkedin: r.linkedin || '', priorCalls: parseStamps(r.prior_calls),
-  mobileRaw: r.mobile_raw, number: r.number, numberWarning: r.number_warning, status: r.status as StatusKey,
+  mobileRaw: r.mobile_raw, number: r.number, numberWarning: r.number_warning, dialWork: !!r.dial_work, status: r.status as StatusKey,
   prevStatus: (r.prev_status as StatusKey | null) || null, pendingRetry: !!r.pending_retry, attempts: r.attempts, notes: r.notes,
   lastCalledAt: r.last_called_at || null, holdUntil: r.hold_until || null, callbackAt: r.callback_at || null, totalCallSeconds: r.total_call_seconds, createdAt: r.created_at,
 });
 const fromLead = (l: Lead) => ({
   id: l.id, list_id: l.listId, position: l.position, name: l.name, company: l.company, title: l.title, country: l.country,
   timezone: l.timezone || '', industry: l.industry || '', work_raw: l.workRaw || '', email: l.email || '', linkedin: l.linkedin || '', prior_calls: JSON.stringify(l.priorCalls || []),
-  mobile_raw: l.mobileRaw, number: l.number, number_warning: l.numberWarning, status: l.status, prev_status: l.prevStatus,
+  mobile_raw: l.mobileRaw, number: l.number, number_warning: l.numberWarning, dial_work: l.dialWork ? 1 : 0, status: l.status, prev_status: l.prevStatus,
   pending_retry: l.pendingRetry ? 1 : 0, attempts: l.attempts, notes: l.notes, last_called_at: l.lastCalledAt, hold_until: l.holdUntil ?? null, callback_at: l.callbackAt ?? null,
   total_call_seconds: l.totalCallSeconds, created_at: l.createdAt,
 });
@@ -146,6 +149,8 @@ export class Store {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = NORMAL');
     this.db.pragma('foreign_keys = ON');
+    // SQLite only folds case for A to Z. Names here are also Cyrillic or have accents.
+    this.db.function('ulower', { deterministic: true }, (s: unknown) => String(s ?? '').toLowerCase());
     this.migrate();
     this.recoverCallingLeads();
     this.ensureList();
@@ -184,7 +189,11 @@ export class Store {
         this.db.exec(`CREATE TABLE IF NOT EXISTS dnc (
           number TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', added_at INTEGER NOT NULL);`);
       }
-      // Future schema changes: add "if (v < 7) { ... }" steps here.
+      if (v < 7) {
+        // 1.9: dial the work number instead of the mobile.
+        this.db.exec('ALTER TABLE leads ADD COLUMN dial_work INTEGER NOT NULL DEFAULT 0;');
+      }
+      // Future schema changes: add "if (v < 8) { ... }" steps here.
     }
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
@@ -239,11 +248,11 @@ export class Store {
 
   /** The default country changed: clean every stored number again. */
   private recleanNumbers(defaultCountry: string): void {
-    const rows = this.db.prepare('SELECT id, mobile_raw, work_raw, country, number, number_warning FROM leads').all() as LeadRow[];
+    const rows = this.db.prepare('SELECT id, mobile_raw, work_raw, country, number, number_warning, dial_work FROM leads').all() as LeadRow[];
     const upd = this.db.prepare('UPDATE leads SET number = ?, number_warning = ? WHERE id = ?');
     this.db.transaction(() => {
       for (const r of rows) {
-        const before = { mobileRaw: r.mobile_raw, workRaw: r.work_raw || '', country: r.country, number: r.number, numberWarning: r.number_warning };
+        const before = { mobileRaw: r.mobile_raw, workRaw: r.work_raw || '', country: r.country, number: r.number, numberWarning: r.number_warning, dialWork: !!r.dial_work };
         const after = recleanLead(before, defaultCountry);
         if (after !== before) upd.run(after.number, after.numberWarning, r.id);
       }
@@ -301,14 +310,14 @@ export class Store {
   saveLeads(leads: Lead[]): void {
     if (!leads.length) return;
     const stmt = this.db.prepare(
-      `INSERT INTO leads (id, list_id, position, name, company, title, country, timezone, industry, mobile_raw, work_raw, email, linkedin, prior_calls, number, number_warning, status,
+      `INSERT INTO leads (id, list_id, position, name, company, title, country, timezone, industry, mobile_raw, work_raw, email, linkedin, prior_calls, number, number_warning, dial_work, status,
          prev_status, pending_retry, attempts, notes, last_called_at, hold_until, callback_at, total_call_seconds, created_at)
-       VALUES (@id, @list_id, @position, @name, @company, @title, @country, @timezone, @industry, @mobile_raw, @work_raw, @email, @linkedin, @prior_calls, @number, @number_warning, @status,
+       VALUES (@id, @list_id, @position, @name, @company, @title, @country, @timezone, @industry, @mobile_raw, @work_raw, @email, @linkedin, @prior_calls, @number, @number_warning, @dial_work, @status,
          @prev_status, @pending_retry, @attempts, @notes, @last_called_at, @hold_until, @callback_at, @total_call_seconds, @created_at)
        ON CONFLICT(id) DO UPDATE SET
          list_id = excluded.list_id, position = excluded.position, name = excluded.name, company = excluded.company,
          title = excluded.title, country = excluded.country, timezone = excluded.timezone, industry = excluded.industry, mobile_raw = excluded.mobile_raw, work_raw = excluded.work_raw, email = excluded.email, linkedin = excluded.linkedin, prior_calls = excluded.prior_calls, number = excluded.number,
-         number_warning = excluded.number_warning, status = excluded.status, prev_status = excluded.prev_status,
+         number_warning = excluded.number_warning, dial_work = excluded.dial_work, status = excluded.status, prev_status = excluded.prev_status,
          pending_retry = excluded.pending_retry, attempts = excluded.attempts, notes = excluded.notes,
          last_called_at = excluded.last_called_at, hold_until = excluded.hold_until, callback_at = excluded.callback_at, total_call_seconds = excluded.total_call_seconds`,
     );
@@ -391,6 +400,46 @@ export class Store {
     })();
   }
 
+  /* ---------- Today, agenda and search, across every list ---------- */
+  /** Every call made since a moment, in every list. */
+  recordsSince(since: number): CallRecord[] {
+    return (this.db.prepare('SELECT * FROM call_records WHERE ended_at >= ? ORDER BY ended_at').all(Number(since) || 0) as RecordRow[]).map(toRecord);
+  }
+  /** Every lead with a callback, follow-up or meeting time, in every list. */
+  agenda(): AgendaItem[] {
+    const keys = STATUSES.filter((s) => s.schedules).map((s) => s.key);
+    const rows = this.db
+      .prepare(
+        `SELECT l.id, l.list_id, s.name AS list_name, l.name, l.company, l.number, l.status, l.callback_at, l.timezone
+         FROM leads l JOIN lists s ON s.id = l.list_id
+         WHERE l.callback_at IS NOT NULL AND l.status IN (${keys.map(() => '?').join(',')}) ORDER BY l.callback_at LIMIT 2000`,
+      )
+      .all(...keys) as { id: string; list_id: string; list_name: string; name: string; company: string; number: string; status: string; callback_at: number; timezone: string }[];
+    return rows.map((r) => ({ id: r.id, listId: r.list_id, listName: r.list_name, name: r.name, company: r.company, number: r.number, status: r.status, callbackAt: r.callback_at, timezone: r.timezone || '' }));
+  }
+  /** Find people by name, company, email, number or note, in every list. */
+  searchLeads(query: string): SearchHit[] {
+    const q = String(query || '').trim().slice(0, 80);
+    if (q.length < 2) return [];
+    const like = '%' + q.toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+    const digits = q.replace(/\D/g, '').replace(/^0+/, '');
+    // A number is found however it was typed: "088 412" matches +359884127730.
+    const num = digits.length >= 3 && /^[\d\s+().\/-]+$/.test(q) ? '%' + digits + '%' : null;
+    const rows = this.db
+      .prepare(
+        `SELECT l.*, s.name AS list_name FROM leads l JOIN lists s ON s.id = l.list_id
+         WHERE ulower(l.name) LIKE @like ESCAPE '\\' OR ulower(l.company) LIKE @like ESCAPE '\\' OR ulower(l.email) LIKE @like ESCAPE '\\'
+            OR ulower(l.notes) LIKE @like ESCAPE '\\' OR l.mobile_raw LIKE @like ESCAPE '\\' OR l.work_raw LIKE @like ESCAPE '\\'
+            OR (@num IS NOT NULL AND l.number LIKE @num)
+         ORDER BY l.name COLLATE NOCASE LIMIT 60`,
+      )
+      .all({ like, num }) as (LeadRow & { list_name: string })[];
+    return rows.map((r) => ({
+      id: r.id, listId: r.list_id, listName: r.list_name, name: r.name, company: r.company, title: r.title, number: r.number, email: r.email || '',
+      status: r.status === 'Calling' ? r.prev_status || 'Queued' : r.status, attempts: r.attempts, lastCalledAt: r.last_called_at || null,
+      holdUntil: r.hold_until || null, notes: r.notes,
+    }));
+  }
   /* ---------- Tailored pitches ---------- */
 
   getTailored(leadId: string): { text: string; at: number } | null {

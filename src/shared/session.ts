@@ -1,4 +1,4 @@
-import { cleanDial, recleanLead } from './phone';
+import { cleanDial, hasBothNumbers, recleanLead } from './phone';
 import { inCallingHours, nextOpening } from './hours';
 import { isCallbackDue, isOnHold, isOpen, statusDef } from './statuses';
 import { HOLD_AFTER_CALLS, HOLD_DAYS, HOLD_MS, uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
@@ -61,6 +61,8 @@ interface UndoEntry {
   callStartedAt: number;
   notes: string;
   sessionCalls: number;
+  /** This result switched the lead to its work number. */
+  toWork?: boolean;
 }
 
 export interface LeadEdit {
@@ -99,6 +101,11 @@ export function outsideHoursText(h: { count: number; opensAt: number | null }): 
 }
 const MAX_UNDO = 20;
 /** Wait after hanging up before the next number is sent, so the phone app is ready for it. */
+const numberOf = (l: Lead, defaultCountry: string) => {
+  const d = cleanDial(l.mobileRaw, l.workRaw, l.country, defaultCountry);
+  return { number: d.number, numberWarning: d.warning };
+};
+
 export const HANGUP_WAIT_MS = 800;
 const byPosition = (a: Lead, b: Lead) => a.position - b.position || a.createdAt - b.createdAt;
 const label = (l: Lead) => l.name || l.number || 'Lead';
@@ -553,13 +560,22 @@ export class SessionEngine {
     const nextCallAt = sticky
       ? opts.callbackAt !== undefined
         ? opts.callbackAt
-        : l.callbackAt != null
-          ? now + DAY_MS
-          : null
+        : kept?.noAutoCall
+          ? l.callbackAt // a booked meeting keeps its time: a missed call does not move it
+          : l.callbackAt != null
+            ? now + DAY_MS
+            : null
       : def.schedules
         ? opts.callbackAt ?? null
         : null;
+    // Two unanswered calls on the mobile: the next try goes to the work number, when the rep switched that on.
+    const toWork = retry && !sticky && settings.workFallback && !l.dialWork && hasBothNumbers(l) && inRound >= 2;
+    const maybeWork = toWork ? cleanDial(l.mobileRaw, l.workRaw, l.country, settings.defaultCountry, true) : null;
+    // Not when the work number is on the do-not-call list: the lead would never be dialed again.
+    const work = maybeWork && maybeWork.source === 'work' && !this.host.isBlocked?.({ ...l, number: maybeWork.number }) ? maybeWork : null;
+    if (work?.source === 'work') this.undoStack[this.undoStack.length - 1].toWork = true;
     const tagged = this.patch(l.id, {
+      ...(work && work.source === 'work' ? { dialWork: true, number: work.number, numberWarning: work.warning } : {}),
       attempts,
       status: finalStatus,
       prevStatus: null,
@@ -585,16 +601,20 @@ export class SessionEngine {
     if (def.removes && !sticky) this.host.block?.(tagged, status);
     this.host.tagged?.();
     const word = statusDef(finalStatus)?.scheduleWord || 'callback';
-    const detail = sticky
+    const detail = sticky && kept?.noAutoCall
+      ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${fmtWhen(tagged.callbackAt)}` : ''})`
+      : sticky
       ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${word} moved to ${fmtWhen(tagged.callbackAt)}` : `, no ${word} set`})`
       : retry
-        ? ' (will retry at the end)'
+        ? tagged.dialWork && !l.dialWork
+          ? ' (will retry at the end, on the work number)'
+          : ' (will retry at the end)'
         : hold
           ? ` (${HOLD_AFTER_CALLS} calls: on hold for ${HOLD_DAYS} days)`
           : def.removes
             ? ' (removed from the list)'
             : tagged.callbackAt
-              ? ` (${word === 'follow-up' ? 'follow up' : 'call back'} ${fmtWhen(tagged.callbackAt)})`
+              ? ` (${word === 'meeting' ? 'meeting' : word === 'follow-up' ? 'follow up' : 'call back'} ${fmtWhen(tagged.callbackAt)})`
               : '';
     this.host.toast(`${label(tagged)}: ${status}${detail}`, hold || sticky ? 5000 : undefined);
     const advance = () => {
@@ -660,6 +680,8 @@ export class SessionEngine {
       callbackAt: u.lead.callbackAt,
       totalCallSeconds: u.lead.totalCallSeconds,
       position: u.lead.position,
+      // The result had moved the lead to its work number: back to the mobile.
+      ...(u.toWork && existing.dialWork ? { dialWork: false, ...numberOf(existing, this.host.settings().defaultCountry) } : {}),
     })!;
     this.records = this.records.filter((r) => r.id !== u.recordId);
     this.state.currentLeadId = restored.id;
@@ -706,7 +728,8 @@ export class SessionEngine {
   updateLead(id: string, edit: LeadEdit): void {
     const l = this.leads.find((x) => x.id === id);
     if (!l) return;
-    const { number, warning } = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, this.host.settings().defaultCountry);
+    const dial = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, this.host.settings().defaultCountry, !!l.dialWork);
+    const { number, warning } = dial;
     const calling = l.status === 'Calling';
     const status = calling ? l.status : edit.status;
     const next = this.patch(id, {
@@ -723,6 +746,8 @@ export class SessionEngine {
       notes: edit.notes.trim(),
       number,
       numberWarning: warning,
+      // The choice of the work number ends when that number is taken away.
+      dialWork: !!l.dialWork && dial.source === 'work' && /\d/.test(edit.mobileRaw),
       status,
       // Changing the status by hand ends a hold (for example back to Queued, or to Pitched).
       holdUntil: status !== l.status || statusDef(status)?.noHold ? null : l.holdUntil,
@@ -736,6 +761,18 @@ export class SessionEngine {
     if (wasRemoved && !nowRemoved) this.host.unblock?.(l);
     else if (!wasRemoved && nowRemoved) this.host.block?.(next, next.status);
     this.host.changed();
+  }
+
+  /** Choose which of the lead's two numbers is dialed. Returns false when the lead does not have that number. */
+  setDialWork(id: string, on: boolean): boolean {
+    const l = this.leads.find((x) => x.id === id);
+    if (!l || !hasBothNumbers(l)) return false;
+    const d = cleanDial(l.mobileRaw, l.workRaw, l.country, this.host.settings().defaultCountry, on);
+    if (on !== (d.source === 'work')) return false;
+    const next = this.patch(id, { dialWork: on, number: d.number, numberWarning: d.warning })!;
+    this.host.saveLeads([next]);
+    this.host.changed();
+    return true;
   }
 
   /** Add a note to a lead at any time, without tagging a status. */

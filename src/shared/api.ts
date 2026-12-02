@@ -1,4 +1,5 @@
 import type { SheetSpec } from './exporter';
+import type { AgendaItem, CalendarEvent, Objection, SearchHit } from './daily';
 import type { DncEntry, Elsewhere, EmailTemplate, PickupStats } from './extras';
 import type { PitchData } from './pitch';
 import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
@@ -100,6 +101,19 @@ export interface Api {
   saveEmailTemplates(templates: EmailTemplate[]): Promise<void>;
   /** Open a new email to the lead with a subject and body. Only a plain email address is accepted. */
   openEmail(to: string, subject: string, body: string): Promise<void>;
+  /** Every call since a moment, in every list (for today's goal and recap). */
+  recordsSince(since: number): Promise<CallRecord[]>;
+  /** Scheduled callbacks, follow-ups and meetings in every list. */
+  agenda(): Promise<AgendaItem[]>;
+  searchLeads(query: string): Promise<SearchHit[]>;
+  getObjections(): Promise<Objection[]>;
+  saveObjections(list: Objection[]): Promise<void>;
+  /** Put an appointment in the rep's calendar: a Google Calendar page, or a calendar file opened by Outlook. */
+  openCalendar(kind: 'google' | 'outlook', event: CalendarEvent): Promise<void>;
+  /** The automatic daily backups, newest first. */
+  autoBackups(): Promise<{ name: string; at: number; size: number }[]>;
+  /** Replaces all data with one of the automatic backups, then restarts the app. */
+  restoreAuto(name: string): Promise<FileResult>;
   getPitch(): Promise<PitchData>;
   savePitch(data: PitchData): Promise<void>;
   /** Read a pitch from a .txt, .md or .docx file. */

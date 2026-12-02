@@ -36,6 +36,7 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
 | **Pitched** | The pitch was made. Asks when to follow up, and calls again at that time |
 | **Callback** | For a lead who is not fully pitched and asks to be called later ("call me back in 2 hours"). Asks when, and calls again at that time |
 | **Not Interested**, **Wrong Number** | Removed from the list, never called again |
+| **Meeting Booked** | A meeting was agreed. Asks when it is, shows in your Agenda, and is counted apart from Pitched. The dialer does not call this lead by itself |
 
 ### Keyboard shortcuts
 
@@ -43,6 +44,7 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
 |---|---|
 | `1` `2` `3` | No Answer, Pitched, Voicemail |
 | `4` `5` `6` | Not Interested, Callback, Wrong Number |
+| `7` | Meeting Booked |
 | `Alt` + number | The same, while you are typing in the notes box |
 | `Esc` | Leave the notes box, or close a dialog |
 | `P` | Start, Pause, Resume |
@@ -51,6 +53,8 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
 | `U` | Undo the last status |
 | `H` | End the call in Linkus |
 | `Z` | Snooze this lead until a day you pick |
+| `A` | Agenda: what is due today and tomorrow |
+| `F` | Find a person in any list |
 
 Shortcuts only work while the app window is in front.
 
@@ -115,6 +119,32 @@ In **Claude setup** you can also write standing instructions (tone, what never t
 model. What is sent: your pitch, your instructions, and the lead's name, job title, company, industry, country and
 notes. Phone numbers and email addresses are not sent.
 
+## Your day
+
+- **Agenda** (button at the top, or `A`): every callback, follow-up and meeting that is overdue, due today, tomorrow
+  or later, from all your lists. **Show** takes you to the lead, **Call** dials it. The number on the button is what is
+  due today.
+- **Find** (button at the top, or `F`): type a name, company, email, phone number or a word from a note. It searches
+  every list and shows the status, the number of calls and the last call. **Show** takes you to the lead.
+- **Daily goal** (Settings > Your day): set how many calls and pitches you want per day. A bar under the counters
+  shows how far you are. Meetings booked count as pitches. It counts all your lists together.
+- **Today's recap** (button under the counters): your numbers for today, with **Copy as text** to paste into a chat or
+  an email.
+- **Quick notes**: the small buttons under the notes box add a phrase with one tap ("Gatekeeper", "Asked for
+  email"). Change them in Settings > Your day, one per line.
+- **Objections** (Pitch panel > Objections): your standard answers to "too expensive", "send me an email" and so
+  on. One click shows the answer, with the lead's name and company filled in. The four answers that come with the
+  app are examples: replace them with your own under List options > Objection answers.
+- **Local time warning**: when a lead has a Timezone, the call card warns if it is early, lunch time, late or the
+  weekend there.
+- **Work number**: for a lead with a mobile and a work number, **Call this number** on the call card dials the work
+  number instead. After two unanswered calls on the mobile the card points this out. Settings > Work number can make
+  the switch by itself.
+- **Calendar** (Settings > Your day): choose Google Calendar or Outlook, and a follow-up, callback or meeting time
+  also opens as an appointment, filled in. You press Save there. Untick "Add to my calendar" to skip one.
+- **Import check**: before an import is added you see how many leads are new, already in the list, duplicates,
+  without a number, or have a number that looks wrong (with the option to leave those out).
+
 ## Extra tools
 
 - **Snooze** (button on the call card, or `Z`): puts a lead aside until a day you pick, without logging a call. Use
@@ -167,7 +197,9 @@ together they give access to that tab. To cut the connection, delete the deploym
 Everything is saved on your computer the moment you tap a status. Closing the app or a crash does not lose results.
 
 - **Settings > Back up now** saves all lists and results into one file. **Restore from a backup** loads such a file.
-- The app also keeps one automatic backup per day (the last 7 days) in the data folder (**Settings > Open folder**).
+- The app also backs up by itself: a copy from the start of each day (the last 7 days) and a latest copy every few
+  hours. In **Settings > Backup** pick one and press
+  **Go back to this day**. Your current data is saved as a safety copy first.
 - To move to a new computer: back up on the old one, install the app on the new one, restore.
 
 ## Updates
