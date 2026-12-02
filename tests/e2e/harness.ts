@@ -1,4 +1,5 @@
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,8 +60,11 @@ export async function launch(userData = newProfile()): Promise<Launched> {
     crash: async () => {
       const proc = app.process();
       const gone = new Promise((r) => proc.once('exit', r));
-      proc.kill('SIGKILL');
+      // On Windows, kill the whole process tree: leftover helper processes keep the profile locked.
+      if (process.platform === 'win32' && proc.pid) execFileSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+      else proc.kill('SIGKILL');
       await gone;
+      await new Promise((r) => setTimeout(r, process.platform === 'win32' ? 1500 : 200));
     },
   };
 }
