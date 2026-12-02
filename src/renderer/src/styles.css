@@ -277,15 +277,16 @@ input[type=date],input[type=time]{color-scheme:light dark}
 td.tz .clock{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 td.tz.closed .clock{color:var(--na);font-weight:600}
 /* ---------- Pitch script panel ---------- */
-.grid.withPitch{grid-template-columns:minmax(320px,380px) minmax(0,1fr) minmax(300px,420px)}
+/* The pitch gets a wide column of its own, the full height of the window, and the list takes what is left. */
+.grid.withPitch{grid-template-columns:minmax(320px,380px) minmax(0,1fr) clamp(400px,33vw,560px)}
 /* Not enough room for three columns: the pitch becomes a panel pinned to the right edge, over the list, so it is
    always in view during a call. */
 @media (max-width:1250px){
   .grid.withPitch{grid-template-columns:minmax(340px,400px) 1fr}
-  .grid.withPitch .pitch{position:fixed;top:64px;right:8px;bottom:8px;width:min(400px,calc(100vw - 16px));max-height:none;z-index:25;box-shadow:0 12px 40px rgba(0,0,0,.28)}
+  .grid.withPitch .pitch{position:fixed;top:64px;right:8px;bottom:8px;width:min(480px,calc(100vw - 16px));height:auto;z-index:25;box-shadow:0 12px 40px rgba(0,0,0,.28)}
 }
 @media (max-width:900px){.grid.withPitch{grid-template-columns:1fr}.grid.withPitch .pitch{top:8px}}
-.pitch{display:flex;flex-direction:column;position:sticky;top:70px;max-height:calc(100vh - 90px);min-height:320px;overflow:hidden}
+.pitch{display:flex;flex-direction:column;position:sticky;top:66px;height:calc(100vh - 78px);min-height:320px;overflow:hidden}
 .pitchHead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
 .pitchHead h2{margin:0;font-size:16px}
 .pitchHead select{flex:1;min-width:0}
@@ -308,3 +309,10 @@ th.sortable .arrow{font-size:10px}
 .listHead select.on{border-color:var(--accent);background:var(--accent-soft);font-weight:600}
 .viewBar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:7px 14px;background:var(--accent-soft);border-bottom:1px solid var(--line);font-size:13px}
 .viewBar button{padding:3px 9px;font-size:12px}
+/* When the list is narrow (the pitch is open), stop pinning Status and Calls so more of the lead's own columns fit.
+   The Call, Note and Edit buttons stay pinned. */
+.listPanel{container-type:inline-size}
+@container (max-width:780px){
+  table.leads td.st,table.leads th.st,table.leads td.calls,table.leads th.calls{position:static;box-shadow:none}
+  table.leads td.act{box-shadow:-6px 0 6px -6px rgba(0,0,0,.18)}
+}
