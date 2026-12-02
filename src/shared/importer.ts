@@ -219,6 +219,11 @@ export interface BuildOptions {
   defaultCountry?: string;
   /** How many more leads the list can take. Rows beyond that are left out. */
   room?: number;
+  /**
+   * The leads already in the list. When given (and skipDuplicates is on), a row whose number is already in the list
+   * updates that lead's details instead of being skipped.
+   */
+  existingLeads?: Lead[];
 }
 
 export interface BuildResult {
@@ -228,12 +233,58 @@ export interface BuildResult {
   noNumber: number;
   /** Rows left out because the list is full. */
   overLimit: number;
+  /** Leads already in the list whose details changed. Save these. */
+  updates: Lead[];
+  updated: number;
+  /** Rows that matched a lead already in the list and had nothing new. */
+  unchanged: number;
+}
+
+const DETAIL_KEYS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'email', 'mobileRaw', 'workRaw'] as const;
+
+/**
+ * Bring a lead that is already in the list up to date with a row from a new import.
+ * Only details are taken over (and only non-empty ones): the status, calls, hold and history stay as they are.
+ * A note from the import is added when the lead does not have it yet. Returns null when nothing changed.
+ */
+export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = ''): Lead | null {
+  const next: Lead = { ...existing };
+  let changed = false;
+  for (const k of DETAIL_KEYS) {
+    if (incoming[k] && incoming[k] !== existing[k]) {
+      next[k] = incoming[k];
+      changed = true;
+    }
+  }
+  if (incoming.notes && !existing.notes.includes(incoming.notes)) {
+    next.notes = existing.notes ? existing.notes + ' | ' + incoming.notes : incoming.notes;
+    changed = true;
+  }
+  if (!changed) return null;
+  const dial = cleanDial(next.mobileRaw, next.workRaw, next.country, defaultCountry);
+  if (dial.number && (dial.number.startsWith('+') || !existing.number.startsWith('+'))) {
+    next.number = dial.number;
+    next.numberWarning = dial.warning;
+  }
+  return next;
 }
 
 /** Turn parsed rows into leads using the chosen column mapping. */
 export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
   const data = o.hasHeader ? rows.slice(1) : rows;
   const existing = new Set<string>([...o.existingNumbers].filter(Boolean));
+  // Leads already in the list, findable by the number that is dialed and by their work number.
+  const byNumber = new Map<string, Lead>();
+  if (o.skipDuplicates && o.existingLeads) {
+    for (const e of o.existingLeads) {
+      if (e.number && !byNumber.has(e.number)) byNumber.set(e.number, e);
+      const work = e.workRaw ? cleanNumber(e.workRaw, e.country, o.defaultCountry).number : '';
+      if (work && !byNumber.has(work)) byNumber.set(work, e);
+    }
+  }
+  const updatedById = new Map<string, Lead>();
+  const seenExisting = new Set<string>();
+  let unchanged = 0;
   const leads: Lead[] = [];
   let duplicates = 0;
   let noNumber = 0;
@@ -251,19 +302,35 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
     if (!f.mobile && !f.work) { noNumber++; continue; }
     const l = makeLead(f, o.listId, pos, o.defaultCountry);
     if (!l.number) { noNumber++; continue; }
+    const workNumber = l.workRaw ? cleanNumber(l.workRaw, l.country, o.defaultCountry).number : '';
+    const match = byNumber.get(l.number) || (workNumber ? byNumber.get(workNumber) : undefined);
+    if (match) {
+      // Already in the list: update the details. A second row for the same lead in one import is a duplicate.
+      if (seenExisting.has(match.id)) { duplicates++; continue; }
+      seenExisting.add(match.id);
+      const merged = mergeDetails(match, l, o.defaultCountry);
+      if (merged) updatedById.set(match.id, merged);
+      else unchanged++;
+      continue;
+    }
     if (o.skipDuplicates && existing.has(l.number)) { duplicates++; continue; }
     if (leads.length >= room) { overLimit++; continue; }
     existing.add(l.number);
     leads.push(l);
     pos++;
   }
-  return { leads, added: leads.length, duplicates, noNumber, overLimit };
+  const updates = [...updatedById.values()];
+  return { leads, added: leads.length, duplicates, noNumber, overLimit, updates, updated: updates.length, unchanged };
 }
 
 /** "Added 4 leads, skipped 1 duplicate, 1 without a number." */
-export function importSummary(r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number }): string {
+export function importSummary(
+  r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number; updated?: number; unchanged?: number },
+): string {
   return (
     `Added ${r.added} lead${r.added === 1 ? '' : 's'}` +
+    (r.updated ? `, updated ${r.updated} already in the list` : '') +
+    (r.unchanged ? `, ${r.unchanged} already up to date` : '') +
     (r.duplicates ? `, skipped ${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'}` : '') +
     (r.noNumber ? `, ${r.noNumber} without a number` : '') +
     '.' +

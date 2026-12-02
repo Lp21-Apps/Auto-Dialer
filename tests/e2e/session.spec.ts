@@ -483,3 +483,31 @@ test('End call presses the Linkus hang-up shortcut; it can also hang up on every
   const err = await page.evaluate(() => window.api.hangup("^+f'); calc", false).then(() => '', (e) => String(e)));
   expect(err).toContain('not valid');
 });
+
+test('importing again updates the details of leads already in the list and keeps their progress', async () => {
+  const { page } = a;
+  const head = 'Timezone vs Skopje\tIndustry\tCountry\tCompany\tJob Title\tName\tMobile\tWork Number\tEmail\n';
+  await pasteList(page, head + '+1\tLogistics\tBulgaria\tBalkan Freight\tBuyer\tElena Petrova\t0884127730\t\t\n0\tRetail\tBulgaria\tShop Ltd\tOwner\tIvan Ivanov\t0884127731\t\t');
+  await key(page, 'p');
+  await page.getByTestId('notes').fill('Asked for prices');
+  await page.keyboard.press('Alt+1'); // Elena: No Answer, moves to the end
+  await page.getByTestId('btn-stop').click();
+  await page.getByTestId('status-cb').click(); // Ivan: Callback
+
+  await pasteList(page, head + '+2\tFreight\tBulgaria\tBalkan Freight Group\tHead of Procurement\tElena Petrova\t0884127730\t02 555 0100\telena@example.com\n0\tRetail\tBulgaria\tShop Ltd\tOwner\tIvan Ivanov\t0884127731\t\t\n0\tIT\tBulgaria\tNew Co\tCEO\tNew Person\t0884 999 000\t\t');
+  await expect(toastText(page)).toContainText('Added 1 lead, updated 1 already in the list, 1 already up to date.');
+  expect(await rowNames(page)).toEqual(['Ivan Ivanov', 'Elena Petrova', 'New Person']);
+  const elena = rows(page).nth(1);
+  await expect(elena.getByTestId('lead-tz')).toHaveText('+2');
+  await expect(elena.getByTestId('lead-industry')).toHaveText('Freight');
+  await expect(elena.getByTestId('lead-company')).toHaveText('Balkan Freight Group');
+  await expect(elena.getByTestId('lead-title')).toHaveText('Head of Procurement');
+  await expect(elena.getByTestId('lead-work')).toHaveText('02 555 0100');
+  await expect(elena.getByTestId('lead-email')).toHaveText('elena@example.com');
+  // Progress is untouched.
+  await expect(elena.getByTestId('lead-status')).toHaveText('No Answer, retry queued');
+  await expect(elena.getByTestId('lead-calls')).toHaveText('1');
+  await expect(elena.locator('td.notes')).toHaveText('Asked for prices');
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Callback');
+  await expect(page.getByTestId('list-count')).toHaveText('3 leads');
+});

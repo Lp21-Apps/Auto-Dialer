@@ -77,6 +77,9 @@ Shortcuts only work while the app window is in front.
 - Numbers are cleaned automatically: spaces and brackets are removed, `00` becomes `+`, and the country code is added.
   A number the app is unsure about shows an amber warning.
 - **Lists**: use the list selector and **List options** to keep one list per campaign or event.
+- **Importing again updates.** When a lead is already in the list (same phone number), a new import refreshes its
+  details (timezone, industry, country, company, job title, name, numbers, email) and adds any new note. Its status,
+  call count and history are not touched. Empty cells in the import never erase what is already there.
 - An exported file can be imported again later. Statuses, call counts and notes come back with it.
 
 ## Your data

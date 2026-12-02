@@ -371,12 +371,14 @@ export function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean
     map,
     skipDuplicates,
     existingNumbers: engine.leads.map((l) => l.number),
+    existingLeads: engine.leads,
     startPosition: engine.nextPosition(),
     defaultCountry: s.defaultCountry,
     room: Math.max(0, MAX_LEADS_PER_LIST - engine.leads.length),
   });
+  engine.replaceLeads(result.updates);
   engine.addLeads(result.leads);
-  toast(importSummary(result), result.overLimit ? 9000 : 4500);
+  toast(importSummary(result), result.overLimit ? 9000 : 5500);
   return true;
 }
 
