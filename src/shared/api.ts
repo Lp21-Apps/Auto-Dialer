@@ -1,0 +1,77 @@
+import type { SheetSpec } from './exporter';
+import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
+
+export interface BootData {
+  settings: Settings;
+  lists: ListInfo[];
+  activeListId: string;
+  appVersion: string;
+  dataDir: string;
+  isPackaged: boolean;
+}
+
+export interface ListData {
+  leads: Lead[];
+  records: CallRecord[];
+}
+
+export type ExportRequest =
+  | { kind: 'xlsx'; defaultName: string; sheet: SheetSpec }
+  | { kind: 'csv'; defaultName: string; csv: string };
+
+export interface FileResult {
+  ok: boolean;
+  /** Set when a file was written or chosen. */
+  path?: string;
+  /** Set when something went wrong (not when the user just cancelled). */
+  error?: string;
+}
+
+export interface ImportedFile {
+  name: string;
+  rows: string[][];
+  error?: string;
+}
+
+export type UpdateStatus =
+  | { state: 'idle' | 'checking' | 'none' | 'unsupported' }
+  | { state: 'available' | 'downloading' | 'ready'; version: string; percent?: number }
+  | { state: 'error'; message: string };
+
+/** The typed bridge exposed to the renderer as window.api. */
+export interface Api {
+  boot(): Promise<BootData>;
+  loadList(listId: string): Promise<ListData>;
+  setActiveList(listId: string): Promise<void>;
+  saveList(list: CallList): Promise<void>;
+  deleteList(listId: string): Promise<void>;
+  /** Remove all leads and call records from a list. */
+  clearList(listId: string): Promise<void>;
+  saveLeads(leads: Lead[]): Promise<void>;
+  deleteLeads(ids: string[]): Promise<void>;
+  addRecord(record: CallRecord): Promise<void>;
+  deleteRecords(ids: string[]): Promise<void>;
+  deleteRecordsForList(listId: string): Promise<void>;
+  /** Saves settings. Numbers are cleaned again when the default country changed. */
+  saveSettings(settings: Settings): Promise<Settings>;
+
+  /** Hand a tel:, callto: or sip: URI to Windows. Anything else is rejected. */
+  dial(uri: string): Promise<void>;
+  /** Tell the main process whether a dialed call has no status yet (it warns before closing). */
+  setCallInProgress(inProgress: boolean): void;
+  openDefaultApps(): Promise<void>;
+
+  exportFile(request: ExportRequest): Promise<FileResult>;
+  importFile(): Promise<ImportedFile | null>;
+
+  backup(): Promise<FileResult>;
+  /** Replaces all data with a backup file, then restarts the app. */
+  restore(): Promise<FileResult>;
+  openDataFolder(): Promise<void>;
+  /** Moves the database to another folder, then restarts the app. */
+  changeDataFolder(): Promise<FileResult>;
+
+  checkForUpdates(): Promise<void>;
+  installUpdate(): Promise<void>;
+  onUpdateStatus(cb: (status: UpdateStatus) => void): () => void;
+}

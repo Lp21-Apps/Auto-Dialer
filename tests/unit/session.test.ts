@@ -1,0 +1,493 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeLead } from '../../src/shared/importer';
+import { SessionEngine, type EngineHost } from '../../src/shared/session';
+import { DEFAULT_SETTINGS, type CallRecord, type Lead, type Settings } from '../../src/shared/types';
+
+interface Rig {
+  engine: SessionEngine;
+  dialed: string[];
+  toasts: string[];
+  settings: Settings;
+  /** What storage would hold after every save. */
+  db: Map<string, Lead>;
+  dbRecords: Map<string, CallRecord>;
+  tagged: number;
+  failDial: boolean;
+}
+
+const NUMBERS = ['+359884127730', '+38970123456', '+385915550101', '+381645550199'];
+const NAMES = ['Elena', 'Marko', 'Ana', 'Stefan'];
+
+function rig(count = 4, settings: Partial<Settings> = {}): Rig {
+  const r = { dialed: [], toasts: [], settings: { ...DEFAULT_SETTINGS, ...settings }, db: new Map(), dbRecords: new Map(), tagged: 0, failDial: false } as unknown as Rig;
+  const host: EngineHost = {
+    settings: () => r.settings,
+    dial: async (n) => {
+      if (r.failDial) throw new Error('no handler');
+      r.dialed.push(n);
+    },
+    dialSource: () => 'uri',
+    toast: (m) => r.toasts.push(m),
+    saveLeads: (ls) => ls.forEach((l) => r.db.set(l.id, l)),
+    deleteLeads: (ids) => ids.forEach((id) => r.db.delete(id)),
+    clearList: () => { r.db.clear(); r.dbRecords.clear(); },
+    addRecord: (rec) => r.dbRecords.set(rec.id, rec),
+    deleteRecords: (ids) => ids.forEach((id) => r.dbRecords.delete(id)),
+    deleteRecordsForList: () => r.dbRecords.clear(),
+    changed: () => {},
+    tagged: () => { r.tagged++; },
+  };
+  r.engine = new SessionEngine(host);
+  const leads = Array.from({ length: count }, (_, i) => makeLead({ name: NAMES[i], mobile: NUMBERS[i] }, 'L', i + 1));
+  leads.forEach((l) => r.db.set(l.id, l));
+  r.engine.load('L', leads, []);
+  return r;
+}
+const names = (e: SessionEngine) => e.leads.map((l) => l.name);
+const byName = (e: SessionEngine, n: string) => e.leads.find((l) => l.name === n)!;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 2, 10, 0, 0));
+});
+afterEach(() => vi.useRealTimers());
+
+describe('full session (handoff section 13)', () => {
+  it('dials in order, retries No Answer at the end, undoes, and completes', () => {
+    const r = rig();
+    const e = r.engine;
+    e.start();
+    expect(r.dialed).toEqual([NUMBERS[0]]);
+    expect(e.current?.name).toBe('Elena');
+    expect(e.current?.status).toBe('Calling');
+
+    vi.advanceTimersByTime(30_000);
+    e.setNotes('  Wants agenda by email ');
+    e.tag('Pitched'); // Elena
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Pitched', attempts: 1, notes: 'Wants agenda by email', totalCallSeconds: 30, pendingRetry: false });
+    expect(e.state.notes).toBe('');
+    expect(r.tagged).toBe(1);
+    expect(e.current?.name).toBe('Marko');
+
+    e.tag('No Answer'); // Marko: moves to the end for a retry
+    expect(names(e)).toEqual(['Elena', 'Ana', 'Stefan', 'Marko']);
+    expect(byName(e, 'Marko')).toMatchObject({ status: 'No Answer', pendingRetry: true, attempts: 1 });
+    expect(r.toasts.at(-1)).toBe('Marko: No Answer (will retry at the end)');
+    expect(e.current?.name).toBe('Ana');
+
+    e.tag('Voicemail'); // Ana
+    expect(e.current?.name).toBe('Stefan');
+    e.tag('Pitched'); // Stefan, then the retry comes up
+    expect(e.current?.name).toBe('Marko');
+    expect(e.current?.attempts).toBe(1); // shown as "2nd attempt"
+
+    // Undo Stefan's tag: he is the current call again, Marko is released, the session pauses.
+    e.undo();
+    expect(e.current?.name).toBe('Stefan');
+    expect(e.state).toMatchObject({ running: true, paused: true, dialed: true, sessionCalls: 3 });
+    expect(byName(e, 'Stefan')).toMatchObject({ status: 'Calling', attempts: 0 });
+    expect(byName(e, 'Marko')).toMatchObject({ status: 'No Answer', pendingRetry: true });
+    expect(e.records).toHaveLength(3);
+    expect(r.toasts.at(-1)).toBe('Undone. Auto-dial is paused: tag this call again, then Resume.');
+
+    e.tag('Pitched'); // tag Stefan again: paused, so nothing dials
+    expect(e.current).toBeNull();
+    const before = r.dialed.length;
+    e.start(); // Resume
+    expect(r.dialed.length).toBe(before + 1);
+    expect(e.current?.name).toBe('Marko');
+
+    e.tag('No Answer'); // second No Answer finishes him (max 2 calls)
+    expect(byName(e, 'Marko')).toMatchObject({ status: 'No Answer', pendingRetry: false, attempts: 2 });
+    expect(e.state.running).toBe(false);
+    expect(e.current).toBeNull();
+    expect(r.toasts.at(-1)).toBe('List complete.');
+    expect(e.pickNext()).toBeNull();
+
+    // Exactly the expected numbers, in order.
+    expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[1], NUMBERS[2], NUMBERS[3], NUMBERS[1], NUMBERS[1]]);
+    // 5 calls: 2 Pitched, 1 Voicemail, 2 No Answer
+    expect(e.records.map((x) => x.status).sort()).toEqual(['No Answer', 'No Answer', 'Pitched', 'Pitched', 'Voicemail']);
+    expect(e.state.sessionCalls).toBe(5);
+    // Storage saw every change.
+    expect([...r.db.values()].map((l) => [l.name, l.status]).sort()).toEqual([['Ana', 'Voicemail'], ['Elena', 'Pitched'], ['Marko', 'No Answer'], ['Stefan', 'Pitched']]);
+    expect(r.dbRecords.size).toBe(5);
+    expect([...r.db.values()].every((l) => l.prevStatus === null)).toBe(true);
+  });
+});
+
+describe('picking the next lead', () => {
+  it('takes Queued leads before retries, even when added after the retry moved to the end', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.tag('No Answer'); // Elena -> end, retry
+    e.addLeads([makeLead({ name: 'Late', mobile: '+40722555010' }, 'L', e.nextPosition())]);
+    expect(names(e)).toEqual(['Marko', 'Elena', 'Late']);
+    e.tag('Pitched'); // Marko
+    expect(e.current?.name).toBe('Late');
+    e.tag('Pitched');
+    expect(e.current?.name).toBe('Elena');
+  });
+  it('never redials the lead just tagged, and says it is still waiting', () => {
+    const r = rig(1);
+    const e = r.engine;
+    e.start();
+    e.tag('No Answer');
+    expect(e.state.running).toBe(false);
+    expect(e.current).toBeNull();
+    expect(r.dialed).toHaveLength(1);
+    expect(r.toasts.at(-1)).toMatch(/^No other leads to call\. Elena is still waiting/);
+    e.start(); // the rep can start again for the retry
+    expect(e.current?.name).toBe('Elena');
+    expect(r.dialed).toHaveLength(2);
+  });
+});
+
+describe('retry rules', () => {
+  it('does not retry when the option is off', () => {
+    const r = rig(2, { retryNoAnswer: false });
+    r.engine.start();
+    r.engine.tag('No Answer');
+    expect(byName(r.engine, 'Elena')).toMatchObject({ pendingRetry: false, position: 1 });
+    expect(names(r.engine)).toEqual(['Elena', 'Marko']);
+  });
+  it('allows up to maxAttempts calls in total', () => {
+    const r = rig(1, { maxAttempts: 3 });
+    const e = r.engine;
+    for (let i = 1; i <= 3; i++) {
+      e.start();
+      e.tag('No Answer');
+      expect(byName(e, 'Elena')).toMatchObject({ attempts: i, pendingRetry: i < 3 });
+    }
+    e.start();
+    expect(r.toasts.at(-1)).toBe('Nothing left to call. Use List options to re-queue leads.');
+  });
+  it('only retries retryable statuses', () => {
+    const r = rig(2);
+    r.engine.start();
+    r.engine.tag('Voicemail');
+    expect(byName(r.engine, 'Elena').pendingRetry).toBe(false);
+  });
+  it('re-queues finished No Answer leads on request', () => {
+    const r = rig(2, { retryNoAnswer: false });
+    const e = r.engine;
+    e.start();
+    e.tag('No Answer');
+    e.tag('Pitched');
+    expect(e.requeueNoAnswer()).toBe(1);
+    expect(byName(e, 'Elena').status).toBe('Queued');
+    expect(byName(e, 'Marko').status).toBe('Pitched');
+  });
+});
+
+describe('start, pause, stop', () => {
+  it('needs leads', () => {
+    const r = rig(0);
+    r.engine.start();
+    expect(r.toasts).toEqual(['Add or paste some leads first.']);
+    expect(r.engine.state.running).toBe(false);
+  });
+  it('ignores tags when nothing was dialed', () => {
+    const r = rig(2);
+    r.engine.tag('Pitched');
+    expect(r.toasts).toEqual(['No call in progress. Press Start or Call on a lead.']);
+    expect(r.engine.records).toHaveLength(0);
+  });
+  it('pause lets the current call be tagged without dialing the next', () => {
+    const r = rig(3);
+    const e = r.engine;
+    e.start();
+    e.togglePause();
+    e.tag('Pitched');
+    expect(r.dialed).toHaveLength(1);
+    expect(e.current).toBeNull();
+    e.togglePause(); // resume dials the next lead
+    expect(e.current?.name).toBe('Marko');
+    expect(r.dialed).toHaveLength(2);
+  });
+  it('resume waits for the tag when a call is in progress', () => {
+    const r = rig(3);
+    const e = r.engine;
+    e.start();
+    e.togglePause();
+    e.togglePause();
+    expect(r.dialed).toHaveLength(1);
+    expect(e.current?.name).toBe('Elena');
+  });
+  it('stop keeps a dialed call current so it can still be tagged', () => {
+    const r = rig(3);
+    const e = r.engine;
+    e.start();
+    e.stop();
+    expect(e.state.running).toBe(false);
+    expect(e.callInProgress).toBe(true);
+    e.tag('Pitched');
+    expect(byName(e, 'Elena').status).toBe('Pitched');
+    expect(r.dialed).toHaveLength(1);
+  });
+  it('start with a manual call in progress does not dial again', () => {
+    const r = rig(3);
+    const e = r.engine;
+    e.callLead(byName(e, 'Ana').id);
+    e.start();
+    expect(r.dialed).toEqual([NUMBERS[2]]);
+    expect(e.state.running).toBe(true);
+    e.tag('Pitched');
+    expect(e.current?.name).toBe('Elena');
+  });
+});
+
+describe('countdown', () => {
+  it('counts down, keeps tagging disabled, then dials', () => {
+    const r = rig(2, { dialDelaySec: 3 });
+    const e = r.engine;
+    e.start();
+    expect(e.state).toMatchObject({ countdown: 3, dialed: false });
+    expect(e.current?.status).toBe('Queued');
+    e.tag('Pitched'); // not allowed yet
+    expect(e.records).toHaveLength(0);
+    vi.advanceTimersByTime(2000);
+    expect(e.state.countdown).toBe(1);
+    expect(r.dialed).toHaveLength(0);
+    vi.advanceTimersByTime(1000);
+    expect(e.state).toMatchObject({ countdown: null, dialed: true });
+    expect(r.dialed).toEqual([NUMBERS[0]]);
+  });
+  it('pause cancels the pending dial and releases the lead', () => {
+    const r = rig(2, { dialDelaySec: 3 });
+    const e = r.engine;
+    e.start();
+    vi.advanceTimersByTime(1000);
+    e.togglePause();
+    expect(e.current).toBeNull();
+    expect(byName(e, 'Elena').status).toBe('Queued');
+    vi.advanceTimersByTime(10_000);
+    expect(r.dialed).toHaveLength(0);
+    e.togglePause();
+    expect(e.state.countdown).toBe(3);
+  });
+  it('redial during a countdown dials right away', () => {
+    const r = rig(2, { dialDelaySec: 5 });
+    r.engine.start();
+    r.engine.redial();
+    expect(r.dialed).toEqual([NUMBERS[0]]);
+    vi.advanceTimersByTime(10_000);
+    expect(r.dialed).toHaveLength(1);
+  });
+  it('stop during a countdown releases the lead', () => {
+    const r = rig(2, { dialDelaySec: 5 });
+    r.engine.start();
+    r.engine.stop();
+    expect(r.engine.current).toBeNull();
+    vi.advanceTimersByTime(10_000);
+    expect(r.dialed).toHaveLength(0);
+  });
+});
+
+describe('skip, redial, call a specific lead', () => {
+  it('skip restores the status, moves the lead to the end and dials the next', () => {
+    const r = rig(3);
+    const e = r.engine;
+    e.start();
+    e.skip();
+    expect(names(e)).toEqual(['Marko', 'Ana', 'Elena']);
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Queued', attempts: 0 });
+    expect(e.current?.name).toBe('Marko');
+    expect(e.records).toHaveLength(0);
+  });
+  it('skip with a single lead left ends the session and keeps the lead waiting', () => {
+    const r = rig(1);
+    const e = r.engine;
+    e.start();
+    e.skip();
+    expect(e.state.running).toBe(false);
+    expect(e.current).toBeNull();
+    expect(byName(e, 'Elena').status).toBe('Queued');
+    expect(r.dialed).toHaveLength(1);
+    expect(r.toasts.at(-1)).toMatch(/Elena is still waiting/);
+  });
+  it('redial sends the same number again without restarting the call', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    const startedAt = e.state.callStartedAt;
+    vi.advanceTimersByTime(5000);
+    e.redial();
+    expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[0]]);
+    expect(e.state.callStartedAt).toBe(startedAt);
+  });
+  it('calling a specific row mid-session releases the current lead and dials at once', () => {
+    const r = rig(4, { dialDelaySec: 2 });
+    const e = r.engine;
+    e.start();
+    vi.advanceTimersByTime(2000);
+    e.callLead(byName(e, 'Stefan').id);
+    expect(byName(e, 'Elena').status).toBe('Queued');
+    expect(e.current?.name).toBe('Stefan');
+    expect(e.state.dialed).toBe(true); // no countdown for a manual call
+    e.tag('Pitched');
+    expect(e.state.countdown).toBe(2);
+    expect(e.current?.name).toBe('Elena');
+  });
+  it('a finished lead can be called again and that counts as another attempt', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.callLead(byName(e, 'Elena').id);
+    e.tag('Voicemail');
+    e.callLead(byName(e, 'Elena').id);
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Calling', prevStatus: 'Voicemail' });
+    e.tag('Pitched');
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Pitched', attempts: 2 });
+    expect(e.state.running).toBe(false);
+    expect(r.dialed).toHaveLength(2);
+  });
+  it('reports a dial failure', async () => {
+    const r = rig(1);
+    r.failDial = true;
+    r.engine.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.toasts.at(-1)).toBe('Could not dial +359884127730: no handler');
+  });
+});
+
+describe('undo', () => {
+  it('restores order, notes box, timer and session count', () => {
+    const r = rig(3);
+    const e = r.engine;
+    e.start();
+    const startedAt = e.state.callStartedAt;
+    vi.advanceTimersByTime(10_000);
+    e.setNotes('typing...');
+    e.tag('No Answer');
+    expect(names(e)).toEqual(['Marko', 'Ana', 'Elena']);
+    e.undo();
+    expect(names(e)).toEqual(['Elena', 'Marko', 'Ana']);
+    expect(e.state).toMatchObject({ notes: 'typing...', callStartedAt: startedAt, sessionCalls: 0, paused: true, undoDepth: 0 });
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Calling', prevStatus: 'Queued', pendingRetry: false, attempts: 0, notes: '' });
+    expect(byName(e, 'Marko').status).toBe('Queued'); // the auto-dialed next lead was released
+    expect(r.dbRecords.size).toBe(0);
+  });
+  it('keeps leads added after the tag, and edits to contact details', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.tag('Pitched');
+    e.addLeads([makeLead({ name: 'Late', mobile: '+40722555010' }, 'L', e.nextPosition())]);
+    const elena = byName(e, 'Elena');
+    e.updateLead(elena.id, { name: 'Elena P.', company: 'New Co', title: '', country: '', mobileRaw: elena.mobileRaw, notes: '', status: 'Pitched', pendingRetry: false });
+    e.undo();
+    expect(names(e)).toEqual(['Elena P.', 'Marko', 'Late']);
+    expect(e.current).toMatchObject({ name: 'Elena P.', company: 'New Co', status: 'Calling' });
+  });
+  it('keeps at most 20 steps and says when there is nothing left', () => {
+    const r = rig(1, { retryNoAnswer: false });
+    const e = r.engine;
+    for (let i = 0; i < 25; i++) {
+      e.callLead(e.leads[0].id);
+      e.tag('Voicemail');
+    }
+    expect(e.state.undoDepth).toBe(20);
+    for (let i = 0; i < 20; i++) e.undo();
+    expect(e.leads[0].attempts).toBe(5);
+    r.toasts.length = 0;
+    e.undo();
+    expect(r.toasts).toEqual(['Nothing to undo.']);
+  });
+  it('cannot undo for a lead that was deleted', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.tag('Pitched');
+    e.deleteLead(byName(e, 'Elena').id);
+    e.undo();
+    expect(r.toasts.at(-1)).toMatch(/was removed/);
+    expect(e.current?.name).toBe('Marko');
+  });
+});
+
+describe('lists and recovery', () => {
+  it('puts a lead stuck in Calling back to its previous status on load', () => {
+    const r = rig(0);
+    const stuck: Lead = { ...makeLead({ name: 'Stuck', mobile: NUMBERS[0] }, 'L', 1), status: 'Calling', prevStatus: 'No Answer', pendingRetry: true };
+    const fresh: Lead = { ...makeLead({ name: 'Fresh', mobile: NUMBERS[1] }, 'L', 2), status: 'Calling', prevStatus: null };
+    r.engine.load('L', [fresh, stuck], []);
+    expect(r.engine.leads.map((l) => [l.name, l.status, l.prevStatus])).toEqual([['Stuck', 'No Answer', null], ['Fresh', 'Queued', null]]);
+    expect(r.db.get(stuck.id)?.status).toBe('No Answer');
+  });
+  it('switching lists mid-call stops the session and releases the lead', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    const elena = byName(e, 'Elena');
+    e.unload();
+    expect(r.db.get(elena.id)).toMatchObject({ status: 'Queued', prevStatus: null });
+    e.load('M', [], []);
+    expect(e.state).toMatchObject({ running: false, currentLeadId: null, dialed: false, undoDepth: 0 });
+    expect(e.leads).toEqual([]);
+  });
+  it('reset keeps notes and clears calls and history', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.setNotes('hello');
+    e.tag('Pitched');
+    e.resetStatuses();
+    expect(e.leads.map((l) => [l.status, l.attempts, l.notes, l.lastCalledAt, l.totalCallSeconds])).toEqual([['Queued', 0, 'hello', null, 0], ['Queued', 0, '', null, 0]]);
+    expect(e.records).toEqual([]);
+    expect(r.dbRecords.size).toBe(0);
+    expect(e.state).toMatchObject({ running: false, undoDepth: 0 });
+  });
+  it('deleting the current lead releases it; editing re-cleans the number', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    const elena = e.current!;
+    e.updateLead(elena.id, { name: 'E', company: '', title: '', country: 'Bulgaria', mobileRaw: '0884 127 731', notes: 'n', status: 'Pitched', pendingRetry: true });
+    expect(e.current).toMatchObject({ name: 'E', number: '+359884127731', status: 'Calling', pendingRetry: true });
+    e.deleteLead(elena.id);
+    expect(e.current).toBeNull();
+    expect(names(e)).toEqual(['Marko']);
+    expect(r.db.has(elena.id)).toBe(false);
+  });
+  it('re-cleans numbers when the default country changes, without losing a country code', () => {
+    const r = rig(0);
+    const local = makeLead({ name: 'Local', mobile: '070 123 456' }, 'L', 1);
+    const kept = { ...makeLead({ name: 'Kept', mobile: '070 123 457' }, 'L', 2), number: '+38970123457', numberWarning: '' };
+    r.engine.load('L', [local, kept], []);
+    expect(r.engine.leads[0]).toMatchObject({ number: '070123456', numberWarning: 'No country code' });
+    r.engine.recleanNumbers('North Macedonia');
+    expect(r.engine.leads.map((l) => l.number)).toEqual(['+38970123456', '+38970123457']);
+    r.engine.recleanNumbers('');
+    expect(r.engine.leads.map((l) => l.number)).toEqual(['+38970123456', '+38970123457']);
+  });
+});
+
+describe('notes and removal', () => {
+  it('adds a note without tagging, and clears the notes box for the current lead', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.setNotes('first');
+    expect(e.addNote(e.current!.id, e.state.notes)).toBe(true);
+    expect(e.state.notes).toBe('');
+    expect(e.addNote(byName(e, 'Marko').id, '  later  ')).toBe(true);
+    expect(e.addNote(byName(e, 'Marko').id, '   ')).toBe(false);
+    e.setNotes('second');
+    e.tag('Pitched');
+    expect(byName(e, 'Elena').notes).toBe('first | second');
+    expect(byName(e, 'Marko')).toMatchObject({ notes: 'later', status: 'Calling' });
+    expect(r.db.get(byName(e, 'Elena').id)?.notes).toBe('first | second');
+  });
+  it('Not Interested finishes the lead and is never picked again', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.tag('Not Interested');
+    expect(r.toasts.at(-2) ?? r.toasts.at(-1)).toContain('removed from the list');
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Not Interested', pendingRetry: false });
+    e.tag('Pitched');
+    expect(e.pickNext()).toBeNull();
+    expect(e.requeueNoAnswer()).toBe(0);
+  });
+});

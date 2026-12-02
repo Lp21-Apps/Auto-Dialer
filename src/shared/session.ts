@@ -1,0 +1,564 @@
+import { cleanNumber, recleanLead } from './phone';
+import { isOpen, statusDef } from './statuses';
+import { uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
+
+export interface SessionState {
+  /** Session active */
+  running: boolean;
+  paused: boolean;
+  currentLeadId: string | null;
+  /** The number has been sent to the dialer. */
+  dialed: boolean;
+  callStartedAt: number;
+  /** Seconds left before dialing, or null when no countdown is running. */
+  countdown: number | null;
+  sessionStartedAt: number;
+  sessionCalls: number;
+  /** Text in the notes box for the current call. */
+  notes: string;
+  undoDepth: number;
+}
+
+/** Everything the engine needs from the outside world. Tests pass fakes. */
+export interface EngineHost {
+  settings(): Settings;
+  /** Hand the number to the active dialer adapter. */
+  dial(number: string, lead: Lead): void | Promise<void>;
+  dialSource(): DialSource;
+  toast(message: string, ms?: number): void;
+  saveLeads(leads: Lead[]): void;
+  deleteLeads(ids: string[]): void;
+  clearList(listId: string): void;
+  addRecord(record: CallRecord): void;
+  deleteRecords(ids: string[]): void;
+  deleteRecordsForList(listId: string): void;
+  /** State changed: re-render. */
+  changed(): void;
+  /** Scroll this lead's row into view. */
+  focusLead?(id: string): void;
+  /** A status was tagged: take focus out of the notes box so 1/2/3 tag the next call. */
+  tagged?(): void;
+  now?(): number;
+}
+
+interface UndoEntry {
+  lead: Lead;
+  recordId: string;
+  callStartedAt: number;
+  notes: string;
+  sessionCalls: number;
+}
+
+export interface LeadEdit {
+  name: string;
+  company: string;
+  title: string;
+  country: string;
+  mobileRaw: string;
+  notes: string;
+  status: StatusKey;
+  pendingRetry: boolean;
+}
+
+const MAX_UNDO = 20;
+const byPosition = (a: Lead, b: Lead) => a.position - b.position || a.createdAt - b.createdAt;
+const label = (l: Lead) => l.name || l.number || 'Lead';
+
+export class SessionEngine {
+  listId = '';
+  /** Leads of the active list, in list order. Lead objects are replaced, never mutated. */
+  leads: Lead[] = [];
+  records: CallRecord[] = [];
+  state: SessionState = {
+    running: false,
+    paused: false,
+    currentLeadId: null,
+    dialed: false,
+    callStartedAt: 0,
+    countdown: null,
+    sessionStartedAt: 0,
+    sessionCalls: 0,
+    notes: '',
+    undoDepth: 0,
+  };
+
+  private undoStack: UndoEntry[] = [];
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(private host: EngineHost) {}
+
+  private now(): number {
+    return this.host.now ? this.host.now() : Date.now();
+  }
+
+  /* ---------- Loading ---------------------------------------------------- */
+
+  /** Show a list. Ends any session on the previous list (call unload() first to release its current call). */
+  load(listId: string, leads: Lead[], records: CallRecord[]): void {
+    this.clearCountdown();
+    this.listId = listId;
+    const recovered: Lead[] = [];
+    // A lead stuck in "Calling" (crash, power cut) goes back to its previous status.
+    this.leads = leads
+      .map((l) => {
+        if (l.status !== 'Calling') return l;
+        const fixed: Lead = { ...l, status: l.prevStatus || 'Queued', prevStatus: null };
+        recovered.push(fixed);
+        return fixed;
+      })
+      .sort(byPosition);
+    if (recovered.length) this.host.saveLeads(recovered);
+    this.records = [...records];
+    this.undoStack = [];
+    Object.assign(this.state, {
+      running: false, paused: false, currentLeadId: null, dialed: false, callStartedAt: 0, countdown: null, notes: '', undoDepth: 0,
+    });
+    this.host.changed();
+  }
+
+  /** Stop the session and release the current call, before switching lists. */
+  unload(): void {
+    this.releaseCurrent();
+    this.state.running = false;
+    this.state.paused = false;
+    this.state.notes = '';
+    this.host.changed();
+  }
+
+  /* ---------- Queries ---------------------------------------------------- */
+
+  get current(): Lead | null {
+    const id = this.state.currentLeadId;
+    return id ? this.leads.find((l) => l.id === id) || null : null;
+  }
+
+  /** A call was dialed and has no status yet. */
+  get callInProgress(): boolean {
+    return !!this.current && this.state.dialed;
+  }
+
+  /**
+   * 1. First lead in list order with status Queued.
+   * 2. Otherwise the first lead waiting for a retry.
+   * 3. Never the lead just tagged or skipped.
+   */
+  pickNext(excludeId?: string | null): Lead | null {
+    const L = excludeId ? this.leads.filter((l) => l.id !== excludeId) : this.leads;
+    return L.find((l) => l.status === 'Queued') || L.find((l) => l.pendingRetry) || null;
+  }
+
+  nextPosition(): number {
+    return this.leads.reduce((m, l) => Math.max(m, l.position), 0) + 1;
+  }
+
+  /* ---------- Internals -------------------------------------------------- */
+
+  private patch(id: string, patch: Partial<Lead>): Lead | null {
+    const i = this.leads.findIndex((l) => l.id === id);
+    if (i < 0) return null;
+    const next = { ...this.leads[i], ...patch };
+    const copy = this.leads.slice();
+    copy[i] = next;
+    if (patch.position !== undefined) copy.sort(byPosition);
+    this.leads = copy;
+    return next;
+  }
+
+  private clearCountdown(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.state.countdown = null;
+  }
+
+  private fire(lead: Lead): void {
+    if (!lead.number) {
+      this.host.toast('This lead has no number.');
+      return;
+    }
+    let result: void | Promise<void>;
+    try {
+      result = this.host.dial(lead.number, lead);
+    } catch (e) {
+      this.dialFailed(lead, e);
+      return;
+    }
+    if (result && typeof result.then === 'function') result.catch((e) => this.dialFailed(lead, e));
+  }
+
+  private dialFailed(lead: Lead, e: unknown): void {
+    const why = e instanceof Error ? e.message : String(e);
+    this.host.toast(`Could not dial ${lead.number}: ${why}`, 6000);
+  }
+
+  private beginLead(lead: Lead, delaySec: number): void {
+    this.clearCountdown();
+    this.state.currentLeadId = lead.id;
+    this.state.dialed = false;
+    this.state.notes = '';
+    if (delaySec > 0) {
+      this.state.countdown = delaySec;
+      this.timer = setInterval(() => {
+        if (this.state.countdown == null) return;
+        this.state.countdown--;
+        if (this.state.countdown <= 0) {
+          this.clearCountdown();
+          this.dialCurrent();
+        } else this.host.changed();
+      }, 1000);
+      this.host.changed();
+      this.host.focusLead?.(lead.id);
+    } else this.dialCurrent();
+  }
+
+  private dialCurrent(): void {
+    let l = this.current;
+    if (!l) return;
+    if (l.status !== 'Calling') {
+      l = this.patch(l.id, { prevStatus: l.status, status: 'Calling' })!;
+      this.host.saveLeads([l]);
+    }
+    this.state.dialed = true;
+    this.state.callStartedAt = this.now();
+    this.fire(l);
+    this.host.changed();
+    this.host.focusLead?.(l.id);
+  }
+
+  /** Let go of the current lead and restore its previous status. */
+  private releaseCurrent(): void {
+    this.clearCountdown();
+    const l = this.current;
+    if (l && l.status === 'Calling') {
+      const r = this.patch(l.id, { status: l.prevStatus || 'Queued', prevStatus: null })!;
+      this.host.saveLeads([r]);
+    }
+    this.state.currentLeadId = null;
+    this.state.dialed = false;
+  }
+
+  private moveToEnd(id: string): Lead | null {
+    return this.patch(id, { position: this.nextPosition() });
+  }
+
+  private goNext(excludeId?: string | null): void {
+    const n = this.pickNext(excludeId);
+    if (!n) {
+      this.state.running = false;
+      this.state.paused = false;
+      if (this.leads.length) {
+        const waiting = excludeId ? this.leads.find((l) => l.id === excludeId && isOpen(l)) : null;
+        this.host.toast(
+          waiting ? `No other leads to call. ${label(waiting)} is still waiting: press Start to call again.` : 'List complete.',
+          waiting ? 5000 : undefined,
+        );
+      }
+      this.host.changed();
+      return;
+    }
+    this.beginLead(n, Number(this.host.settings().dialDelaySec) || 0);
+  }
+
+  /* ---------- Session controls ------------------------------------------ */
+
+  /** Start, or Pause / Resume when a session is already running. */
+  start(): void {
+    if (!this.leads.length) {
+      this.host.toast('Add or paste some leads first.');
+      return;
+    }
+    if (this.state.running) {
+      this.togglePause();
+      return;
+    }
+    this.state.running = true;
+    this.state.paused = false;
+    if (!this.state.sessionStartedAt) this.state.sessionStartedAt = this.now();
+    if (this.current) {
+      // a manual call is already in progress: do not dial again
+      this.host.changed();
+      return;
+    }
+    if (!this.pickNext()) {
+      this.state.running = false;
+      this.host.toast('Nothing left to call. Use List options to re-queue leads.');
+      this.host.changed();
+      return;
+    }
+    this.goNext();
+  }
+
+  togglePause(): void {
+    if (!this.state.running) return;
+    this.state.paused = !this.state.paused;
+    if (this.state.paused) {
+      if (this.state.countdown != null) this.releaseCurrent(); // cancel the pending dial
+      this.host.toast('Paused. Auto-dial is off until you resume.');
+    } else {
+      this.host.toast('Resumed.');
+      if (!this.current) {
+        this.goNext();
+        return;
+      }
+    }
+    this.host.changed();
+  }
+
+  /** End the session. A dialed call stays current so it can still be tagged. */
+  stop(): void {
+    this.state.running = false;
+    this.state.paused = false;
+    if (!this.state.dialed) this.releaseCurrent();
+    this.host.changed();
+  }
+
+  /** Skip the current lead for now: restore its status, move it to the end, dial the next one. */
+  skip(): void {
+    const l = this.current;
+    if (!l) return;
+    this.releaseCurrent();
+    const moved = this.moveToEnd(l.id)!;
+    this.host.saveLeads([moved]);
+    this.state.notes = '';
+    this.host.toast(`${label(l)} skipped and moved to the end.`);
+    if (this.state.running && !this.state.paused) this.goNext(l.id);
+    else this.host.changed();
+  }
+
+  /** Send the current number again. During a countdown, dial right away. */
+  redial(): void {
+    const l = this.current;
+    if (!l) return;
+    if (this.state.countdown != null) {
+      this.clearCountdown();
+      this.dialCurrent();
+      return;
+    }
+    this.fire(l);
+  }
+
+  /**
+   * Call a specific lead now, with or without a running session.
+   * The UI confirms first when another call is dialed and not tagged.
+   */
+  callLead(id: string): void {
+    const l = this.leads.find((x) => x.id === id);
+    if (!l) return;
+    const c = this.current;
+    if (c && c.id === id) {
+      this.redial();
+      return;
+    }
+    this.releaseCurrent();
+    this.beginLead(l, 0);
+  }
+
+  setNotes(text: string): void {
+    this.state.notes = text;
+    this.host.changed();
+  }
+
+  /** Save the outcome of the current call and move on. Only allowed once the number was dialed. */
+  tag(status: StatusKey): void {
+    const l = this.current;
+    const def = statusDef(status);
+    if (!l) {
+      this.host.toast('No call in progress. Press Start or Call on a lead.');
+      return;
+    }
+    if (!this.state.dialed || !def) return;
+
+    const settings = this.host.settings();
+    const now = this.now();
+    const durationSec = Math.max(0, Math.round((now - this.state.callStartedAt) / 1000));
+    const note = this.state.notes.trim();
+    const record: CallRecord = {
+      id: uid(),
+      leadId: l.id,
+      listId: l.listId,
+      startedAt: this.state.callStartedAt,
+      endedAt: now,
+      durationSec,
+      status,
+      note,
+      source: this.host.dialSource(),
+      userName: settings.repName || undefined,
+    };
+
+    this.undoStack.push({
+      lead: l,
+      recordId: record.id,
+      callStartedAt: this.state.callStartedAt,
+      notes: this.state.notes,
+      sessionCalls: this.state.sessionCalls,
+    });
+    if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+
+    const attempts = (l.attempts || 0) + 1;
+    const retry = !!def.retryable && settings.retryNoAnswer && attempts < settings.maxAttempts;
+    const tagged = this.patch(l.id, {
+      attempts,
+      status,
+      prevStatus: null,
+      lastCalledAt: now,
+      totalCallSeconds: (l.totalCallSeconds || 0) + durationSec,
+      notes: note ? (l.notes ? l.notes + ' | ' + note : note) : l.notes,
+      pendingRetry: retry,
+      ...(retry ? { position: this.nextPosition() } : {}),
+    })!;
+    this.records = [...this.records, record];
+
+    this.state.notes = '';
+    this.state.currentLeadId = null;
+    this.state.dialed = false;
+    this.state.sessionCalls++;
+    this.state.undoDepth = this.undoStack.length;
+
+    this.host.saveLeads([tagged]);
+    this.host.addRecord(record);
+    this.host.tagged?.();
+    this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : def.removes ? ' (removed from the list)' : ''}`);
+    if (this.state.running && !this.state.paused) this.goNext(tagged.id);
+    else this.host.changed();
+  }
+
+  /**
+   * Take back the last status. The previous lead becomes the current call again and a running
+   * session is paused (the next number may already have been sent to Linkus).
+   */
+  undo(): void {
+    const u = this.undoStack.pop();
+    this.state.undoDepth = this.undoStack.length;
+    if (!u) {
+      this.host.toast('Nothing to undo.');
+      return;
+    }
+    const existing = this.leads.find((l) => l.id === u.lead.id);
+    if (!existing) {
+      this.host.toast('That lead was removed, so its status cannot be undone.');
+      this.host.changed();
+      return;
+    }
+    if (this.state.currentLeadId !== u.lead.id) this.releaseCurrent();
+    else this.clearCountdown();
+
+    // Restore the call state. Contact details edited since then are kept.
+    const restored = this.patch(u.lead.id, {
+      status: 'Calling',
+      prevStatus: u.lead.status === 'Calling' ? u.lead.prevStatus : u.lead.status,
+      pendingRetry: u.lead.pendingRetry,
+      attempts: u.lead.attempts,
+      notes: u.lead.notes,
+      lastCalledAt: u.lead.lastCalledAt,
+      totalCallSeconds: u.lead.totalCallSeconds,
+      position: u.lead.position,
+    })!;
+    this.records = this.records.filter((r) => r.id !== u.recordId);
+    this.state.currentLeadId = restored.id;
+    this.state.dialed = true;
+    this.state.callStartedAt = u.callStartedAt;
+    this.state.sessionCalls = u.sessionCalls;
+    this.state.notes = u.notes;
+    if (this.state.running) this.state.paused = true;
+
+    this.host.saveLeads([restored]);
+    this.host.deleteRecords([u.recordId]);
+    this.host.changed();
+    this.host.focusLead?.(restored.id);
+    this.host.toast('Undone. Auto-dial is paused: tag this call again, then Resume.', 5000);
+  }
+
+  /* ---------- Editing the list ------------------------------------------ */
+
+  addLeads(leads: Lead[]): void {
+    if (!leads.length) return;
+    this.leads = [...this.leads, ...leads].sort(byPosition);
+    this.host.saveLeads(leads);
+    this.host.changed();
+  }
+
+  updateLead(id: string, edit: LeadEdit): void {
+    const l = this.leads.find((x) => x.id === id);
+    if (!l) return;
+    const { number, warning } = cleanNumber(edit.mobileRaw, edit.country, this.host.settings().defaultCountry);
+    const calling = l.status === 'Calling';
+    const status = calling ? l.status : edit.status;
+    const next = this.patch(id, {
+      name: edit.name.trim(),
+      company: edit.company.trim(),
+      title: edit.title.trim(),
+      country: edit.country.trim(),
+      mobileRaw: edit.mobileRaw.trim(),
+      notes: edit.notes.trim(),
+      number,
+      numberWarning: warning,
+      status,
+      pendingRetry: edit.pendingRetry && (calling || !!statusDef(status)?.retryable),
+    })!;
+    this.host.saveLeads([next]);
+    this.host.changed();
+  }
+
+  /** Add a note to a lead at any time, without tagging a status. */
+  addNote(id: string, text: string): boolean {
+    const l = this.leads.find((x) => x.id === id);
+    const note = text.trim();
+    if (!l || !note) return false;
+    const next = this.patch(id, { notes: l.notes ? l.notes + ' | ' + note : note })!;
+    if (id === this.state.currentLeadId) this.state.notes = '';
+    this.host.saveLeads([next]);
+    this.host.changed();
+    return true;
+  }
+
+  deleteLead(id: string): void {
+    if (id === this.state.currentLeadId) this.releaseCurrent();
+    this.leads = this.leads.filter((l) => l.id !== id);
+    this.records = this.records.filter((r) => r.leadId !== id);
+    this.host.deleteLeads([id]);
+    this.host.changed();
+  }
+
+  /** Put finished retryable leads (No Answer) back in the queue. Returns how many. */
+  requeueNoAnswer(): number {
+    const changed: Lead[] = [];
+    this.leads = this.leads.map((l) => {
+      if (!statusDef(l.status)?.retryable || l.pendingRetry || l.id === this.state.currentLeadId) return l;
+      const n: Lead = { ...l, status: 'Queued' };
+      changed.push(n);
+      return n;
+    });
+    if (changed.length) this.host.saveLeads(changed);
+    this.host.changed();
+    return changed.length;
+  }
+
+  /** Every lead back to Queued. Notes are kept, call counts and history are cleared. */
+  resetStatuses(): void {
+    this.unload();
+    this.undoStack = [];
+    this.state.undoDepth = 0;
+    this.leads = this.leads.map((l) => ({
+      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, lastCalledAt: null, totalCallSeconds: 0,
+    }));
+    this.records = [];
+    this.host.saveLeads(this.leads);
+    this.host.deleteRecordsForList(this.listId);
+    this.host.changed();
+  }
+
+  clearLeads(): void {
+    this.unload();
+    this.undoStack = [];
+    this.state.undoDepth = 0;
+    this.leads = [];
+    this.records = [];
+    this.host.clearList(this.listId);
+    this.host.changed();
+  }
+
+  /** The default country changed: clean every number again (in memory; storage does the same on its side). */
+  recleanNumbers(defaultCountry: string): void {
+    this.leads = this.leads.map((l) => recleanLead(l, defaultCountry));
+    this.host.changed();
+  }
+}

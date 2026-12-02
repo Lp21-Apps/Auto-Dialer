@@ -1,0 +1,74 @@
+# Development notes
+
+The product spec is [HANDOFF.md](HANDOFF.md). The original single-file prototype is kept in
+[prototype/auto-next-dialer.html](prototype/auto-next-dialer.html) as a behavior reference.
+
+## Stack
+
+Electron + React + TypeScript (electron-vite), Zustand, SQLite (`better-sqlite3`), ExcelJS, Vitest, Playwright.
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `src/shared/` | Pure logic with no Electron or DOM: statuses, countries, number cleaning, import, export, the session engine. Fully unit tested. |
+| `src/main/` | Electron main process: window, security, SQLite store (`db.ts`), Excel read/write (`xlsx.ts`), file dialogs, backup, auto-update. |
+| `src/preload/` | The typed `window.api` bridge (`src/shared/api.ts`). The page has no Node.js access. |
+| `src/renderer/` | The React UI. `store.ts` wires the session engine to the UI, storage and the dialer. |
+| `tests/unit/` | Vitest tests for `src/shared`. |
+| `tests/e2e/` | Playwright tests that drive the real Electron app with a fake dialer. |
+
+## Commands
+
+```bash
+npm install
+npm run dev          # run the app with hot reload
+npm test             # unit tests
+npm run test:e2e     # build, then end-to-end tests (Linux without a display: xvfb-run -a npm run test:e2e)
+npm run typecheck
+npm run dist         # build the Windows installer into release/ (run on Windows)
+```
+
+The installer must be built on Windows (the last NSIS step needs it). The GitHub Actions workflow does this on every
+push to `main` and attaches the installer to the run as an artifact.
+
+## Releasing
+
+1. Bump `version` in `package.json` and merge to `main`.
+2. Tag it: `git tag v1.0.1 && git push origin v1.0.1`.
+3. The workflow builds the installer and publishes a GitHub release with `latest.yml`. Installed apps pick it up through
+   `electron-updater`.
+
+Note: auto-update reads GitHub releases anonymously, so it only works if the releases are publicly readable. With a
+private repository, either publish releases to a separate public repository (change `publish` in
+`electron-builder.yml`) or host `latest.yml` and the installer on any static HTTPS location (`provider: generic`).
+
+The installer is not code-signed. Windows SmartScreen will warn on first install until a code signing certificate is
+added (`win.certificateFile` or Azure Trusted Signing in `electron-builder.yml`).
+
+## How the pieces fit
+
+- **Statuses are configuration** (`src/shared/statuses.ts`). Adding one is a new entry there plus a color token in
+  `styles.css`.
+- **Session engine** (`src/shared/session.ts`) is a plain class with an `EngineHost` interface for everything outside
+  it (dialer, storage, toasts). Tests pass fakes.
+- **Dialer adapter** (`src/shared/dialer.ts`). The URI dialer (Option A) and the Test dialer live in
+  `src/renderer/src/store.ts`. Option B (Yeastar API) is a third `Dialer`; the UI reads `capabilities`.
+- **Dialing security**: the main process only passes URIs matching `^(tel|callto|sip):\+?\d{4,15}$` to
+  `shell.openExternal`. The window runs with `contextIsolation`, `sandbox`, no `nodeIntegration`, a strict CSP, and
+  navigation and new windows blocked.
+- **Storage**: one SQLite file (`auto-next-dialer.db`) in the data folder, WAL mode. Every status tap is written
+  immediately. On start, a lead stuck in `Calling` is put back to its previous status.
+- **Tests and the data folder**: set `AUTO_DIALER_USER_DATA` to run the app against a separate profile folder.
+
+## Differences from the prototype
+
+- Undo restores only the tagged lead (status, order, notes, timer), so leads added or edited after the tag are kept.
+- When the only lead left is the one just tagged or skipped, the app says it is still waiting instead of "List complete".
+- Switching lists, restoring or restarting for an update asks first when a call has no status yet.
+- Imports read `.xlsx` directly, and also read `Dialed Number`, `Last Called` and `Time on Calls (min)` from an export.
+- Digit shortcuts work by key position, so they also work on keyboard layouts where the top row needs Shift for digits.
+- Not Interested is shown by default (key 4) and removes the lead from the dialer list (`removes` flag on the status).
+  Callback and Wrong Number moved to keys 5 and 6.
+- Notes can be saved without tagging (Save note) and added to any lead from its row.
+- A call log export (one row per call) and the rep name on each call record.

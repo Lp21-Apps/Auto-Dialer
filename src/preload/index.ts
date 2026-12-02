@@ -1,0 +1,40 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { Api, UpdateStatus } from '../shared/api';
+
+const call =
+  (channel: string) =>
+  (...args: unknown[]) =>
+    ipcRenderer.invoke(channel, ...args);
+
+const api: Api = {
+  boot: call('boot'),
+  loadList: call('loadList'),
+  setActiveList: call('setActiveList'),
+  saveList: call('saveList'),
+  deleteList: call('deleteList'),
+  clearList: call('clearList'),
+  saveLeads: call('saveLeads'),
+  deleteLeads: call('deleteLeads'),
+  addRecord: call('addRecord'),
+  deleteRecords: call('deleteRecords'),
+  deleteRecordsForList: call('deleteRecordsForList'),
+  saveSettings: call('saveSettings'),
+  dial: call('dial'),
+  setCallInProgress: (inProgress) => ipcRenderer.send('callInProgress', !!inProgress),
+  openDefaultApps: call('openDefaultApps'),
+  exportFile: call('exportFile'),
+  importFile: call('importFile'),
+  backup: call('backup'),
+  restore: call('restore'),
+  openDataFolder: call('openDataFolder'),
+  changeDataFolder: call('changeDataFolder'),
+  checkForUpdates: call('checkForUpdates'),
+  installUpdate: call('installUpdate'),
+  onUpdateStatus: (cb) => {
+    const listener = (_e: IpcRendererEvent, status: UpdateStatus) => cb(status);
+    ipcRenderer.on('updateStatus', listener);
+    return () => ipcRenderer.removeListener('updateStatus', listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('api', api);

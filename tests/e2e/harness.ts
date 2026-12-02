@@ -1,0 +1,99 @@
+import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+export interface Launched {
+  app: ElectronApplication;
+  page: Page;
+  /** Profile folder holding the database. Pass it to launch() again to reopen the same data. */
+  userData: string;
+  /** Every URI the app handed to the operating system, in order (the fake dialer). */
+  dialed(): Promise<string[]>;
+  /** Make the next native "Save" dialog answer with this path. */
+  saveTo(path: string): Promise<void>;
+  /** Make the next native "Open" dialog answer with this path. */
+  openFrom(path: string): Promise<void>;
+  close(): Promise<void>;
+  /** Kill the process without a clean shutdown, like a crash or power cut. */
+  crash(): Promise<void>;
+}
+
+export const newProfile = () => mkdtempSync(join(tmpdir(), 'auto-dialer-e2e-'));
+
+export async function launch(userData = newProfile()): Promise<Launched> {
+  const app = await electron.launch({
+    args: ['.', '--no-sandbox'],
+    env: { ...process.env, AUTO_DIALER_USER_DATA: userData, ELECTRON_RENDERER_URL: '' },
+  });
+  // Fake dialer: record what would be handed to Windows instead of opening Linkus.
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { __dialed: string[] };
+    g.__dialed = [];
+    shell.openExternal = async (url: string) => {
+      g.__dialed.push(url);
+    };
+  });
+  const page = await app.firstWindow();
+  await page.waitForSelector('[data-testid="current-card"]');
+  return {
+    app,
+    page,
+    userData,
+    dialed: () => app.evaluate(() => (globalThis as unknown as { __dialed: string[] }).__dialed.slice()),
+    saveTo: (path) =>
+      app.evaluate(({ dialog }, p) => {
+        dialog.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as unknown as typeof dialog.showSaveDialog;
+      }, path),
+    openFrom: (path) =>
+      app.evaluate(({ dialog }, p) => {
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as unknown as typeof dialog.showOpenDialog;
+      }, path),
+    close: async () => {
+      // A call without a status would raise the "close anyway?" box: answer it.
+      await app.evaluate(({ dialog }) => {
+        dialog.showMessageBoxSync = (() => 1) as unknown as typeof dialog.showMessageBoxSync;
+      });
+      await app.close();
+    },
+    crash: async () => {
+      const proc = app.process();
+      const gone = new Promise((r) => proc.once('exit', r));
+      proc.kill('SIGKILL');
+      await gone;
+    },
+  };
+}
+
+export const PASTE = [
+  'Name\tCompany\tJob Title\tCountry\tMobile',
+  'Elena Petrova\tBalkan Freight Group\tHead of Procurement\tBulgaria\t+359 88 412 7730',
+  'Marko Jovanovski\tVardar Logistics\tOperations Director\tNorth Macedonia\t070 123 456',
+  'Ana Kovač\tAdria Cargo d.o.o.\tPurchasing Manager\tCroatia\t091 555 0101',
+  'Elena Again\tBalkan Freight Group\tBuyer\tBulgaria\t0884127730',
+  'No Phone\tNowhere Ltd\tCEO\tSerbia\t',
+  'Stefan Nikolić\tDanube Trade\tCEO\tSerbia\t(064) 555-0199',
+].join('\n');
+
+export const NUMBERS = {
+  elena: 'tel:+359884127730',
+  marko: 'tel:+38970123456',
+  ana: 'tel:+385915550101',
+  stefan: 'tel:+381645550199',
+};
+
+export async function pasteList(page: Page, text = PASTE): Promise<void> {
+  await page.getByTestId('btn-paste').click();
+  await page.getByTestId('paste-text').fill(text);
+  await page.getByTestId('import-go').click();
+  await expect(page.getByTestId('import-modal')).toHaveCount(0);
+}
+
+export const toastText = (page: Page) => page.getByTestId('toasts');
+export const rows = (page: Page) => page.getByTestId('lead-row');
+export const rowNames = (page: Page) => page.locator('[data-testid="lead-row"] .nm').allTextContents();
+export const currentName = (page: Page) => page.getByTestId('current-name');
+/** Press a hotkey with focus on the page, not in a text box. */
+export async function key(page: Page, k: string): Promise<void> {
+  await page.keyboard.press(k);
+}

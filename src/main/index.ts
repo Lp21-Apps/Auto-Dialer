@@ -1,0 +1,398 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { basename, extname, join } from 'node:path';
+import type { BootData, ExportRequest, FileResult, ImportedFile, UpdateStatus } from '../shared/api';
+import { parseDelimited } from '../shared/importer';
+import { isValidDialUri } from '../shared/phone';
+import type { CallList, CallRecord, Lead, Settings } from '../shared/types';
+import { assertDialerDatabase, Store } from './db';
+import { buildXlsx, readXlsx } from './xlsx';
+
+const DB_NAME = 'auto-next-dialer.db';
+const KEEP_AUTO_BACKUPS = 7;
+
+// Tests (and IT, if ever needed) can point the app at a separate profile folder.
+if (process.env.AUTO_DIALER_USER_DATA) app.setPath('userData', process.env.AUTO_DIALER_USER_DATA);
+
+let win: BrowserWindow | null = null;
+let store: Store;
+let callInProgress = false;
+let closeConfirmed = false;
+
+/* ---------- Data folder ---------------------------------------------------- */
+
+const configFile = () => join(app.getPath('userData'), 'config.json');
+
+function readConfig(): { dataDir?: string } {
+  try {
+    return JSON.parse(readFileSync(configFile(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function dataDir(): string {
+  const dir = readConfig().dataDir;
+  return dir && existsSync(dir) ? dir : app.getPath('userData');
+}
+
+const dbFile = () => join(dataDir(), DB_NAME);
+const stamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** One automatic backup per day, the last 7 are kept. */
+async function autoBackup(): Promise<void> {
+  try {
+    const dir = join(dataDir(), 'backups');
+    mkdirSync(dir, { recursive: true });
+    const today = join(dir, `auto-${stamp()}.db`);
+    if (!existsSync(today)) await store.backupTo(today);
+    const old = readdirSync(dir).filter((f) => /^auto-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(KEEP_AUTO_BACKUPS);
+    for (const f of old) rmSync(join(dir, f), { force: true });
+  } catch (e) {
+    console.error('Automatic backup failed:', e);
+  }
+}
+
+function removeDbFiles(file: string): void {
+  for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
+}
+
+/* ---------- Window ---------------------------------------------------------- */
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1400,
+    height: 880,
+    minWidth: 640,
+    minHeight: 520,
+    show: false,
+    title: 'Auto-Next Dialer',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111418' : '#f3f4f6',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
+    },
+  });
+  win.once('ready-to-show', () => win?.show());
+
+  // The app never opens other windows or navigates away from its own page.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win?.webContents.getURL()) e.preventDefault();
+  });
+  win.webContents.on('will-attach-webview', (e) => e.preventDefault());
+
+  // Warn before closing when a call was dialed but has no status yet.
+  win.on('close', (e) => {
+    if (!callInProgress || closeConfirmed || !win) return;
+    e.preventDefault();
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      buttons: ['Go back', 'Close anyway'],
+      defaultId: 0,
+      cancelId: 0,
+      title: 'Call has no status',
+      message: 'The current call has no status yet.',
+      detail: 'If you close now, this lead goes back to its previous status and the call is not counted.',
+    });
+    if (choice === 1) {
+      closeConfirmed = true;
+      win.close();
+    }
+  });
+  win.on('closed', () => {
+    win = null;
+  });
+
+  if (!app.isPackaged) {
+    win.webContents.on('before-input-event', (_e, input) => {
+      if (input.type === 'keyDown' && input.key === 'F12') win?.webContents.toggleDevTools();
+    });
+  }
+
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  if (!app.isPackaged && devUrl) void win.loadURL(devUrl);
+  else void win.loadFile(join(__dirname, '../renderer/index.html'));
+}
+
+/* ---------- IPC --------------------------------------------------------------- */
+
+/** Only the app's own page may call into the main process. */
+function handle<A extends unknown[], R>(channel: string, fn: (...args: A) => R | Promise<R>): void {
+  ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
+      throw new Error('Blocked: unexpected caller.');
+    }
+    return fn(...(args as A));
+  });
+}
+
+function registerIpc(): void {
+  handle('boot', (): BootData => ({
+    settings: store.getSettings(),
+    lists: store.getLists(),
+    activeListId: store.getActiveListId(),
+    appVersion: app.getVersion(),
+    dataDir: dataDir(),
+    isPackaged: app.isPackaged,
+  }));
+  handle('loadList', (id: string) => store.loadList(String(id)));
+  handle('setActiveList', (id: string) => store.setActiveList(String(id)));
+  handle('saveList', (list: CallList) => store.saveList(list));
+  handle('deleteList', (id: string) => store.deleteList(String(id)));
+  handle('clearList', (id: string) => store.clearList(String(id)));
+  handle('saveLeads', (leads: Lead[]) => store.saveLeads(leads));
+  handle('deleteLeads', (ids: string[]) => store.deleteLeads(ids));
+  handle('addRecord', (r: CallRecord) => store.addRecord(r));
+  handle('deleteRecords', (ids: string[]) => store.deleteRecords(ids));
+  handle('deleteRecordsForList', (id: string) => store.deleteRecordsForList(String(id)));
+  handle('saveSettings', (s: Settings) => store.saveSettings(s));
+
+  handle('dial', async (uri: string) => {
+    // Only tel:, callto: and sip: with a plain number are ever handed to Windows.
+    if (!isValidDialUri(uri)) throw new Error('That is not a phone number the app can dial.');
+    await shell.openExternal(uri);
+  });
+  handle('openDefaultApps', async () => {
+    if (process.platform === 'win32') await shell.openExternal('ms-settings:defaultapps');
+  });
+  ipcMain.on('callInProgress', (event, value) => {
+    if (win && event.sender === win.webContents) callInProgress = !!value;
+  });
+
+  handle('exportFile', async (req: ExportRequest): Promise<FileResult> => {
+    if (!win) return { ok: false };
+    const isXlsx = req.kind === 'xlsx';
+    const pick = await dialog.showSaveDialog(win, {
+      title: 'Export results',
+      defaultPath: join(app.getPath('documents'), basename(String(req.defaultName)) + (isXlsx ? '.xlsx' : '.csv')),
+      filters: [isXlsx ? { name: 'Excel workbook', extensions: ['xlsx'] } : { name: 'CSV', extensions: ['csv'] }],
+    });
+    if (pick.canceled || !pick.filePath) return { ok: false };
+    try {
+      if (req.kind === 'xlsx') await writeFile(pick.filePath, await buildXlsx(req.sheet));
+      else await writeFile(pick.filePath, '﻿' + req.csv, 'utf8'); // BOM so Excel reads UTF-8
+      return { ok: true, path: pick.filePath };
+    } catch (e) {
+      const busy = /EBUSY|EPERM|EACCES/.test(errorText(e));
+      return { ok: false, error: busy ? 'Could not save: the file is open in another program. Close it and try again.' : `Could not save the file: ${errorText(e)}` };
+    }
+  });
+
+  handle('importFile', async (): Promise<ImportedFile | null> => {
+    if (!win) return null;
+    const pick = await dialog.showOpenDialog(win, {
+      title: 'Import leads',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Lead lists', extensions: ['xlsx', 'csv', 'tsv', 'txt'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    if (pick.canceled || !pick.filePaths[0]) return null;
+    const file = pick.filePaths[0];
+    const name = basename(file);
+    try {
+      const ext = extname(file).toLowerCase();
+      if (ext === '.xls') return { name, rows: [], error: 'Old .xls files are not supported. Save it as .xlsx in Excel, or copy the rows and use Paste list.' };
+      const data = await readFile(file);
+      const rows = ext === '.xlsx' || ext === '.xlsm' ? await readXlsx(data) : parseDelimited(data.toString('utf8'));
+      return { name, rows };
+    } catch (e) {
+      return { name, rows: [], error: `Could not read ${name}: ${errorText(e)}` };
+    }
+  });
+
+  handle('backup', async (): Promise<FileResult> => {
+    if (!win) return { ok: false };
+    const pick = await dialog.showSaveDialog(win, {
+      title: 'Back up all lists and results',
+      defaultPath: join(app.getPath('documents'), `Auto-Next Dialer backup ${stamp()}.db`),
+      filters: [{ name: 'Auto-Next Dialer backup', extensions: ['db'] }],
+    });
+    if (pick.canceled || !pick.filePath) return { ok: false };
+    try {
+      rmSync(pick.filePath, { force: true });
+      await store.backupTo(pick.filePath);
+      return { ok: true, path: pick.filePath };
+    } catch (e) {
+      return { ok: false, error: `Backup failed: ${errorText(e)}` };
+    }
+  });
+
+  handle('restore', async (): Promise<FileResult> => {
+    if (!win) return { ok: false };
+    const pick = await dialog.showOpenDialog(win, {
+      title: 'Restore from a backup',
+      properties: ['openFile'],
+      filters: [{ name: 'Auto-Next Dialer backup', extensions: ['db'] }],
+    });
+    if (pick.canceled || !pick.filePaths[0]) return { ok: false };
+    const source = pick.filePaths[0];
+    try {
+      assertDialerDatabase(source);
+    } catch (e) {
+      return { ok: false, error: errorText(e) };
+    }
+    const sure = await dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['Cancel', 'Restore'],
+      defaultId: 0,
+      cancelId: 0,
+      title: 'Restore from a backup',
+      message: 'Replace all lists and results with this backup?',
+      detail: `${basename(source)}\n\nA copy of the current data is saved in the backups folder first.`,
+    });
+    if (sure.response !== 1) return { ok: false };
+    const target = dbFile();
+    try {
+      const safety = join(dataDir(), 'backups');
+      mkdirSync(safety, { recursive: true });
+      await store.backupTo(join(safety, `before-restore-${stamp()}-${Date.now()}.db`));
+      store.close();
+      removeDbFiles(target);
+      copyFileSync(source, target);
+      store = new Store(target);
+    } catch (e) {
+      if (!existsSync(target)) store = new Store(target);
+      return { ok: false, error: `Restore failed: ${errorText(e)}` };
+    }
+    callInProgress = false;
+    win.webContents.reload();
+    return { ok: true, path: source };
+  });
+
+  handle('openDataFolder', async () => {
+    await shell.openPath(dataDir());
+  });
+
+  handle('changeDataFolder', async (): Promise<FileResult> => {
+    if (!win) return { ok: false };
+    const pick = await dialog.showOpenDialog(win, {
+      title: 'Choose where to keep the data',
+      defaultPath: dataDir(),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (pick.canceled || !pick.filePaths[0]) return { ok: false };
+    const dir = pick.filePaths[0];
+    const oldFile = dbFile();
+    const target = join(dir, DB_NAME);
+    if (target === oldFile) return { ok: false };
+    if (existsSync(target)) {
+      return { ok: false, error: 'That folder already has Auto-Next Dialer data. Choose an empty folder, or use Restore to load a backup.' };
+    }
+    try {
+      await store.backupTo(target);
+      assertDialerDatabase(target);
+      store.close();
+      writeFileSync(configFile(), JSON.stringify({ dataDir: dir }, null, 2));
+      store = new Store(target);
+      removeDbFiles(oldFile);
+    } catch (e) {
+      if (!store || !existsSync(dbFile())) store = new Store(oldFile);
+      return { ok: false, error: `Could not move the data: ${errorText(e)}` };
+    }
+    callInProgress = false;
+    win.webContents.reload();
+    return { ok: true, path: dir };
+  });
+
+  handle('checkForUpdates', () => checkForUpdates(true));
+  handle('installUpdate', async () => {
+    if (!updaterReady) return;
+    closeConfirmed = true;
+    (await loadUpdater()).quitAndInstall();
+  });
+}
+
+/* ---------- Auto-update --------------------------------------------------- */
+
+let updaterReady = false;
+let updaterWired = false;
+
+const sendUpdate = (status: UpdateStatus) => win?.webContents.send('updateStatus', status);
+
+async function loadUpdater() {
+  const mod = await import('electron-updater');
+  return (mod.default ?? mod).autoUpdater;
+}
+
+async function checkForUpdates(manual: boolean): Promise<void> {
+  if (!app.isPackaged) {
+    if (manual) sendUpdate({ state: 'unsupported' });
+    return;
+  }
+  try {
+    const autoUpdater = await loadUpdater();
+    if (!updaterWired) {
+      updaterWired = true;
+      autoUpdater.autoDownload = true;
+      autoUpdater.autoInstallOnAppQuit = true; // never restarts in the middle of a calling session
+      autoUpdater.on('checking-for-update', () => sendUpdate({ state: 'checking' }));
+      autoUpdater.on('update-not-available', () => sendUpdate({ state: 'none' }));
+      autoUpdater.on('update-available', (i) => sendUpdate({ state: 'available', version: i.version }));
+      autoUpdater.on('download-progress', (p) => sendUpdate({ state: 'downloading', version: '', percent: Math.round(p.percent) }));
+      autoUpdater.on('update-downloaded', (i) => {
+        updaterReady = true;
+        sendUpdate({ state: 'ready', version: i.version });
+      });
+      autoUpdater.on('error', (e) => {
+        console.error('Update check failed:', e);
+        if (manual) sendUpdate({ state: 'error', message: errorText(e) });
+      });
+    }
+    await autoUpdater.checkForUpdates();
+  } catch (e) {
+    console.error('Update check failed:', e);
+    if (manual) sendUpdate({ state: 'error', message: errorText(e) });
+  }
+}
+
+/* ---------- App life cycle -------------------------------------------------- */
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+
+  app.whenReady().then(() => {
+    app.setAppUserModelId('com.lp21apps.autonextdialer');
+    nativeTheme.themeSource = 'system'; // follow the Windows light / dark setting
+    if (app.isPackaged) Menu.setApplicationMenu(null);
+
+    // The page needs no camera, microphone, location or notifications. Copying the number is allowed.
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+
+    try {
+      store = new Store(dbFile());
+    } catch (e) {
+      dialog.showErrorBox('Auto-Next Dialer could not open its data', `${errorText(e)}\n\nData file: ${dbFile()}`);
+      app.exit(1);
+      return;
+    }
+    registerIpc();
+    createWindow();
+    void autoBackup();
+    setTimeout(() => void checkForUpdates(false), 8000);
+    setInterval(() => void checkForUpdates(false), 4 * 60 * 60 * 1000);
+  });
+
+  app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', () => {
+    try {
+      store?.close();
+    } catch {
+      /* quitting anyway */
+    }
+  });
+}

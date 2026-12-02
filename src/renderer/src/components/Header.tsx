@@ -1,0 +1,118 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  clearLeads, deleteList, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
+  renameList, requeueNoAnswer, resetStatuses, switchList, testDial, useApp,
+} from '../store';
+
+/** A button that opens a small menu. Closes on any click or Escape. */
+export function Dropdown({ label, testId, ghost, children }: { label: string; testId?: string; ghost?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const t = setTimeout(() => document.addEventListener('click', close), 0);
+    document.addEventListener('keydown', key);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('click', close);
+      document.removeEventListener('keydown', key);
+    };
+  }, [open]);
+  return (
+    <div className="dropdown" ref={ref}>
+      <button className={ghost ? 'ghost' : ''} aria-haspopup="true" aria-expanded={open} data-testid={testId} onClick={() => setOpen((o) => !o)}>
+        {label} ▾
+      </button>
+      <div className={'menu' + (open ? ' open' : '')} role="menu">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function Header() {
+  const lists = useApp((s) => s.lists);
+  const activeListId = useApp((s) => s.activeListId);
+  const testMode = useApp((s) => s.settings.testMode);
+  useApp((s) => s.v);
+
+  return (
+    <header className="top">
+      <div className="brand">
+        <span className="dot" />
+        Auto-Next Dialer
+        {testMode && <span className="tag" data-testid="test-mode-badge">Test mode</span>}
+      </div>
+      <div className="campaign">
+        <label htmlFor="listSel" className="muted small">List</label>
+        <select id="listSel" data-testid="list-select" title="Switch call list" value={activeListId} onChange={(e) => void switchList(e.target.value)}>
+          {lists.map((l) => (
+            <option key={l.id} value={l.id}>{l.name} ({l.leadCount})</option>
+          ))}
+        </select>
+        <Dropdown label="List options" testId="list-options" ghost>
+          <button role="menuitem" onClick={() => void newList()}>New list</button>
+          <button role="menuitem" onClick={() => void renameList()}>Rename this list</button>
+          <button role="menuitem" onClick={() => void duplicateList()}>Duplicate list (statuses reset)</button>
+          <hr />
+          <button role="menuitem" onClick={requeueNoAnswer}>Re-queue all No Answer leads</button>
+          <button role="menuitem" onClick={() => void resetStatuses()}>Reset all statuses to Queued</button>
+          <hr />
+          <button role="menuitem" className="danger" onClick={() => void clearLeads()}>Remove all leads</button>
+          <button role="menuitem" className="danger" onClick={() => void deleteList()}>Delete this list</button>
+        </Dropdown>
+      </div>
+      <div className="spacer" />
+      <div className="actions">
+        <button data-testid="btn-paste" onClick={() => openModal({ type: 'import' })}>Paste list</button>
+        <button data-testid="btn-import" onClick={() => void importFile()}>Import</button>
+        <Dropdown label="Export" testId="btn-export">
+          <button role="menuitem" data-testid="export-xlsx" onClick={() => void exportList('xlsx')}>Excel (.xlsx)</button>
+          <button role="menuitem" data-testid="export-csv" onClick={() => void exportList('csv')}>CSV (for CRM import)</button>
+          <hr />
+          <button role="menuitem" onClick={() => void exportList('log-xlsx')}>Call log, one row per call (.xlsx)</button>
+          <button role="menuitem" onClick={() => void exportList('log-csv')}>Call log, one row per call (CSV)</button>
+        </Dropdown>
+        <button data-testid="btn-settings" onClick={() => openModal({ type: 'settings' })}>Settings</button>
+        <button data-testid="btn-help" onClick={() => openModal({ type: 'help' })}>Help</button>
+      </div>
+    </header>
+  );
+}
+
+export function Banners() {
+  const setupDismissed = useApp((s) => s.settings.setupDismissed);
+  const update = useApp((s) => s.update);
+  return (
+    <>
+      {update.state === 'ready' && (
+        <div className="banner update" data-testid="update-banner">
+          <div className="grow">
+            <p><b>Version {update.version} is ready.</b> It installs by itself the next time you close the app.</p>
+          </div>
+          <div className="btns">
+            <button onClick={() => void installUpdate()}>Restart now</button>
+          </div>
+        </div>
+      )}
+      {!setupDismissed && (
+        <div className="banner" data-testid="setup-banner">
+          <div className="grow">
+            <p>
+              <b>One-time setup:</b> make Linkus Desktop the phone app in Windows so numbers open there. Windows Settings &gt; Apps &gt; Default
+              apps &gt; search <b>TEL</b> &gt; choose <b>Linkus Desktop Client</b>. Then press <b>Test dial</b> to check it.
+            </p>
+          </div>
+          <div className="btns">
+            <button onClick={() => void window.api.openDefaultApps()}>Open Default apps</button>
+            <button onClick={() => void testDial()}>Test dial</button>
+            <button className="ghost" onClick={() => openModal({ type: 'help' })}>More help</button>
+            <button className="ghost" data-testid="setup-dismiss" title="Hide" onClick={dismissSetup}>Got it</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { countryCode } from '../../src/shared/countries';
+import { buildDialUri, cleanNumber, isValidDialUri, looksPhone } from '../../src/shared/phone';
+
+describe('cleanNumber: handoff section 8 table', () => {
+  const cases: [string, string, string, string][] = [
+    ['+359 88 412 7730', 'Bulgaria', '+359884127730', ''],
+    ['0884127730', 'BG', '+359884127730', ''],
+    ['359884127730', 'Bulgaria', '+359884127730', ''],
+    ['(415) 555-2671', 'USA', '+14155552671', ''],
+    ['06 30 123 4567', 'Hungary', '+36301234567', ''],
+    ['8 916 123 45 67', 'Russia', '+79161234567', ''],
+    ['06 6982 1234', 'Italy', '+390669821234', ''],
+    ['070 123 456', '', '070123456', 'No country code'],
+    ['070 123 456', 'Macedonia', '+38970123456', ''],
+    ['+44 (0) 7700 900123', '', '+447700900123', ''],
+    ['07700 900123 ext 12', 'United Kingdom', '+447700900123', ''],
+    ['0049 30 1234567', 'Germany', '+49301234567', ''],
+    ['12345', 'Germany', '+4912345', 'Number looks too short'],
+  ];
+  it.each(cases)('%s (%s) -> %s', (raw, country, number, warning) => {
+    expect(cleanNumber(raw, country, '')).toEqual({ number, warning });
+  });
+});
+
+describe('cleanNumber: other rules', () => {
+  it('uses the default country when the lead has none', () => {
+    expect(cleanNumber('070 123 456', '', 'North Macedonia')).toEqual({ number: '+38970123456', warning: '' });
+  });
+  it('prefers the lead country over the default', () => {
+    expect(cleanNumber('0884127730', 'Bulgaria', 'Germany').number).toBe('+359884127730');
+  });
+  it('drops every extension style', () => {
+    for (const ext of ['ext 12', 'ext. 12', 'extension 12', 'x12', '#12']) {
+      expect(cleanNumber(`07700 900123 ${ext}`, 'UK', '').number).toBe('+447700900123');
+    }
+  });
+  it('strips the Kazakhstan trunk 8 and keeps the San Marino 0', () => {
+    expect(cleanNumber('8 701 123 45 67', 'Kazakhstan', '').number).toBe('+77011234567');
+    expect(cleanNumber('0549 123456', 'San Marino', '').number).toBe('+3780549123456');
+  });
+  it('reports empty and too long numbers', () => {
+    expect(cleanNumber('', 'Germany', '')).toEqual({ number: '', warning: 'No number' });
+    expect(cleanNumber('n/a', 'Germany', '')).toEqual({ number: '', warning: 'No number' });
+    expect(cleanNumber('+1234567890123456', '', '').warning).toBe('Number looks too long');
+  });
+  it('cleans the sample leads', () => {
+    expect(cleanNumber('091 555 0101', 'Croatia', '').number).toBe('+385915550101');
+    expect(cleanNumber('(064) 555-0199', 'Serbia', '').number).toBe('+381645550199');
+    expect(cleanNumber('0040 722 555 010', 'Romania', '').number).toBe('+40722555010');
+    expect(cleanNumber('69 4555 0123', 'Greece', '').number).toBe('+306945550123');
+  });
+});
+
+describe('countryCode', () => {
+  it.each([
+    ['UK', '44'], ['England', '44'], ['Great Britain', '44'], ['USA', '1'], ['America', '1'], ['UAE', '971'],
+    ['Macedonia', '389'], ['North Macedonia', '389'], ['MK', '389'], ['mk', '389'], ['Czech Republic', '420'],
+    ['Türkiye', '90'], ['turkiye', '90'], ['Holland', '31'], ['The Netherlands', '31'], ['BiH', '387'],
+    ['Bosnia & Herzegovina', '387'], ['  bulgaria ', '359'], ["Côte d'Ivoire", '225'], ['+359', '359'], ['359', '359'],
+  ])('%s -> %s', (name, code) => {
+    expect(countryCode(name)).toBe(code);
+  });
+  it('does not map NA, and returns empty for unknowns', () => {
+    expect(countryCode('NA')).toBe('');
+    expect(countryCode('Atlantis')).toBe('');
+    expect(countryCode('')).toBe('');
+    expect(countryCode('Namibia')).toBe('264');
+  });
+});
+
+describe('dial URIs', () => {
+  it('accepts only tel, callto and sip with a plain number', () => {
+    expect(isValidDialUri(buildDialUri('tel', '+359884127730'))).toBe(true);
+    expect(isValidDialUri('callto:+14155552671')).toBe(true);
+    expect(isValidDialUri('sip:070123456')).toBe(true);
+    for (const bad of ['http://evil.example', 'tel:+359 88', 'tel:123', 'file:///c:/x', 'tel:+3598841277301234567', 'tel:+35988;x=1', 'ms-settings:defaultapps', '', null, 42]) {
+      expect(isValidDialUri(bad)).toBe(false);
+    }
+  });
+  it('recognises phone-like values', () => {
+    expect(looksPhone('+359 88 412 7730')).toBe(true);
+    expect(looksPhone('(415) 555-2671')).toBe(true);
+    expect(looksPhone('12345')).toBe(false);
+    expect(looksPhone('Elena Petrova')).toBe(false);
+    expect(looksPhone('Mobile')).toBe(false);
+  });
+});

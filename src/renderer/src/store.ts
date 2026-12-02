@@ -1,0 +1,485 @@
+import { create } from 'zustand';
+import type { BootData, UpdateStatus } from '../../shared/api';
+import type { Dialer } from '../../shared/dialer';
+import { callLogSheet, exportRows, EXPORT_COLS, fileBase, resultsSheet, toCsv, CALL_LOG_COLS, callLogRows } from '../../shared/exporter';
+import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type LeadFields } from '../../shared/importer';
+import { buildDialUri, isValidDialUri, cleanNumber } from '../../shared/phone';
+import { SessionEngine, type LeadEdit } from '../../shared/session';
+import { normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
+
+/* ---------- UI state --------------------------------------------------------- */
+
+export type ModalState =
+  | { type: 'import'; sourceName?: string; rows?: string[][] }
+  | { type: 'edit'; leadId: string }
+  | { type: 'settings' }
+  | { type: 'help' }
+  | null;
+
+export interface AskState {
+  kind: 'confirm' | 'prompt';
+  title: string;
+  message: string;
+  defaultValue?: string;
+  confirmLabel?: string;
+  danger?: boolean;
+  resolve: (value: string | null) => void;
+}
+
+interface Toast {
+  id: number;
+  text: string;
+}
+
+interface AppState {
+  ready: boolean;
+  fatal: string;
+  /** Bumped on every engine change so components re-render. */
+  v: number;
+  boot: BootData | null;
+  lists: ListInfo[];
+  activeListId: string;
+  settings: Settings;
+  toasts: Toast[];
+  modal: ModalState;
+  ask: AskState | null;
+  search: string;
+  filter: string;
+  update: UpdateStatus;
+  /** Row to scroll into view. */
+  focus: { id: string; n: number } | null;
+  /** Bumped when a status was tagged, so the notes box gives up focus. */
+  taggedTick: number;
+}
+
+export const useApp = create<AppState>(() => ({
+  ready: false,
+  fatal: '',
+  v: 0,
+  boot: null,
+  lists: [],
+  activeListId: '',
+  settings: { ...DEFAULT_SETTINGS },
+  toasts: [],
+  modal: null,
+  ask: null,
+  search: '',
+  filter: 'all',
+  update: { state: 'idle' },
+  focus: null,
+  taggedTick: 0,
+}));
+
+const set = useApp.setState;
+const get = useApp.getState;
+
+/* ---------- Toasts and questions ---------------------------------------------- */
+
+let toastId = 0;
+export function toast(text: string, ms = 2600): void {
+  const id = ++toastId;
+  set((s) => ({ toasts: [...s.toasts, { id, text }].slice(-3) }));
+  setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), ms);
+}
+
+function askUser(a: Omit<AskState, 'resolve'>): Promise<string | null> {
+  return new Promise((resolve) => {
+    get().ask?.resolve(null);
+    set({ ask: { ...a, resolve: (v) => { set({ ask: null }); resolve(v); } } });
+  });
+}
+export const confirmBox = async (title: string, message: string, confirmLabel = 'OK', danger = false): Promise<boolean> =>
+  (await askUser({ kind: 'confirm', title, message, confirmLabel, danger })) !== null;
+export const promptBox = (title: string, message: string, defaultValue = '', confirmLabel = 'OK'): Promise<string | null> =>
+  askUser({ kind: 'prompt', title, message, defaultValue, confirmLabel });
+
+export const openModal = (modal: ModalState) => set({ modal });
+export const closeModal = () => set({ modal: null });
+
+/* ---------- Dialers ------------------------------------------------------------ */
+
+/** Option A: hand a tel:, callto: or sip: link to Windows, which opens Linkus. */
+const uriDialer: Dialer = {
+  id: 'uri',
+  async dial(number) {
+    const method = get().settings.dialMethod;
+    const uri = buildDialUri(method === 'yeastar-api' ? 'tel' : method, number);
+    if (!isValidDialUri(uri)) throw new Error('the number is not valid');
+    await window.api.dial(uri);
+  },
+  capabilities: { detectsHangup: false, accurateDuration: false },
+};
+
+/** Test mode: nothing is dialed. */
+const testDialer: Dialer = {
+  id: 'test',
+  async dial(number) {
+    toast('Test mode: would dial ' + number);
+  },
+  capabilities: { detectsHangup: false, accurateDuration: false },
+};
+
+// Option B (Yeastar API) will be a third Dialer here. Nothing else needs to change.
+export const activeDialer = (): Dialer => (get().settings.testMode ? testDialer : uriDialer);
+
+/* ---------- Engine -------------------------------------------------------------- */
+
+const saved = (p: Promise<unknown>) =>
+  p.catch((e) => toast('Could not save: ' + (e instanceof Error ? e.message : String(e)), 6000));
+
+let lastCallInProgress = false;
+
+export const engine = new SessionEngine({
+  settings: () => get().settings,
+  dial: (number, lead) => activeDialer().dial(number, lead),
+  dialSource: () => (activeDialer().id === 'yeastar-api' ? 'api' : 'uri'),
+  toast,
+  saveLeads: (leads) => void saved(window.api.saveLeads(leads)),
+  deleteLeads: (ids) => void saved(window.api.deleteLeads(ids)),
+  clearList: (id) => void saved(window.api.clearList(id)),
+  addRecord: (r) => void saved(window.api.addRecord(r)),
+  deleteRecords: (ids) => void saved(window.api.deleteRecords(ids)),
+  deleteRecordsForList: (id) => void saved(window.api.deleteRecordsForList(id)),
+  changed: () => {
+    const inCall = engine.callInProgress;
+    if (inCall !== lastCallInProgress) {
+      lastCallInProgress = inCall;
+      window.api.setCallInProgress(inCall);
+    }
+    set((s) => ({
+      v: s.v + 1,
+      lists: s.lists.map((l) => (l.id === engine.listId && l.leadCount !== engine.leads.length ? { ...l, leadCount: engine.leads.length } : l)),
+    }));
+  },
+  focusLead: (id) => set((s) => ({ focus: { id, n: (s.focus?.n || 0) + 1 } })),
+  tagged: () => set((s) => ({ taggedTick: s.taggedTick + 1 })),
+});
+
+const leadName = (id: string) => {
+  const l = engine.leads.find((x) => x.id === id);
+  return l ? l.name || l.number || 'this lead' : 'this lead';
+};
+
+/* ---------- Start-up -------------------------------------------------------------- */
+
+let started = false;
+export async function init(): Promise<void> {
+  if (started) return;
+  started = true;
+  try {
+    const boot = await window.api.boot();
+    set({ boot, lists: boot.lists, activeListId: boot.activeListId, settings: normalizeSettings(boot.settings) });
+    const data = await window.api.loadList(boot.activeListId);
+    engine.load(boot.activeListId, data.leads, data.records);
+    window.api.setCallInProgress(false);
+    window.api.onUpdateStatus((update) => {
+      set({ update });
+      if (update.state === 'none') toast('You have the latest version.');
+      else if (update.state === 'unsupported') toast('Updates are only checked in the installed app.');
+      else if (update.state === 'error') toast('Could not check for updates: ' + update.message, 6000);
+    });
+    set({ ready: true });
+  } catch (e) {
+    set({ fatal: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/* ---------- Session actions (buttons and hotkeys) --------------------------------- */
+
+export const startOrPause = () => engine.start();
+export const stop = () => engine.stop();
+export const skip = () => engine.skip();
+export const redial = () => engine.redial();
+export const undo = () => engine.undo();
+export const tag = (status: StatusKey) => engine.tag(status);
+
+export async function callLead(id: string): Promise<void> {
+  const c = engine.current;
+  if (c && c.id !== id && engine.state.dialed) {
+    const ok = await confirmBox(
+      'Current call has no status',
+      `The current call with ${leadName(c.id)} has no status yet. Leave it untagged and call ${leadName(id)}?`,
+      'Call ' + leadName(id),
+    );
+    if (!ok) return;
+  }
+  engine.callLead(id);
+}
+
+export async function copyNumber(): Promise<void> {
+  const l = engine.current;
+  if (!l?.number) return;
+  try {
+    await navigator.clipboard.writeText(l.number);
+    toast('Number copied.');
+  } catch {
+    toast('Could not copy the number.');
+  }
+}
+
+/* ---------- Lists -------------------------------------------------------------------- */
+
+const activeList = () => get().lists.find((l) => l.id === get().activeListId);
+
+async function confirmLeaveCall(action: string): Promise<boolean> {
+  if (!engine.callInProgress) return true;
+  return confirmBox('Current call has no status', `The current call with ${leadName(engine.current!.id)} has no status yet. ${action} anyway? The call will not be counted.`, action);
+}
+
+async function showList(id: string): Promise<void> {
+  engine.unload();
+  const data = await window.api.loadList(id);
+  set({ activeListId: id, search: '', filter: 'all' });
+  engine.load(id, data.leads, data.records);
+  void saved(window.api.setActiveList(id));
+}
+
+export async function switchList(id: string): Promise<void> {
+  if (id === get().activeListId) return;
+  if (!(await confirmLeaveCall('Switch list'))) {
+    set((s) => ({ v: s.v + 1 })); // put the selector back
+    return;
+  }
+  await showList(id);
+}
+
+export async function newList(): Promise<void> {
+  const name = (await promptBox('New list', 'Name for the new list (for example a campaign or event):', 'New call list', 'Create'))?.trim();
+  if (!name) return;
+  if (!(await confirmLeaveCall('Switch list'))) return;
+  const list = { id: uid(), name, createdAt: Date.now(), archived: false };
+  await saved(window.api.saveList(list));
+  set((s) => ({ lists: [...s.lists, { ...list, leadCount: 0 }] }));
+  await showList(list.id);
+}
+
+export async function renameList(): Promise<void> {
+  const list = activeList();
+  if (!list) return;
+  const name = (await promptBox('Rename list', 'New name for this list:', list.name, 'Rename'))?.trim();
+  if (!name || name === list.name) return;
+  await saved(window.api.saveList({ ...list, name }));
+  set((s) => ({ lists: s.lists.map((l) => (l.id === list.id ? { ...l, name } : l)) }));
+}
+
+export async function duplicateList(): Promise<void> {
+  const list = activeList();
+  if (!list) return;
+  if (!(await confirmLeaveCall('Switch list'))) return;
+  const copy = { id: uid(), name: list.name + ' (copy)', createdAt: Date.now(), archived: false };
+  const leads = engine.leads.map((l, i) => ({
+    ...makeLead({}, copy.id, i + 1),
+    name: l.name, company: l.company, title: l.title, country: l.country, mobileRaw: l.mobileRaw, number: l.number, numberWarning: l.numberWarning,
+  }));
+  await saved(window.api.saveList(copy));
+  await saved(window.api.saveLeads(leads));
+  set((s) => ({ lists: [...s.lists, { ...copy, leadCount: leads.length }] }));
+  await showList(copy.id);
+  toast(`Copied ${leads.length} lead${leads.length === 1 ? '' : 's'} with statuses reset.`);
+}
+
+export function requeueNoAnswer(): void {
+  const n = engine.requeueNoAnswer();
+  toast(`Re-queued ${n} lead${n === 1 ? '' : 's'}.`);
+}
+
+export async function resetStatuses(): Promise<void> {
+  const list = activeList();
+  if (!list) return;
+  if (!(await confirmBox('Reset all statuses', `Set every lead in "${list.name}" back to Queued? Notes are kept, call counts and history are cleared.`, 'Reset statuses', true))) return;
+  engine.resetStatuses();
+  toast('All leads are Queued again.');
+}
+
+export async function clearLeads(): Promise<void> {
+  const list = activeList();
+  if (!list) return;
+  if (!(await confirmBox('Remove all leads', `Remove all ${engine.leads.length} leads from "${list.name}"? Export first if you need the results.`, 'Remove all leads', true))) return;
+  engine.clearLeads();
+}
+
+export async function deleteList(): Promise<void> {
+  const list = activeList();
+  if (!list) return;
+  if (!(await confirmBox('Delete list', `Delete the list "${list.name}" and all its results? Export first if you need them.`, 'Delete list', true))) return;
+  engine.unload();
+  await saved(window.api.deleteList(list.id));
+  const boot = await window.api.boot(); // storage always keeps at least one list
+  set({ lists: boot.lists });
+  const next = boot.lists.find((l) => l.id !== list.id) || boot.lists[0];
+  await showList(next.id);
+}
+
+/* ---------- Leads ---------------------------------------------------------------------- */
+
+export async function addLead(fields: LeadFields): Promise<boolean> {
+  const s = get().settings;
+  const lead = makeLead(fields, engine.listId, engine.nextPosition(), s.defaultCountry);
+  if (!lead.mobileRaw || !lead.number) {
+    toast('Enter a mobile number.');
+    return false;
+  }
+  if (s.skipDuplicates && engine.leads.some((x) => x.number === lead.number)) {
+    if (!(await confirmBox('Number already in this list', `${lead.number} is already in this list. Add it anyway?`, 'Add anyway'))) return false;
+  }
+  engine.addLeads([lead]);
+  toast(`Added ${lead.name || lead.number}${lead.numberWarning ? '. Check the number: ' + lead.numberWarning.toLowerCase() : ''}.`);
+  return true;
+}
+
+export function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean, skipDuplicates: boolean): boolean {
+  const data = hasHeader ? rows.slice(1) : rows;
+  if (!data.length) {
+    toast('Nothing to import yet. Paste some rows first.');
+    return false;
+  }
+  if (!map.includes('mobile') && !map.includes('dialed')) {
+    toast('Choose which column holds the Mobile number.');
+    return false;
+  }
+  const s = get().settings;
+  if (s.skipDuplicates !== skipDuplicates) void saveSettings({ ...s, skipDuplicates }, true);
+  const result = buildLeads(rows, {
+    listId: engine.listId,
+    hasHeader,
+    map,
+    skipDuplicates,
+    existingNumbers: engine.leads.map((l) => l.number),
+    startPosition: engine.nextPosition(),
+    defaultCountry: s.defaultCountry,
+  });
+  engine.addLeads(result.leads);
+  toast(importSummary(result), 4500);
+  return true;
+}
+
+export async function importFile(): Promise<void> {
+  const file = await window.api.importFile();
+  if (!file) return;
+  if (file.error) {
+    toast(file.error, 6000);
+    return;
+  }
+  if (!file.rows.length) {
+    toast(`${file.name} has no rows.`);
+    return;
+  }
+  openModal({ type: 'import', sourceName: file.name, rows: file.rows });
+}
+
+export function loadSample(): void {
+  const leads = SAMPLE_ROWS.map((r, i) =>
+    makeLead({ name: r[0], company: r[1], title: r[2], country: r[3], mobile: r[4] }, engine.listId, engine.nextPosition() + i),
+  );
+  engine.addLeads(leads);
+  void saveSettings({ ...get().settings, testMode: true }, true);
+  toast('Sample leads added and Test mode turned on, so nothing really dials. Turn it off in Settings.', 6000);
+}
+
+/** Save what is in the notes box to the current lead now, without tagging a status. */
+export function saveCallNote(): void {
+  const l = engine.current;
+  if (l && engine.addNote(l.id, engine.state.notes)) toast('Note saved for ' + leadName(l.id) + '.');
+}
+
+/** Add a note to any lead from its row. */
+export async function addNoteTo(id: string): Promise<void> {
+  const text = await promptBox('Add a note', `Note for ${leadName(id)}:`, '', 'Save note');
+  if (text && engine.addNote(id, text)) toast('Note saved for ' + leadName(id) + '.');
+}
+
+export function saveLead(id: string, edit: LeadEdit): void {
+  engine.updateLead(id, edit);
+}
+
+export async function deleteLead(id: string): Promise<boolean> {
+  if (!(await confirmBox('Delete lead', `Delete ${leadName(id)}?`, 'Delete lead', true))) return false;
+  engine.deleteLead(id);
+  return true;
+}
+
+export const previewNumber = (mobile: string, country: string) => cleanNumber(mobile, country, get().settings.defaultCountry);
+
+/* ---------- Settings ----------------------------------------------------------------------- */
+
+export async function saveSettings(next: Settings, quiet = false): Promise<void> {
+  const before = get().settings;
+  const savedSettings = normalizeSettings(await window.api.saveSettings(normalizeSettings(next)));
+  set({ settings: savedSettings });
+  if (before.defaultCountry !== savedSettings.defaultCountry) engine.recleanNumbers(savedSettings.defaultCountry);
+  set((s) => ({ v: s.v + 1 }));
+  if (!quiet) toast('Settings saved.');
+}
+
+export const dismissSetup = () => void saveSettings({ ...get().settings, setupDismissed: true }, true);
+
+/** Setup check: send one number to Linkus, even when Test mode is on. */
+export async function testDial(): Promise<void> {
+  const raw = await promptBox(
+    'Test dial',
+    'Type a number to test with, for example your own mobile. Linkus should open and start calling it. Hang up once you see it works.',
+    '',
+    'Dial',
+  );
+  if (raw === null) return;
+  const { number } = cleanNumber(raw, '', get().settings.defaultCountry);
+  const method = get().settings.dialMethod;
+  const uri = buildDialUri(method === 'yeastar-api' ? 'tel' : method, number);
+  if (!number || !isValidDialUri(uri)) {
+    toast('That does not look like a phone number.');
+    return;
+  }
+  try {
+    await window.api.dial(uri);
+    toast(`Sent ${number} to Windows. If Linkus did not open, set it as the TEL app in Default apps.`, 7000);
+  } catch (e) {
+    toast('Could not dial: ' + (e instanceof Error ? e.message : String(e)), 6000);
+  }
+}
+
+/* ---------- Export, backup ------------------------------------------------------------------- */
+
+export async function exportList(kind: 'xlsx' | 'csv' | 'log-xlsx' | 'log-csv'): Promise<void> {
+  const list = activeList();
+  if (!list || !engine.leads.length) {
+    toast('This list is empty.');
+    return;
+  }
+  const log = kind.startsWith('log');
+  if (log && !engine.records.length) {
+    toast('No calls have been logged in this list yet.');
+    return;
+  }
+  const defaultName = fileBase(list.name, log ? 'call log' : 'results');
+  const { leads, records } = engine;
+  const result = await window.api.exportFile(
+    kind.endsWith('xlsx')
+      ? { kind: 'xlsx', defaultName, sheet: log ? callLogSheet(leads, records) : resultsSheet(list.name, leads, records) }
+      : { kind: 'csv', defaultName, csv: log ? toCsv(CALL_LOG_COLS, callLogRows(leads, records)) : toCsv(EXPORT_COLS, exportRows(leads, records)) },
+  );
+  if (result.ok) toast('Saved ' + (result.path || 'the file') + '.', 4500);
+  else if (result.error) toast(result.error, 6000);
+}
+
+async function fileAction(run: () => Promise<{ ok: boolean; path?: string; error?: string }>, done: string): Promise<void> {
+  const r = await run();
+  if (r.ok) toast(done + (r.path ? ' ' + r.path : ''), 5000);
+  else if (r.error) toast(r.error, 7000);
+}
+
+export const backup = () => fileAction(window.api.backup, 'Backup saved:');
+
+export async function restore(): Promise<void> {
+  if (!(await confirmLeaveCall('Restore'))) return;
+  await fileAction(window.api.restore, 'Restored from'); // the page reloads on success
+}
+
+export async function changeDataFolder(): Promise<void> {
+  if (!(await confirmLeaveCall('Move data'))) return;
+  await fileAction(window.api.changeDataFolder, 'Data moved to'); // the page reloads on success
+}
+
+export async function installUpdate(): Promise<void> {
+  if (!(await confirmLeaveCall('Restart'))) return;
+  await window.api.installUpdate();
+}

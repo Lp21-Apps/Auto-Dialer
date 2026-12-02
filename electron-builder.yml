@@ -1,0 +1,35 @@
+appId: com.lp21apps.autonextdialer
+productName: Auto-Next Dialer
+copyright: LP21 Apps
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  # The SQLite module ships ready-made binaries for every system. Only the Windows ones are needed.
+  - "!node_modules/better-sqlite3/{deps,src,binding.gyp}"
+  - "!node_modules/better-sqlite3/prebuilds/{darwin,linux,linuxmusl}-*.node"
+asarUnpack:
+  - node_modules/better-sqlite3/**
+# better-sqlite3 uses Node-API binaries that work in Electron as they are: nothing to compile.
+npmRebuild: false
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  # One click, per user: no administrator rights needed, and updates install silently.
+  oneClick: true
+  perMachine: false
+  createStartMenuShortcut: true
+  createDesktopShortcut: true
+  shortcutName: Auto-Next Dialer
+  artifactName: Auto-Next-Dialer-Setup-${version}.${ext}
+  deleteAppDataOnUninstall: false
+publish:
+  provider: github
+  owner: lp21-apps
+  repo: auto-dialer
+  releaseType: release
