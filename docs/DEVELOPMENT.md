@@ -77,7 +77,7 @@ added (`win.certificateFile` or Azure Trusted Signing in `electron-builder.yml`)
   The default for "calls per lead" is now 5.
 - A list holds up to 9,999 leads, and the table only draws the rows on screen.
 - Callback scheduling: `callbackAt` on the lead, asked for when Callback is tagged. A due callback is picked before
-  Queued leads. Database schema version 6 (v4 linkedin/prior calls, v5 lead_pitch, v6 dnc).
+  Queued leads. Database schema version 7 (v4 linkedin/prior calls, v5 lead_pitch, v6 dnc, v7 leads.dial_work).
 - Calling hours by lead timezone (`src/shared/hours.ts`), off by default.
 - Sorting and country / industry selection (`src/shared/view.ts`). The engine asks the host for the calling order.
 - Google Sheets sync through an Apps Script web app (`src/shared/sheetsScript.ts`, `src/shared/sheetsync.ts`,
@@ -95,3 +95,15 @@ colleagues). The do-not-call list is a `dnc` table keyed by cleaned number; the 
 call record. Bulk undo keeps one in-memory snapshot (leads plus call records) of the last reset, clear or delete.
 The automatic sheet pull runs on a timer in the renderer store and skips while a call or a dialog is open.
 E2E coverage is in `tests/e2e/extras.spec.ts` and the end of `tests/e2e/sheets.spec.ts`.
+
+## Daily tools (1.9.0)
+
+Pure logic is in `src/shared/daily.ts`: `timeAdvice`, `dayRecap` / `recapText`, `groupAgenda`, objections, and calendar
+entries (`calendarEvent`, `googleCalendarUrl`, `icsText`). The main process builds the Google address or writes the
+`.ics` file itself from validated plain fields (`openCalendar`), so the page can never have an arbitrary address or
+file opened. `Meeting Booked` is one more entry in `STATUSES` with `noAutoCall`, which keeps it out of
+`isCallbackDue`. The work number choice is `Lead.dialWork`; every place that recomputes `number` passes it to
+`cleanDial`. Today's numbers and the agenda come from every list (`Store.recordsSince`, `Store.agenda`,
+`Store.searchLeads`); the renderer overlays the open list from memory (`agendaNow`) so they move at once.
+Automatic backups are refreshed every 3 hours and restored by exact file name only (`restoreAuto`).
+E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.test.ts`.

@@ -4,12 +4,13 @@ import { colleagues, leadHistory } from '../../../shared/extras';
 import { fmtStamp } from '../../../shared/exporter';
 import { leadTime } from '../../../shared/hours';
 import { outsideHoursText } from '../../../shared/session';
-import { dialsWorkNumber } from '../../../shared/phone';
+import { dialsWorkNumber, hasBothNumbers } from '../../../shared/phone';
+import { dayRecap, dayStart, timeAdvice } from '../../../shared/daily';
 import { listStats, sessionRate } from '../../../shared/stats';
-import { activeStatuses, isCallbackDue, isDone, statusLabel, statusToken } from '../../../shared/statuses';
+import { activeStatuses, isCallbackDue, isDone, statusDef, statusLabel, statusToken } from '../../../shared/statuses';
 import { linkedinUrl } from '../../../shared/pitch';
 import { describeView } from '../../../shared/view';
-import { copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -102,6 +103,7 @@ function CurrentCard() {
             {next.company ? ' at ' + next.company : ''}
             {isCallbackDue(next) ? (next.status === 'Pitched' ? ' (follow-up due)' : ' (callback due)') : next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
           </div>
+          {timeAdvice(next.timezone) && !isCallbackDue(next) && <div className="timeWarn" data-testid="time-warn">{timeAdvice(next.timezone)}</div>}
           <div className="muted small" style={{ marginTop: 6 }}>
             {done} of {leads.length} done. Press <b>{state.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.
           </div>
@@ -114,6 +116,11 @@ function CurrentCard() {
   const history = leadHistory(l, engine.records);
   const peers = colleagues(l, leads);
   const counting = state.countdown != null;
+  const advice = timeAdvice(l.timezone);
+  const both = hasBothNumbers(l);
+  const viaWork = dialsWorkNumber(l);
+  // Calls in this round that were not answered, all of them on the number now dialed.
+  const unanswered = !viaWork && both && (l.prevStatus === 'No Answer' || l.prevStatus === 'Voicemail') ? l.attempts || 0 : 0;
   return (
     <div className="card current" data-testid="current-card" data-state={counting ? 'countdown' : 'calling'} aria-live="polite">
       <div className="state">
@@ -127,8 +134,10 @@ function CurrentCard() {
               <span className="pulse" />
               <b style={{ color: 'var(--call)' }}>Calling</b>{' '}
               <span className="attemptTag" data-testid="attempt">{ordinal((l.attempts || 0) + 1)} attempt</span>
-              {l.callbackAt != null && (l.prevStatus === 'Callback' || l.prevStatus === 'Pitched') && (
-                <span className="tag cbTag" data-testid="cb-tag">{l.prevStatus === 'Pitched' ? 'Scheduled follow-up' : 'Scheduled callback'}</span>
+              {l.callbackAt != null && statusDef(l.prevStatus || '')?.schedules && (
+                <span className="tag cbTag" data-testid="cb-tag">
+                  {l.prevStatus === 'Pitched' ? 'Scheduled follow-up' : l.prevStatus === 'Meeting Booked' ? 'Meeting booked' : 'Scheduled callback'}
+                </span>
               )}
             </span>
             <Timer since={state.callStartedAt} />
@@ -137,14 +146,33 @@ function CurrentCard() {
       </div>
       <h2 data-testid="current-name">{l.name || 'Unnamed lead'}</h2>
       <div className="sub">{sub || ' '}</div>
+      {advice && <div className="timeWarn" data-testid="time-warn">{advice}</div>}
       <dl>
-        <dt>{dialsWorkNumber(l) ? 'Work number' : 'Mobile'}</dt>
+        <dt>{viaWork ? 'Work number' : 'Mobile'}</dt>
         <dd>
           <span className="number" data-testid="current-number">{l.number || 'none'}</span>{' '}
           <button className="ghost small" title="Copy number" onClick={() => void copyNumber()}>Copy</button>
           {l.numberWarning && <span className="warn">{l.numberWarning}</span>}
         </dd>
-        {l.workRaw && !dialsWorkNumber(l) && (<><dt>Work number</dt><dd className="muted">{l.workRaw}</dd></>)}
+        {both && !viaWork && (
+          <>
+            <dt>Work number</dt>
+            <dd>
+              <span className="muted">{l.workRaw}</span>{' '}
+              <button className={unanswered >= 2 ? 'small primary' : 'ghost small'} data-testid="use-work" title="Dial the work number instead of the mobile" onClick={() => void switchNumber(l.id, true)}>Call this number</button>
+              {unanswered >= 2 && <span className="warn" data-testid="work-hint">The mobile was not answered {unanswered} times.</span>}
+            </dd>
+          </>
+        )}
+        {both && viaWork && (
+          <>
+            <dt>Mobile</dt>
+            <dd>
+              <span className="muted">{l.mobileRaw}</span>{' '}
+              <button className="ghost small" data-testid="use-mobile" title="Go back to dialing the mobile" onClick={() => void switchNumber(l.id, false)}>Call this number</button>
+            </dd>
+          </>
+        )}
         {l.email && (<><dt>Email</dt><dd data-testid="current-email"><button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button></dd></>)}
         {linkedinUrl(l.linkedin) && (<><dt>LinkedIn</dt><dd><button className="linkBtn" data-testid="current-linkedin" title={linkedinUrl(l.linkedin)} onClick={() => void openLink('linkedin', l.linkedin)}>Open profile</button></dd></>)}
         {l.country && (<><dt>Country</dt><dd>{l.country}</dd></>)}
@@ -193,6 +221,7 @@ function CurrentCard() {
 }
 
 function NotesCard() {
+  const quick = useApp((s) => s.settings.quickNotes);
   const ref = useRef<HTMLTextAreaElement>(null);
   const taggedTick = useApp((s) => s.taggedTick);
   // After a status is tagged, leave the notes box so the next 1/2/3 press tags the next call instead of typing a digit.
@@ -221,6 +250,13 @@ function NotesCard() {
         value={engine.state.notes}
         onChange={(e) => engine.setNotes(e.target.value)}
       />
+      {quick.length > 0 && (
+        <div className="quickNotes" data-testid="quick-notes">
+          {quick.map((q) => (
+            <button key={q} className="chip" data-testid="quick-note" disabled={!engine.current} title="Add this to the notes" onClick={() => addQuickNote(q)}>{q}</button>
+          ))}
+        </div>
+      )}
       <div className="hint small muted">
         While typing, use <kbd>Alt</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>, or press <kbd>Esc</kbd> then <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>.
       </div>
@@ -233,7 +269,7 @@ function StatusButtons() {
   const canTag = engine.callInProgress;
   const list = activeStatuses(extra);
   return (
-    <div className={'statusBtns' + (list.length % 3 ? ' two' : '')} data-testid="status-buttons">
+    <div className="statusBtns" data-testid="status-buttons">
       {list.map((s) => (
         <button
           key={s.key}
@@ -276,6 +312,17 @@ function Controls() {
 function Stats() {
   useTick(30_000);
   const extra = useApp((s) => s.settings.extraStatuses);
+  const goalCalls = useApp((s) => s.settings.goalCalls);
+  const goalPitches = useApp((s) => s.settings.goalPitches);
+  const todayRecords = useApp((s) => s.today);
+  const day = dayRecap(todayRecords, dayStart());
+  const goal = (label: string, have: number, want: number, id: string) =>
+    want > 0 && (
+      <div className={'goal' + (have >= want ? ' met' : '')} data-testid={'goal-' + id} title={have >= want ? 'Goal reached' : `${want - have} to go`}>
+        <span>{label}: <b>{have}</b> of {want}{have >= want ? ' ✓' : ''}</span>
+        <i><em style={{ width: Math.min(100, (have / want) * 100).toFixed(1) + '%' }} /></i>
+      </div>
+    );
   const s = listStats(engine.leads, engine.records);
   const rate = sessionRate(engine.state.sessionStartedAt, engine.state.sessionCalls, Date.now());
   const counters: [string, number, string][] = [
@@ -302,6 +349,13 @@ function Stats() {
           {s.done} of {s.total} leads done ({s.pct}%){s.retry ? `, ${s.retry} to retry` : ''}
         </span>
         <span data-testid="session-rate">{rate}</span>
+      </div>
+      <div className="todayRow" data-testid="today-row">
+        {goal('Calls today', day.calls, goalCalls, 'calls')}
+        {goal('Pitches today', day.pitches, goalPitches, 'pitches')}
+        {!goalCalls && !goalPitches && <span className="small muted" data-testid="today-text">Today: {day.calls} call{day.calls === 1 ? '' : 's'}, {day.pitches} pitched</span>}
+        <span className="spacer" />
+        <button className="small" data-testid="btn-recap" title="Your numbers for today, ready to copy" onClick={() => openModal({ type: 'recap' })}>Today's recap</button>
       </div>
     </div>
   );

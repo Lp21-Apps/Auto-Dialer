@@ -232,7 +232,7 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   await page.getByTestId('btn-settings').click();
   await page.getByTestId('set-country').fill('North Macedonia');
   await page.getByTestId('settings-save').click();
-  await expect(page.getByTestId('status-buttons').locator('button')).toHaveCount(6);
+  await expect(page.getByTestId('status-buttons').locator('button')).toHaveCount(7);
 
   // Add lead row: Enter submits, the default country fills in the code.
   const form = page.getByTestId('add-form');
@@ -289,7 +289,7 @@ test('only phone links can be handed to Windows', async () => {
 test('Not Interested removes the lead from the dialer list but keeps it for export', async () => {
   const { page } = a;
   await pasteList(page);
-  await expect(page.getByTestId('status-buttons').locator('button')).toHaveText([/No Answer/, /Pitched/, /Voicemail/, /Not Interested/, /Callback/, /Wrong Number/]);
+  await expect(page.getByTestId('status-buttons').locator('button')).toHaveText([/No Answer/, /Pitched/, /Voicemail/, /Not Interested/, /Callback/, /Wrong Number/, /Meeting Booked/]);
   await key(page, 'p');
   await expect(currentName(page)).toHaveText('Elena Petrova');
   await key(page, '4'); // Not Interested

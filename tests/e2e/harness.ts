@@ -36,6 +36,11 @@ export async function launch(userData = newProfile(), extraEnv: Record<string, s
     shell.openExternal = async (url: string) => {
       g.__dialed.push(url);
     };
+    // Files the app asks Windows to open (a calendar appointment) are recorded the same way.
+    shell.openPath = async (path: string) => {
+      g.__dialed.push('open:' + path);
+      return '';
+    };
   });
   const page = await app.firstWindow();
   await page.waitForSelector('[data-testid="current-card"]');

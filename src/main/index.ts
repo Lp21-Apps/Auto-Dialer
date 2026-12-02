@@ -1,11 +1,12 @@
 import { clipboard } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import JSZip from 'jszip';
 import type { BootData, ExportRequest, FileResult, ImportedFile, ImportedText, UpdateStatus } from '../shared/api';
+import { googleCalendarUrl, icsText, isCalendarEvent, normalizeObjections, type CalendarEvent } from '../shared/daily';
 import { MAILTO_BODY_LIMIT, normalizeTemplates, pickupStats, type DncEntry } from '../shared/extras';
 import { docxXmlToText, isEmail, linkedinUrl, normalizePitch, type PitchData } from '../shared/pitch';
 import { parseDelimited } from '../shared/importer';
@@ -56,13 +57,64 @@ async function autoBackup(): Promise<void> {
   try {
     const dir = join(dataDir(), 'backups');
     mkdirSync(dir, { recursive: true });
+    // The first copy of the day is never overwritten: it is the way back after a mistake made today.
     const today = join(dir, `auto-${stamp()}.db`);
-    if (!existsSync(today)) await store.backupTo(today);
+    const write = async (file: string) => {
+      const fresh = file + '.tmp';
+      rmSync(fresh, { force: true });
+      await store.backupTo(fresh);
+      renameSync(fresh, file);
+    };
+    if (!existsSync(today)) await write(today);
+    // One more copy follows the day, so a broken disk or PC never costs more than a few hours.
+    else await write(join(dir, 'auto-latest.db'));
     const old = readdirSync(dir).filter((f) => /^auto-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(KEEP_AUTO_BACKUPS);
     for (const f of old) rmSync(join(dir, f), { force: true });
   } catch (e) {
     console.error('Automatic backup failed:', e);
   }
+}
+
+const AUTO_BACKUP = /^auto-(\d{4}-\d{2}-\d{2}|latest)\.db$/;
+
+/** Replace all data with a backup file (after asking), keeping a safety copy of the current data. */
+async function restoreFrom(source: string): Promise<FileResult> {
+  if (!win) return { ok: false };
+  try {
+    assertDialerDatabase(source);
+  } catch (e) {
+    return { ok: false, error: errorText(e) };
+  }
+  const sure = await dialog.showMessageBox(win, {
+    type: 'warning',
+    buttons: ['Cancel', 'Restore'],
+    defaultId: 0,
+    cancelId: 0,
+    title: 'Restore from a backup',
+    message: 'Replace all lists and results with this backup?',
+    detail: `${basename(source)}\n\nA copy of the current data is saved in the backups folder first.`,
+  });
+  if (sure.response !== 1) return { ok: false };
+  const target = dbFile();
+  try {
+    const safety = join(dataDir(), 'backups');
+    mkdirSync(safety, { recursive: true });
+    await store.backupTo(join(safety, `before-restore-${stamp()}-${Date.now()}.db`));
+    // Copy the backup aside first: the source may be one of the files the app manages itself.
+    const staged = join(safety, `restoring-${Date.now()}.tmp`);
+    copyFileSync(source, staged);
+    store.close();
+    removeDbFiles(target);
+    copyFileSync(staged, target);
+    rmSync(staged, { force: true });
+    store = new Store(target);
+  } catch (e) {
+    if (!existsSync(target)) store = new Store(target);
+    return { ok: false, error: `Restore failed: ${errorText(e)}` };
+  }
+  callInProgress = false;
+  win.webContents.reload();
+  return { ok: true, path: source };
 }
 
 function removeDbFiles(file: string): void {
@@ -257,6 +309,25 @@ function registerIpc(): void {
     const q = `subject=${encodeURIComponent(String(subject || '').slice(0, 300))}&body=${encodeURIComponent(String(body || '').slice(0, MAILTO_BODY_LIMIT))}`;
     await shell.openExternal(`mailto:${to.trim()}?${q}`);
   });
+  handle('recordsSince', (since: number) => store.recordsSince(Number(since) || 0));
+  handle('agenda', () => store.agenda());
+  handle('searchLeads', (q: string) => store.searchLeads(String(q ?? '')));
+  handle('getObjections', () => normalizeObjections(store.getJson('objections')));
+  handle('saveObjections', (list: unknown) => store.setJson('objections', normalizeObjections(Array.isArray(list) ? list : [])));
+  handle('openCalendar', async (kind: string, event: CalendarEvent) => {
+    if (!isCalendarEvent(event)) throw new Error('That is not a calendar entry.');
+    // The address and the file are built here from plain fields: nothing the page sends is opened as it is.
+    if (kind === 'google') await shell.openExternal(googleCalendarUrl(event));
+    else if (kind === 'outlook') {
+      const dir = join(app.getPath('temp'), 'auto-next-dialer');
+      mkdirSync(dir, { recursive: true });
+      for (const f of readdirSync(dir)) if (/^appointment-\d+\.ics$/.test(f)) rmSync(join(dir, f), { force: true });
+      const file = join(dir, `appointment-${Date.now()}.ics`);
+      writeFileSync(file, icsText(event, String(Date.now())), 'utf8');
+      const failed = await shell.openPath(file);
+      if (failed) throw new Error('No calendar program opened the appointment: ' + failed);
+    } else throw new Error('Blocked.');
+  });
   handle('getPitch', (): PitchData => normalizePitch(store.getJson('pitch')));
   handle('savePitch', (data: PitchData) => store.setJson('pitch', normalizePitch(data)));
   handle('importPitchFile', async (): Promise<ImportedText | null> => {
@@ -375,38 +446,26 @@ function registerIpc(): void {
       filters: [{ name: 'Auto-Next Dialer backup', extensions: ['db'] }],
     });
     if (pick.canceled || !pick.filePaths[0]) return { ok: false };
-    const source = pick.filePaths[0];
-    try {
-      assertDialerDatabase(source);
-    } catch (e) {
-      return { ok: false, error: errorText(e) };
-    }
-    const sure = await dialog.showMessageBox(win, {
-      type: 'warning',
-      buttons: ['Cancel', 'Restore'],
-      defaultId: 0,
-      cancelId: 0,
-      title: 'Restore from a backup',
-      message: 'Replace all lists and results with this backup?',
-      detail: `${basename(source)}\n\nA copy of the current data is saved in the backups folder first.`,
-    });
-    if (sure.response !== 1) return { ok: false };
-    const target = dbFile();
-    try {
-      const safety = join(dataDir(), 'backups');
-      mkdirSync(safety, { recursive: true });
-      await store.backupTo(join(safety, `before-restore-${stamp()}-${Date.now()}.db`));
-      store.close();
-      removeDbFiles(target);
-      copyFileSync(source, target);
-      store = new Store(target);
-    } catch (e) {
-      if (!existsSync(target)) store = new Store(target);
-      return { ok: false, error: `Restore failed: ${errorText(e)}` };
-    }
-    callInProgress = false;
-    win.webContents.reload();
-    return { ok: true, path: source };
+    return restoreFrom(pick.filePaths[0]);
+  });
+
+  handle('autoBackups', () => {
+    const dir = join(dataDir(), 'backups');
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((f) => AUTO_BACKUP.test(f))
+      .map((name) => {
+        const st = statSync(join(dir, name));
+        return { name, at: st.mtimeMs, size: st.size };
+      })
+      .sort((x, y) => y.at - x.at);
+  });
+  handle('restoreAuto', async (name: string): Promise<FileResult> => {
+    // Only a file the app made itself, by its exact name: never a path.
+    if (typeof name !== 'string' || !AUTO_BACKUP.test(name)) return { ok: false, error: 'That is not an automatic backup.' };
+    const file = join(dataDir(), 'backups', name);
+    if (!existsSync(file)) return { ok: false, error: 'That backup is no longer there.' };
+    return restoreFrom(file);
   });
 
   handle('openDataFolder', async () => {
@@ -524,6 +583,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     createWindow();
     void autoBackup();
+    setInterval(() => void autoBackup(), 3 * 60 * 60 * 1000); // an app left open overnight still gets its daily backup
     setTimeout(() => void checkForUpdates(false), 8000);
     setInterval(() => void checkForUpdates(false), 4 * 60 * 60 * 1000);
   });
