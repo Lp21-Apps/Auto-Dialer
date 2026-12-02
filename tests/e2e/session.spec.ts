@@ -658,3 +658,57 @@ test('Pitched asks for a follow-up time; a pitched lead that does not answer sta
   await expect(page.getByTestId('callback-modal')).toHaveCount(0);
   await expect(toastText(page)).toContainText('Ana Kovač: Voicemail (will retry at the end)');
 });
+
+test('calling hours: leads outside their own hours are skipped, shown, and can still be called by hand', async () => {
+  const { page } = a;
+  // A window of two hours around now, so the test works at any time of day: +0 is inside it, +6 and -6 are not.
+  const win = await page.evaluate(() => {
+    const p = (n: number) => String(n).padStart(2, '0');
+    const f = (d: Date) => `${p(d.getHours())}:${p(d.getMinutes())}`;
+    return { from: f(new Date(Date.now() - 3600_000)), to: f(new Date(Date.now() + 3600_000)) };
+  });
+  await pasteList(page, 'Timezone vs Skopje\tCountry\tName\tMobile\n+6\tBulgaria\tFar East\t0884127730\n\tBulgaria\tNear By\t0884127731\n-6\tBulgaria\tFar West\t0884127732');
+  await page.getByTestId('btn-settings').click();
+  await page.getByTestId('set-hours').check();
+  await page.getByTestId('set-hours-from').fill(win.from);
+  await page.getByTestId('set-hours-to').fill(win.to);
+  await page.getByTestId('set-hours-weekend').uncheck();
+  await page.getByTestId('settings-save').click();
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+
+  // The list shows each lead's local time and marks the two that are outside their hours.
+  await expect(page.getByTestId('lead-clock')).toHaveCount(3);
+  await expect(page.locator('td.tz.closed')).toHaveCount(2);
+  await expect(page.getByTestId('next-up')).toHaveText('Near By');
+
+  await key(page, 'p');
+  await expect(currentName(page)).toHaveText('Near By'); // the first lead in the list was skipped
+  await key(page, '4'); // Not Interested
+  await expect(page.getByTestId('current-card')).toHaveAttribute('data-state', 'hours');
+  await expect(page.getByTestId('hours-text')).toContainText('2 leads are outside calling hours right now. The next one opens at');
+  await expect(page.getByTestId('btn-start')).toHaveText('Start');
+  expect(await a.dialed()).toEqual(['tel:+359884127731']);
+
+  await page.getByTestId('filter').selectOption('closed');
+  expect(await rowNames(page)).toEqual(['Far East', 'Far West']);
+  await page.getByTestId('filter').selectOption('all');
+
+  // Calling by hand warns first.
+  await rows(page).nth(0).getByTestId('row-call').click();
+  await expect(page.getByTestId('ask-dialog')).toContainText('outside the calling hours');
+  await page.getByTestId('ask-cancel').click();
+  expect(await a.dialed()).toHaveLength(1);
+  await rows(page).nth(0).getByTestId('row-call').click();
+  await page.getByTestId('ask-ok').click();
+  await expect(currentName(page)).toHaveText('Far East');
+  await expect(page.getByTestId('current-tz')).toContainText('there now'); // the call card shows the lead's local time
+  expect(await a.dialed()).toEqual(['tel:+359884127731', 'tel:+359884127730']);
+
+  // Switched off: everything is callable again.
+  await key(page, '4');
+  await page.getByTestId('btn-settings').click();
+  await page.getByTestId('set-hours').uncheck();
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('next-up')).toHaveText('Far West');
+  await expect(page.getByTestId('lead-clock')).toHaveCount(0);
+});

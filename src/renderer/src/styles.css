@@ -274,3 +274,5 @@ input[type=date],input[type=time]{color-scheme:light dark}
 .whenRow input[type=text]{width:96px;text-align:center;font-family:ui-monospace,Consolas,monospace}
 .whenRow input.bad{border-color:var(--danger);outline-color:var(--danger)}
 .whenHint{line-height:1.35;padding-bottom:4px}
+td.tz .clock{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+td.tz.closed .clock{color:var(--na);font-weight:600}

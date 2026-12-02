@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { COUNTRY_NAMES, normKey } from '../../../shared/countries';
+import { inCallingHours, leadTime, parseOffset } from '../../../shared/hours';
 import { dialsWorkNumber } from '../../../shared/phone';
 import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
 import type { Lead } from '../../../shared/types';
@@ -21,7 +22,13 @@ const C = ({ children, title }: { children: ReactNode; title?: string }) => (
 );
 
 // `due` is passed in so a row redraws when its callback time comes, even though the lead itself did not change.
-const Row = memo(function Row({ lead, index, current, countdown, due }: { lead: Lead; index: number; current: boolean; countdown: boolean; due: boolean }) {
+const Row = memo(function Row({ lead, index, current, countdown, due, clock, closed }: {
+  lead: Lead; index: number; current: boolean; countdown: boolean; due: boolean;
+  /** The lead's local time now ("14:32"), shown when calling hours are on. Empty otherwise. */
+  clock: string;
+  /** Outside calling hours right now. */
+  closed: boolean;
+}) {
   const removed = isHidden(lead);
   const viaWork = dialsWorkNumber(lead);
   const upNext = current && countdown;
@@ -35,7 +42,10 @@ const Row = memo(function Row({ lead, index, current, countdown, due }: { lead: 
       }}
     >
       <td className="num">{index + 1}</td>
-      <td className="tz" data-testid="lead-tz"><C title={lead.timezone}>{lead.timezone}</C></td>
+      <td className={'tz' + (closed ? ' closed' : '')} data-testid="lead-tz" title={clock ? `${clock} for this lead now${closed ? ', outside calling hours' : ''}` : lead.timezone}>
+        <div className="c">{lead.timezone}</div>
+        {clock && <div className="clock" data-testid="lead-clock">{clock}{closed ? ' ⏾' : ''}</div>}
+      </td>
       <td data-testid="lead-industry"><C title={lead.industry}>{lead.industry}</C></td>
       <td><C title={lead.country}>{lead.country}</C></td>
       <td data-testid="lead-company"><C title={lead.company}>{lead.company}</C></td>
@@ -100,6 +110,13 @@ export function ListPanel() {
   const lists = useApp((s) => s.lists);
   const activeListId = useApp((s) => s.activeListId);
   const extra = useApp((s) => s.settings.extraStatuses);
+  const hours = useApp((s) => s.settings);
+  // Local times and "outside hours" marks need a fresh look every half minute.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, []);
   const search = useApp((s) => s.search);
   const filter = useApp((s) => s.filter);
   const focus = useApp((s) => s.focus);
@@ -117,6 +134,7 @@ export function ListPanel() {
       ['all', 'All statuses'], ['open', 'To call'], ['done', 'Done'], ['Queued', 'Queued'], ['retry', 'Retry queued'],
       ['hold', 'On hold (2 weeks after 5 calls)'],
       ['cbdue', 'Callbacks and follow-ups due now'],
+      ['closed', 'Outside calling hours now'],
       ...activeStatuses(extra).map((s) => [s.key, s.removes ? `${s.key} (removed)` : s.key] as [string, string]),
     ],
     [extra],
@@ -134,10 +152,11 @@ export function ListPanel() {
       if (f === 'hold' ? !held : held || (isRemoved(l) && l.status !== f)) return;
       index++;
       if (f === 'cbdue' && !isCallbackDue(l)) return;
+      if (f === 'closed' && (inCallingHours(l.timezone, hours) || !isOpen(l))) return;
       if (f === 'open' && !isOpen(l)) return;
       if (f === 'done' && !isDone(l)) return;
       if (f === 'retry' && !l.pendingRetry) return;
-      if (!['all', 'open', 'done', 'retry', 'hold', 'cbdue'].includes(f) && l.status !== f) return;
+      if (!['all', 'open', 'done', 'retry', 'hold', 'cbdue', 'closed'].includes(f) && l.status !== f) return;
       if (q || qDigits) {
         const text = normKey([l.name, l.company, l.title, l.industry, l.country, l.timezone, l.mobileRaw, l.workRaw, l.email, l.number, l.notes].join(' '));
         const textHit = !!q && text.includes(q);
@@ -147,7 +166,7 @@ export function ListPanel() {
       out.push({ lead: l, index });
     });
     return out;
-  }, [leads, search, f, f === 'cbdue' || f === 'open' || f === 'done' ? Math.floor(Date.now() / 20_000) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [leads, search, f, hours.callingHours, hours.callFrom, hours.callTo, hours.skipWeekends, f === 'cbdue' || f === 'open' || f === 'done' || f === 'closed' ? Math.floor(Date.now() / 20_000) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Only the rows in view (plus a few above and below) are drawn.
   const [view, setView] = useState({ top: 0, height: 600 });
@@ -228,7 +247,10 @@ export function ListPanel() {
             <tbody data-testid="lead-body">
               {first > 0 && <tr className="spacer" style={{ height: first * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
               {shown.map(({ lead, index }) => (
-                <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)} />
+                <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)}
+                  clock={hours.callingHours && parseOffset(lead.timezone) != null ? leadTime(lead.timezone) : ''}
+                  closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead.timezone, hours)}
+                />
               ))}
               {last < visible.length && <tr className="spacer" style={{ height: (visible.length - last) * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
             </tbody>

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtDur, ordinal } from '../../../shared/format';
+import { leadTime } from '../../../shared/hours';
+import { outsideHoursText } from '../../../shared/session';
 import { dialsWorkNumber } from '../../../shared/phone';
 import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isCallbackDue, isDone, statusToken } from '../../../shared/statuses';
@@ -36,6 +38,20 @@ function CurrentCard() {
           <div className="idle">
             <div className="big">No leads yet</div>
             <div className="muted">Paste a list from Excel or Google Sheets, import a file, or add leads one at a time.</div>
+          </div>
+        </div>
+      );
+    }
+    const hours = next ? { count: 0, opensAt: null } : engine.waitingForHours();
+    if (!next && hours.count) {
+      return (
+        <div className="card current" data-testid="current-card" data-state="hours" aria-live="polite">
+          <div className="idle">
+            <div className="big">Outside calling hours</div>
+            <div className="muted" data-testid="hours-text">{outsideHoursText(hours)}</div>
+            <div className="muted small" style={{ marginTop: 6 }}>
+              {done} of {leads.length} done. You can still press Call on a row, or change the hours in Settings.
+            </div>
           </div>
         </div>
       );
@@ -106,7 +122,7 @@ function CurrentCard() {
         {l.workRaw && !dialsWorkNumber(l) && (<><dt>Work number</dt><dd className="muted">{l.workRaw}</dd></>)}
         {l.email && (<><dt>Email</dt><dd data-testid="current-email">{l.email}</dd></>)}
         {l.country && (<><dt>Country</dt><dd>{l.country}</dd></>)}
-        {l.timezone && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje</span></dd></>)}
+        {l.timezone && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje, {leadTime(l.timezone)} there now</span></dd></>)}
         {l.industry && (<><dt>Industry</dt><dd data-testid="current-industry">{l.industry}</dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
       </dl>

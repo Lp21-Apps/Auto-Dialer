@@ -1,3 +1,4 @@
+import { parseTime } from './format';
 import { parseHotkey } from './hotkey';
 
 export type StatusKey =
@@ -104,6 +105,12 @@ export interface Settings {
   hangupFocusLinkus: boolean;
   /** Hang up automatically when a status is tapped, before the next number dials. */
   hangupOnTag: boolean;
+  /** Only dial a lead during calling hours in the lead's own time (from the Timezone column). */
+  callingHours: boolean;
+  /** "HH:MM", lead's local time */
+  callFrom: string;
+  callTo: string;
+  skipWeekends: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -120,6 +127,10 @@ export const DEFAULT_SETTINGS: Settings = {
   hangupHotkey: 'Ctrl+Shift+F',
   hangupFocusLinkus: false,
   hangupOnTag: false,
+  callingHours: false,
+  callFrom: '09:00',
+  callTo: '17:00',
+  skipWeekends: true,
 };
 
 /** Clamp and fill a settings object that came from storage or the UI. */
@@ -143,6 +154,10 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     hangupHotkey: String(s.hangupHotkey ?? '').trim() === '' ? '' : parseHotkey(s.hangupHotkey)?.label || DEFAULT_SETTINGS.hangupHotkey,
     hangupFocusLinkus: !!s.hangupFocusLinkus,
     hangupOnTag: !!s.hangupOnTag,
+    callingHours: !!s.callingHours,
+    callFrom: parseTime(s.callFrom) || DEFAULT_SETTINGS.callFrom,
+    callTo: parseTime(s.callTo) || DEFAULT_SETTINGS.callTo,
+    skipWeekends: !!s.skipWeekends,
   };
 }
 
