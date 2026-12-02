@@ -104,3 +104,15 @@ describe('stats', () => {
     expect(sessionRate(0 + 1, 20, 1 + 30 * 60000)).toBe('This session: 20 calls, about 40 per hour');
   });
 });
+
+describe('typed times', () => {
+  it('reads a time the way people type it', async () => {
+    const { parseTime } = await import('../../src/shared/format');
+    const cases: [string, string | null][] = [
+      ['14:30', '14:30'], ['14.30', '14:30'], ['1430', '14:30'], ['930', '09:30'], ['9', '09:00'], ['09:05', '09:05'],
+      ['9am', '09:00'], ['2pm', '14:00'], ['2:15 pm', '14:15'], ['12am', '00:00'], ['12pm', '12:00'], ['14h30', '14:30'], [' 8:5', '08:05'],
+      ['', null], ['25:00', null], ['12:60', null], ['13pm', null], ['abc', null], ['1:2:3', null],
+    ];
+    for (const [input, expected] of cases) expect([input, parseTime(input)]).toEqual([input, expected]);
+  });
+});

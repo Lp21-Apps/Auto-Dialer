@@ -553,9 +553,13 @@ test('Callback asks when, shows the time, and the lead is dialed first once it i
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Calling');
 
   await page.getByTestId('status-cb').click();
+  // The rep picks the day and types the time. A time that is not a time cannot be saved.
   await page.getByTestId('cb-tomorrow').click();
-  await expect(page.getByTestId('cb-time')).toHaveValue('10:00');
-  await page.getByTestId('cb-save').click();
+  await page.getByTestId('cb-time').fill('25:99');
+  await expect(page.getByTestId('cb-save')).toBeDisabled();
+  await page.getByTestId('cb-time').fill('10');
+  await expect(page.getByTestId('cb-preview')).toContainText('10:00');
+  await page.getByTestId('cb-time').press('Enter'); // Enter saves
   await expect(toastText(page)).toContainText('Elena Petrova: Callback (call back 20');
   await expect(currentName(page)).toHaveText('Marko Jovanovski'); // auto-next carries on
   await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText(/^Callback 20\d\d-\d\d-\d\d 10:00$/);

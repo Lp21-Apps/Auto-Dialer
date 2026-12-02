@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { COUNTRY_NAMES } from '../../../shared/countries';
-import { fmtDur } from '../../../shared/format';
+import { fmtDur, parseTime } from '../../../shared/format';
 import { parseHotkey } from '../../../shared/hotkey';
 import { FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
 import { STATUSES } from '../../../shared/statuses';
@@ -216,7 +216,9 @@ const p2 = (n: number) => String(n).padStart(2, '0');
 const dateValue = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const timeValue = (d: Date) => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
 /** Local date and time fields back to a timestamp. Null when either is missing or invalid. */
-function toStamp(date: string, time: string): number | null {
+function toStamp(date: string, typedTime: string): number | null {
+  const time = parseTime(typedTime);
+  if (!time) return null;
   const m = `${date}T${time}`.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
   if (!m) return null;
   const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
@@ -240,6 +242,7 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
   });
   if (!lead) return null;
   const stamp = toStamp(when.date, when.time);
+  const timeOk = parseTime(when.time) != null;
   const quick = (label: string, make: () => Date, id: string) => (
     <button
       key={id}
@@ -301,10 +304,29 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
           </>
         )}
       </div>
-      <div className="row" style={{ marginTop: 12 }} onKeyDown={(e) => e.key === 'Enter' && save()}>
-        <input type="date" data-testid="cb-date" data-autofocus value={when.date} onChange={(e) => setWhen((w) => ({ ...w, date: e.target.value }))} />
-        <input type="time" data-testid="cb-time" value={when.time} onChange={(e) => setWhen((w) => ({ ...w, time: e.target.value }))} />
-        <span className="small muted">your time</span>
+      <div className="whenRow" onKeyDown={(e) => e.key === 'Enter' && save()}>
+        <label>
+          <span>Day</span>
+          <input type="date" data-testid="cb-date" value={when.date} onChange={(e) => setWhen((w) => ({ ...w, date: e.target.value }))} />
+        </label>
+        <label>
+          <span>Time</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            data-testid="cb-time"
+            data-autofocus
+            placeholder="14:30"
+            className={timeOk ? '' : 'bad'}
+            value={when.time}
+            onChange={(e) => setWhen((w) => ({ ...w, time: e.target.value }))}
+            onBlur={() => setWhen((w) => ({ ...w, time: parseTime(w.time) || w.time }))}
+          />
+        </label>
+        <span className="small muted whenHint" data-testid="cb-preview">
+          {stamp != null ? new Date(stamp).toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : 'Type the time, for example 14:30'}
+          <br />your time
+        </span>
       </div>
       {keeps && <p className="small" style={{ marginTop: 10 }}>The lead stays <b>{keeps}</b>. The call is logged as {status}.</p>}
       {lead.timezone && <p className="small muted" style={{ marginTop: 10 }}>This lead's timezone vs Skopje: <b>{lead.timezone}</b></p>}
@@ -389,8 +411,8 @@ function EditLeadModal({ leadId }: { leadId: string }) {
             <label htmlFor="e_cbdate">{(calling ? lead.prevStatus : f.status) === 'Pitched' ? 'Follow up at' : 'Call back at'}</label>
             <div className="row">
               <input id="e_cbdate" type="date" data-testid="edit-cbdate" value={f.cbDate} onChange={(e) => setF((p) => ({ ...p, cbDate: e.target.value }))} />
-              <input type="time" data-testid="edit-cbtime" value={f.cbTime} onChange={(e) => setF((p) => ({ ...p, cbTime: e.target.value }))} />
-              <span className="small muted">Leave empty for no set time.</span>
+              <input type="text" data-testid="edit-cbtime" placeholder="14:30" style={{ width: 80 }} value={f.cbTime} onChange={(e) => setF((p) => ({ ...p, cbTime: e.target.value }))} />
+              <span className="small muted">Pick the day and type the time. Leave empty for no set time.</span>
             </div>
           </>
         )}
