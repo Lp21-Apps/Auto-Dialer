@@ -712,3 +712,49 @@ test('calling hours: leads outside their own hours are skipped, shown, and can s
   await expect(page.getByTestId('next-up')).toHaveText('Far West');
   await expect(page.getByTestId('lead-clock')).toHaveCount(0);
 });
+
+test('sort by a column and work on one country: the dialer follows what the list shows', async () => {
+  const { page } = a;
+  await pasteList(page, [
+    'Industry\tCountry\tCompany\tName\tMobile',
+    'Logistics\tBulgaria\tBalkan Freight\tElena\t0884127730',
+    'Retail\tGermany\tKaufhaus\tJonas\t+49 30 1234567',
+    'Logistics\tGermany\tSpedition Nord\tAnja\t+49 30 1234568',
+    'Retail\tBulgaria\tShop Ltd\tBoris\t0884127731',
+  ].join('\n'));
+
+  // Sort by name: A to Z, Z to A, then back to the list order.
+  await page.getByTestId('sort-name').click();
+  expect(await rowNames(page)).toEqual(['Anja', 'Boris', 'Elena', 'Jonas']);
+  await expect(page.getByTestId('next-up')).toHaveText('Anja');
+  await expect(page.getByTestId('view-bar')).toContainText('Calling order: Name');
+  await page.getByTestId('sort-name').click();
+  expect(await rowNames(page)).toEqual(['Jonas', 'Elena', 'Boris', 'Anja']);
+  await page.getByTestId('sort-name').click();
+  expect(await rowNames(page)).toEqual(['Elena', 'Jonas', 'Anja', 'Boris']);
+  await expect(page.getByTestId('view-bar')).toHaveCount(0);
+
+  // Work on Germany only, sorted by company.
+  await expect(page.getByTestId('filter-country').locator('option')).toHaveText(['All countries', 'Bulgaria (2)', 'Germany (2)']);
+  await page.getByTestId('filter-country').selectOption('Germany');
+  await page.getByTestId('sort-company').click();
+  expect(await rowNames(page)).toEqual(['Jonas', 'Anja']); // Kaufhaus, Spedition Nord
+  await expect(page.getByTestId('view-bar')).toContainText('The dialer is working on Germany only.');
+
+  await key(page, 'p');
+  await expect(currentName(page)).toHaveText('Jonas');
+  await key(page, '4');
+  await expect(currentName(page)).toHaveText('Anja');
+  await key(page, '4');
+  // Germany is done, the Bulgarian leads were not touched.
+  await expect(page.getByTestId('current-card')).toHaveAttribute('data-state', 'selection-done');
+  await expect(page.getByTestId('current-card')).toContainText('2 leads outside it are still to call');
+  expect(await a.dialed()).toEqual(['tel:+49301234567', 'tel:+49301234568']);
+
+  await page.getByTestId('clear-view').click();
+  await expect(page.getByTestId('filter-country')).toHaveValue('');
+  await expect(page.getByTestId('next-up')).toHaveText('Elena'); // still sorted by company: Balkan Freight is first
+  await page.getByTestId('view-reset').click();
+  expect(await rowNames(page)).toEqual(['Elena', 'Boris']); // the two removed German leads are hidden
+  await expect(page.getByTestId('view-bar')).toHaveCount(0);
+});

@@ -3,11 +3,13 @@ import { COUNTRY_NAMES } from '../../../shared/countries';
 import { fmtDur, parseTime } from '../../../shared/format';
 import { parseHotkey } from '../../../shared/hotkey';
 import { FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
+import { sheetsScript } from '../../../shared/sheetsScript';
+import { isScriptUrl } from '../../../shared/sheetsync';
 import { STATUSES } from '../../../shared/statuses';
 import type { Settings, StatusKey } from '../../../shared/types';
 import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
-  tagCallback, testDial, useApp,
+  saveSheetConfig, tagCallback, testDial, testSheet, toast, useApp,
 } from '../store';
 
 /* ---------- Building blocks ---------------------------------------------------- */
@@ -574,6 +576,118 @@ function SettingsModal() {
   );
 }
 
+/* ---------- Google Sheets connection --------------------------------------------------- */
+
+const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 28);
+
+function SheetsModal() {
+  const sheet = useApp((s) => s.sheet);
+  const settings = useApp((s) => s.settings);
+  const [url, setUrl] = useState(sheet.url);
+  const [tab, setTab] = useState(sheet.tab);
+  // A key is made up here once. After it is saved it is never shown again: a new one means pasting the script again.
+  const [key, setKey] = useState(() => (sheet.hasKey ? '' : randomKey()));
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [working, setWorking] = useState(false);
+  const newKey = key !== '';
+
+  const copyScript = async () => {
+    if (!newKey) return;
+    try {
+      await navigator.clipboard.writeText(sheetsScript(key));
+      // Remember the key now, so it matches the script that was just copied.
+      await saveSheetConfig({ url: isScriptUrl(url.trim()) ? url.trim() : sheet.url, tab, key });
+      toast('Script copied. Paste it into Extensions > Apps Script in your sheet.', 6000);
+    } catch {
+      toast('Could not copy the script.', 5000);
+    }
+  };
+  const save = async (test: boolean) => {
+    setWorking(true);
+    setResult(null);
+    const ok = await saveSheetConfig({ url: url.trim(), tab: tab.trim(), key: newKey ? key : undefined });
+    if (ok && test) {
+      try {
+        setResult({ ok: true, text: await testSheet() });
+      } catch (e) {
+        setResult({ ok: false, text: (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': Error: /, '') });
+      }
+    }
+    setWorking(false);
+    return ok;
+  };
+
+  return (
+    <Modal
+      title="Connect to Google Sheets"
+      testId="sheets-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button onClick={closeModal}>Close</button>
+          <button data-testid="sheets-test" disabled={working || !url.trim()} onClick={() => void save(true)}>{working ? 'Checking…' : 'Save and test'}</button>
+          <button className="primary" data-testid="sheets-save" disabled={working} onClick={() => void save(false).then((ok) => ok && closeModal())}>Save</button>
+        </>
+      }
+    >
+      <div className="help">
+        <p className="muted">
+          The dialer reads leads from your Google Sheet and writes results back into the same rows. This is set up once, with a small script
+          that lives inside your own sheet. Nothing else gets access to it.
+        </p>
+        <h4>1. Copy the script</h4>
+        {newKey ? (
+          <p>
+            <button className="primary" data-testid="sheets-copy" onClick={() => void copyScript()}>Copy the script</button>{' '}
+            <span className="small muted">It contains a private key made for you, so only your dialer can use it.</span>
+          </p>
+        ) : (
+          <p>
+            <span className="small">A script with your key was copied earlier and is in use.</span>{' '}
+            <button data-testid="sheets-newkey" onClick={() => setKey(randomKey())}>Make a new script and key</button>
+          </p>
+        )}
+        <h4>2. Put it in your sheet</h4>
+        <ol>
+          <li>Open your Google Sheet. In the menu choose <b>Extensions &gt; Apps Script</b>.</li>
+          <li>Delete whatever is in the editor, paste the script (Ctrl+V), and press <b>Save</b>.</li>
+          <li>Press <b>Deploy &gt; New deployment</b>. As type choose <b>Web app</b>.</li>
+          <li>Set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>, then press <b>Deploy</b> and allow it when Google asks.</li>
+          <li>Copy the <b>Web app URL</b> it shows you.</li>
+        </ol>
+        <h4>3. Paste the Web app URL here</h4>
+        <div className="form" style={{ gridTemplateColumns: '110px 1fr' }}>
+          <label htmlFor="g_url">Web app URL</label>
+          <input id="g_url" data-testid="sheets-url" placeholder="https://script.google.com/macros/s/.../exec" value={url} onChange={(e) => setUrl(e.target.value)} />
+          <label htmlFor="g_tab">Tab name</label>
+          <div>
+            <input id="g_tab" data-testid="sheets-tab" style={{ width: '100%' }} placeholder="Leave empty for the first tab" value={tab} onChange={(e) => setTab(e.target.value)} />
+          </div>
+        </div>
+        {result && <p className={result.ok ? '' : 'err'} data-testid="sheets-result" style={{ marginTop: 10 }}>{result.text}</p>}
+        <h4>4. How to use it</h4>
+        <ul>
+          <li><b>Sheet &gt; Get leads from Google Sheets</b> reads the tab. New people are added and people already in the list are updated.</li>
+          <li><b>Sheet &gt; Send results to Google Sheets</b> writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each lead's row.</li>
+        </ul>
+        <label className="check" style={{ marginTop: 8 }}>
+          <input
+            type="checkbox"
+            data-testid="sheets-auto"
+            checked={settings.sheetAutoSend}
+            onChange={(e) => void saveSettings({ ...useApp.getState().settings, sheetAutoSend: e.target.checked }, true)}
+          />{' '}
+          Send each result to the sheet by itself, right after I tap it
+        </label>
+        <p className="small muted" style={{ marginTop: 8 }}>
+          The key is stored on this computer, protected by Windows. Anyone who has both the Web app URL and the key could read and change
+          this tab, so do not share them. To cut the connection, delete the deployment in Apps Script.
+        </p>
+      </div>
+    </Modal>
+  );
+}
+
 /* ---------- Help --------------------------------------------------------------------- */
 
 function HelpModal() {
@@ -616,6 +730,8 @@ function HelpModal() {
           <li><b>Calling hours</b> (Settings): when on, the dialer only calls a lead while it is inside calling hours in the lead's own time, worked out from the Timezone vs Skopje column. Leads outside their hours are skipped for now and the list shows their local time. Pressing Call on a row still works after a warning.</li>
           <li><b>Pitch</b> (button at the top, or key T) opens a panel with your pitch script next to the list. Write it there or load it from a Word or text file. You can keep several pitches and switch between them. Write {'{first name}'} or {'{company}'} in the script and the app fills in the lead you are calling.</li>
           <li><b>Export &gt; CRM sheet layout</b> gives the list in the same columns as the team's Google Sheet, with Status / comment, Next Call and the dates of the last five calls in Call 1 to Call 5. &quot;Copy&quot; puts it on the clipboard to paste straight into the sheet.</li>
+          <li><b>Sort and narrow the list:</b> click a column header (Timezone, Industry, Country, Company, Job Title, Name, Status, Calls) to sort, and pick a country or industry above the list to work on that group only. The dialer calls the leads you see, in the order you see them. Callbacks and follow-ups that are due are still called first.</li>
+          <li><b>Google Sheets</b> (Sheet button): connect the dialer to your Google Sheet once, then get leads from it and send results back into the same rows. It can also send each result by itself as you tap it.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
@@ -636,5 +752,6 @@ export function Modals() {
   if (modal.type === 'edit') return <EditLeadModal leadId={modal.leadId} />;
   if (modal.type === 'callback') return <CallbackModal status={modal.status} keeps={modal.keeps} />;
   if (modal.type === 'settings') return <SettingsModal />;
+  if (modal.type === 'sheets') return <SheetsModal />;
   return <HelpModal />;
 }

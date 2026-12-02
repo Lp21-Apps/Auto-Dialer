@@ -1,5 +1,6 @@
 import type { SheetSpec } from './exporter';
 import type { PitchData } from './pitch';
+import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
 import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
 
 export interface BootData {
@@ -69,6 +70,11 @@ export interface Api {
   openDefaultApps(): Promise<void>;
   /** Open the lead's LinkedIn profile in the browser, or a new email to the lead. Anything else is rejected. */
   openLink(kind: 'linkedin' | 'email', value: string): Promise<void>;
+  /** The Google Sheets connection. The key itself is never sent back to the page. */
+  sheetsGetConfig(): Promise<{ url: string; tab: string; hasKey: boolean }>;
+  sheetsSaveConfig(config: { url: string; tab: string; key?: string }): Promise<{ url: string; tab: string; hasKey: boolean }>;
+  sheetsRead(): Promise<SheetRead>;
+  sheetsWrite(updates: RowUpdate[]): Promise<SheetWriteResult>;
   getPitch(): Promise<PitchData>;
   savePitch(data: PitchData): Promise<void>;
   /** Read a pitch from a .txt, .md or .docx file. */

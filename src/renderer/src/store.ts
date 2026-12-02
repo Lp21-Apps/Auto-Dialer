@@ -9,6 +9,9 @@ import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
+import { SCRIPT_VERSION } from '../../shared/sheetsScript';
+import { applyUpdates, planPush } from '../../shared/sheetsync';
+import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
 import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
@@ -19,6 +22,7 @@ export type ModalState =
   | { type: 'edit'; leadId: string }
   | { type: 'callback'; status: StatusKey; /** The lead stays this (Pitched) and only gets a new follow-up time. */ keeps?: StatusKey }
   | { type: 'settings' }
+  | { type: 'sheets' }
   | { type: 'help' }
   | null;
 
@@ -51,7 +55,11 @@ interface AppState {
   ask: AskState | null;
   search: string;
   filter: string;
+  /** How the list is sorted and which country / industry it is narrowed to. The dialer calls in this order. */
+  view: ListView;
   update: UpdateStatus;
+  /** The Google Sheets connection. */
+  sheet: { url: string; tab: string; hasKey: boolean; busy: boolean };
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
@@ -71,7 +79,9 @@ export const useApp = create<AppState>(() => ({
   ask: null,
   search: '',
   filter: 'all',
+  view: DEFAULT_VIEW,
   update: { state: 'idle' },
+  sheet: { url: '', tab: '', hasKey: false, busy: false },
   focus: null,
   taggedTick: 0,
 }));
@@ -150,6 +160,7 @@ export const engine = new SessionEngine({
   dial: (number, lead) => activeDialer().dial(number, lead),
   dialSource: () => (activeDialer().id === 'yeastar-api' ? 'api' : 'uri'),
   hangup: () => activeDialer().hangup?.(),
+  callOrder: (leads) => arrange(leads, get().view),
   toast,
   saveLeads: (leads) => void saved(window.api.saveLeads(leads)),
   deleteLeads: (ids) => void saved(window.api.deleteLeads(ids)),
@@ -189,6 +200,7 @@ export async function init(): Promise<void> {
     const data = await window.api.loadList(boot.activeListId);
     engine.load(boot.activeListId, data.leads, data.records);
     window.api.setCallInProgress(false);
+    void window.api.sheetsGetConfig().then((c) => set((s) => ({ sheet: { ...s.sheet, ...c } }))).catch(() => {});
     window.api.onUpdateStatus((update) => {
       set({ update });
       if (update.state === 'none') toast('You have the latest version.');
@@ -221,6 +233,11 @@ export async function openLink(kind: 'linkedin' | 'email', value: string): Promi
   }
 }
 
+/** Change the sort or the country / industry selection. The "next up" lead follows it. */
+export function setView(patch: Partial<ListView>): void {
+  set((s) => ({ view: { ...s.view, ...patch }, v: s.v + 1 }));
+}
+
 export const startOrPause = () => engine.start();
 export const stop = () => engine.stop();
 export const skip = () => engine.skip();
@@ -238,13 +255,13 @@ export const tag = (status: StatusKey) => {
   else if (statusDef(status)?.schedules) openModal({ type: 'callback', status });
   // A pitched lead did not answer: it stays Pitched, so ask for the new follow-up time.
   else if (statusDef(status)?.retryable && prev && statusDef(prev)?.sticky) openModal({ type: 'callback', status, keeps: prev });
-  else engine.tag(status);
+  else tagAndSend(() => engine.tag(status));
 };
 
 /** Save a Callback or Pitched result with the agreed time (or none). */
 export function tagCallback(status: StatusKey, callbackAt: number | null): void {
   closeModal();
-  engine.tag(status, { callbackAt });
+  tagAndSend(() => engine.tag(status, { callbackAt }));
 }
 
 const announcedCallbacks = new Set<string>();
@@ -297,6 +314,119 @@ export async function copyNumber(): Promise<void> {
   }
 }
 
+/* ---------- Google Sheets ------------------------------------------------------------- */
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': Error: /, '');
+export const sheetReady = () => !!get().sheet.url && get().sheet.hasKey;
+const busy = (b: boolean) => set((s) => ({ sheet: { ...s.sheet, busy: b } }));
+
+/** The sheet as last read, so a single result can be sent without reading thousands of rows again. */
+let sheetRows: string[][] | null = null;
+
+export async function saveSheetConfig(config: { url: string; tab: string; key?: string }): Promise<boolean> {
+  try {
+    const c = await window.api.sheetsSaveConfig(config);
+    sheetRows = null;
+    set((s) => ({ sheet: { ...s.sheet, ...c } }));
+    return true;
+  } catch (e) {
+    toast(errText(e), 7000);
+    return false;
+  }
+}
+
+/** Try the connection. Returns a line to show, or throws with the reason. */
+export async function testSheet(): Promise<string> {
+  const r = await window.api.sheetsRead();
+  sheetRows = r.rows;
+  const n = Math.max(0, r.rows.length - 1);
+  return `Connected to "${r.name}", tab "${r.tab}": ${n} row${n === 1 ? '' : 's'}.` + (r.version < SCRIPT_VERSION ? ' The script in the sheet is an older version: copy it again from here and paste it over the old one.' : '');
+}
+
+/** Read the sheet and open the import preview. People already in the list are updated, new ones are added. */
+export async function sheetPull(): Promise<void> {
+  if (!sheetReady()) return openModal({ type: 'sheets' });
+  busy(true);
+  try {
+    const r = await window.api.sheetsRead();
+    sheetRows = r.rows;
+    if (r.rows.length < 2) toast(`The tab "${r.tab}" has no rows under the header.`, 5000);
+    else openModal({ type: 'import', sourceName: `Google Sheet "${r.name}"`, rows: r.rows });
+  } catch (e) {
+    toast(errText(e), 8000);
+  } finally {
+    busy(false);
+  }
+}
+
+/** Write the results of every lead in this list into its row in the sheet. */
+export async function sheetPush(): Promise<void> {
+  if (!sheetReady()) return openModal({ type: 'sheets' });
+  busy(true);
+  try {
+    const r = await window.api.sheetsRead();
+    const plan = planPush(r.rows, engine.leads, engine.records, get().settings.defaultCountry);
+    if (plan.missingColumns.length === 3) {
+      toast('The sheet has no Status / comment, Next Call or Call 1 to Call 5 columns to write results into.', 8000);
+      sheetRows = r.rows;
+      return;
+    }
+    const w = plan.updates.length ? await window.api.sheetsWrite(plan.updates) : { written: 0, skipped: [] };
+    sheetRows = applyUpdates(r.rows, plan.updates, w.skipped);
+    toast(
+      (w.written ? `Sent results for ${w.written} lead${w.written === 1 ? '' : 's'} to the sheet.` : 'The sheet is already up to date.') +
+        (plan.unmatched.length ? ` ${plan.unmatched.length} called lead${plan.unmatched.length === 1 ? ' is' : 's are'} not in the sheet.` : '') +
+        (w.skipped.length ? ` ${w.skipped.length} row${w.skipped.length === 1 ? '' : 's'} changed in the sheet meanwhile and ${w.skipped.length === 1 ? 'was' : 'were'} left alone: send again.` : '') +
+        (plan.missingColumns.length ? ` The sheet has no ${plan.missingColumns.join(', ')} column.` : ''),
+      8000,
+    );
+  } catch (e) {
+    toast(errText(e), 8000);
+  } finally {
+    busy(false);
+  }
+}
+
+const pendingSend = new Set<string>();
+let sendTimer: ReturnType<typeof setTimeout> | null = null;
+let sendFailed = false;
+
+/** Run a tagging action, then (when switched on) send that lead's result to the sheet in the background. */
+function tagAndSend(run: () => void): void {
+  const id = engine.current?.id;
+  run();
+  if (!id || !get().settings.sheetAutoSend || !sheetReady()) return;
+  pendingSend.add(id);
+  if (sendTimer) clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => void flushSheetSend(), 1200);
+}
+
+async function flushSheetSend(): Promise<void> {
+  sendTimer = null;
+  if (!pendingSend.size || get().sheet.busy) {
+    if (pendingSend.size) sendTimer = setTimeout(() => void flushSheetSend(), 3000);
+    return;
+  }
+  const ids = new Set(pendingSend);
+  pendingSend.clear();
+  try {
+    const country = get().settings.defaultCountry;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!sheetRows || attempt === 1) sheetRows = (await window.api.sheetsRead()).rows; // fresh rows on the second try
+      const plan = planPush(sheetRows, engine.leads, engine.records, country, ids);
+      const w = plan.updates.length ? await window.api.sheetsWrite(plan.updates) : { written: 0, skipped: [] };
+      sheetRows = applyUpdates(sheetRows, plan.updates, w.skipped);
+      // A row that moved, or a lead not found in the remembered rows: read the sheet again once and retry.
+      if (!w.skipped.length && !plan.unmatched.length) break;
+    }
+    sendFailed = false;
+  } catch (e) {
+    for (const id of ids) pendingSend.add(id); // keep them for the next result or the next manual send
+    if (!sendFailed) toast('Could not send to Google Sheets: ' + errText(e) + ' Results are safe in the dialer: use Sheet > Send results later.', 9000);
+    sendFailed = true;
+  }
+}
+
 /* ---------- Lists -------------------------------------------------------------------- */
 
 const activeList = () => get().lists.find((l) => l.id === get().activeListId);
@@ -309,7 +439,7 @@ async function confirmLeaveCall(action: string): Promise<boolean> {
 async function showList(id: string): Promise<void> {
   engine.unload();
   const data = await window.api.loadList(id);
-  set({ activeListId: id, search: '', filter: 'all' });
+  set({ activeListId: id, search: '', filter: 'all', view: DEFAULT_VIEW });
   engine.load(id, data.leads, data.records);
   checkCallbacks(true);
   void saved(window.api.setActiveList(id));

@@ -26,6 +26,11 @@ export interface EngineHost {
   /** Hand the number to the active dialer adapter. */
   dial(number: string, lead: Lead): void | Promise<void>;
   dialSource(): DialSource;
+  /**
+   * The leads the session works through, in calling order: the list as the rep narrowed and sorted it.
+   * Without it the whole list is used, in list order.
+   */
+  callOrder?(leads: Lead[]): Lead[];
   /** End the call in the phone app, when the dialer can. */
   hangup?(): void | Promise<void>;
   toast(message: string, ms?: number): void;
@@ -175,13 +180,24 @@ export class SessionEngine {
    */
   pickNext(excludeId?: string | null): Lead | null {
     const L = excludeId ? this.leads.filter((l) => l.id !== excludeId) : this.leads;
-    // 0. A callback whose agreed time has come goes first, the most overdue one at the front.
+    // 0. A callback whose agreed time has come goes first, the most overdue one at the front,
+    //    whatever the rep is filtering on: that time was agreed with the person.
     const now = this.now();
     const due = L.filter((l) => isCallbackDue(l, now)).sort((a, b) => a.callbackAt! - b.callbackAt!)[0];
+    if (due) return due;
+    // The rest follows the order and selection the rep sees.
+    const pool = this.host.callOrder ? this.host.callOrder(L) : L;
     // 1 and 2. Queued leads, then retries, but only those whose own local time is inside calling hours.
     const s = this.host.settings();
     const ok = (l: Lead) => inCallingHours(l.timezone, s, now);
-    return due || L.find((l) => l.status === 'Queued' && ok(l)) || L.find((l) => l.pendingRetry && ok(l)) || null;
+    return pool.find((l) => l.status === 'Queued' && ok(l)) || pool.find((l) => l.pendingRetry && ok(l)) || null;
+  }
+
+  /** Leads still to be called that the current country / industry selection leaves out. */
+  waitingOutsideSelection(): number {
+    if (!this.host.callOrder) return 0;
+    const inside = new Set(this.host.callOrder(this.leads).map((l) => l.id));
+    return this.leads.filter((l) => !inside.has(l.id) && (l.status === 'Queued' || l.pendingRetry) && l.holdUntil == null).length;
   }
 
   /**
@@ -192,10 +208,12 @@ export class SessionEngine {
     const s = this.host.settings();
     if (!s.callingHours) return { count: 0, opensAt: null };
     const now = this.now();
+    const inside = this.host.callOrder ? new Set(this.host.callOrder(this.leads).map((l) => l.id)) : null;
     let count = 0;
     let opensAt: number | null = null;
     for (const l of this.leads) {
       if (l.id === excludeId || !(l.status === 'Queued' || l.pendingRetry) || l.holdUntil != null) continue;
+      if (inside && !inside.has(l.id)) continue;
       const t = nextOpening(l.timezone, s, now);
       if (t == null) continue;
       count++;
@@ -333,13 +351,16 @@ export class SessionEngine {
       if (this.leads.length) {
         const waiting = excludeId ? this.leads.find((l) => l.id === excludeId && isOpen(l, this.now())) : null;
         const hours = this.waitingForHours(excludeId);
+        const outside = this.waitingOutsideSelection();
         this.host.toast(
           hours.count
             ? outsideHoursText(hours)
-            : waiting
+            : outside
+              ? `This selection is done. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: clear the country or industry filter to carry on.`
+              : waiting
               ? `No other leads to call. ${label(waiting)} is still waiting: press Start to call again.`
               : 'List complete.',
-          hours.count || waiting ? 6000 : undefined,
+          hours.count || waiting || outside ? 6000 : undefined,
         );
       }
       this.host.changed();
@@ -372,7 +393,15 @@ export class SessionEngine {
     if (!this.pickNext()) {
       this.state.running = false;
       const hours = this.waitingForHours();
-      this.host.toast(hours.count ? outsideHoursText(hours) : 'Nothing left to call. Use List options to re-queue leads.', hours.count ? 6000 : undefined);
+      const outside = this.waitingOutsideSelection();
+      this.host.toast(
+        hours.count
+          ? outsideHoursText(hours)
+          : outside
+            ? `Nothing left to call in this selection. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: clear the country or industry filter.`
+            : 'Nothing left to call. Use List options to re-queue leads.',
+        hours.count || outside ? 6000 : undefined,
+      );
       this.host.changed();
       return;
     }

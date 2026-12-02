@@ -79,6 +79,10 @@ Shortcuts only work while the app window is in front.
   of you, `-6` six hours behind, empty means the same time as you. Leads outside their hours are skipped and picked up
   when their hours open. Scheduled callbacks and follow-ups are always called at the agreed time, and Call on a row
   still works after a warning.
+- **Sort and narrow the list.** Click a column header to sort (Timezone, Industry, Country, Company, Job Title, Name,
+  Status, Calls), and choose a country or industry above the list to work on that group only. The dialer calls the
+  leads you see, in the order you see them. Callbacks and follow-ups that are due are still called first. "Back to the
+  full list" clears it.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang
   that up, tag the call again, then press Resume.
@@ -94,6 +98,29 @@ Shortcuts only work while the app window is in front.
   details (timezone, industry, country, company, job title, name, numbers, email) and adds any new note. Its status,
   call count and history are not touched. Empty cells in the import never erase what is already there.
 - An exported file can be imported again later. Statuses, call counts and notes come back with it.
+
+## Google Sheets
+
+The dialer can read leads from your Google Sheet and write results back into the same rows. Set it up once with
+**Sheet > Set up the connection**:
+
+1. Press **Copy the script**. It contains a private key made for you.
+2. In your Google Sheet choose **Extensions > Apps Script**, delete what is there, paste the script and press **Save**.
+3. Press **Deploy > New deployment**, choose type **Web app**, set **Execute as: Me** and **Who has access: Anyone**, press
+   **Deploy** and allow it when Google asks. Copy the **Web app URL**.
+4. Paste the Web app URL into the dialer and press **Save and test**. It should say "Connected to ...".
+
+Then:
+
+- **Sheet > Get leads from Google Sheets** reads the tab. New people are added, and people already in the list are
+  updated (the same matching as a repeat import).
+- **Sheet > Send results to Google Sheets** writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each
+  called lead's row. A comment already typed in Status / comment is kept, for example "Pitched - Warm lead".
+- Tick **Send each result to the sheet by itself** to have this happen after every result you tap.
+
+Good to know: the dialer never writes names, numbers or emails into the sheet, only the result columns. It does not add
+or delete rows. A lead that is not in the sheet is reported, not added. Keep the Web app URL and the key to yourself:
+together they give access to that tab. To cut the connection, delete the deployment in Apps Script.
 
 ## Your data
 

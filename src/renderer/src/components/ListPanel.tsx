@@ -4,12 +4,17 @@ import { inCallingHours, leadTime, parseOffset } from '../../../shared/hours';
 import { dialsWorkNumber } from '../../../shared/phone';
 import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
 import type { Lead } from '../../../shared/types';
-import { addLead, addNoteTo, callLead, engine, importFile, loadSample, openModal, useApp } from '../store';
+import { arrange, BLANK, describeView, distinct, isNarrowed, nextSort, type SortKey } from '../../../shared/view';
+import { addLead, addNoteTo, callLead, engine, importFile, loadSample, openModal, setView, useApp } from '../store';
 
 // Fixed column widths keep the table fast with thousands of rows (the browser does not re-measure every row).
 // #, Timezone, Industry, Country, Company, Job Title, Name, Mobile, Work Number, Email, Notes, Status, Calls, actions
 // Status, Calls and the action buttons stay pinned on the right while the other columns scroll sideways.
 const COL_WIDTHS = [40, 70, 106, 100, 150, 140, 150, 128, 128, 170, 170, 150, 46, 142];
+
+const SORT_LABELS: Record<SortKey, string> = {
+  timezone: 'Timezone', industry: 'Industry', country: 'Country', company: 'Company', title: 'Job Title', name: 'Name', status: 'Status', calls: 'Calls',
+};
 
 /** Every row has the same height, so only the rows on screen need to be drawn (a list can hold 9,999 leads). */
 const ROW_H = 52;
@@ -120,6 +125,7 @@ export function ListPanel() {
   const search = useApp((s) => s.search);
   const filter = useApp((s) => s.filter);
   const focus = useApp((s) => s.focus);
+  const view = useApp((s) => s.view);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const { leads, state } = engine;
@@ -146,7 +152,7 @@ export function ListPanel() {
     const qDigits = search.replace(/\D/g, '');
     const out: { lead: Lead; index: number }[] = [];
     let index = -1;
-    leads.forEach((l) => {
+    arrange(leads, view).forEach((l) => {
       // Not Interested leads are out of the dialer list. They only show under their own filter.
       const held = l.holdUntil != null && l.status !== 'Calling';
       if (f === 'hold' ? !held : held || (isRemoved(l) && l.status !== f)) return;
@@ -166,14 +172,14 @@ export function ListPanel() {
       out.push({ lead: l, index });
     });
     return out;
-  }, [leads, search, f, hours.callingHours, hours.callFrom, hours.callTo, hours.skipWeekends, f === 'cbdue' || f === 'open' || f === 'done' || f === 'closed' ? Math.floor(Date.now() / 20_000) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [leads, view, search, f, hours.callingHours, hours.callFrom, hours.callTo, hours.skipWeekends, f === 'cbdue' || f === 'open' || f === 'done' || f === 'closed' ? Math.floor(Date.now() / 20_000) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Only the rows in view (plus a few above and below) are drawn.
-  const [view, setView] = useState({ top: 0, height: 600 });
+  const [port, setPort] = useState({ top: 0, height: 600 });
   useLayoutEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
-    const read = () => setView((v) => (v.top === el.scrollTop && v.height === el.clientHeight ? v : { top: el.scrollTop, height: el.clientHeight }));
+    const read = () => setPort((v) => (v.top === el.scrollTop && v.height === el.clientHeight ? v : { top: el.scrollTop, height: el.clientHeight }));
     read();
     el.addEventListener('scroll', read, { passive: true });
     const ro = new ResizeObserver(read);
@@ -183,8 +189,8 @@ export function ListPanel() {
       ro.disconnect();
     };
   }, []);
-  const first = Math.max(0, Math.floor(view.top / ROW_H) - OVERSCAN);
-  const last = Math.min(visible.length, Math.ceil((view.top + view.height) / ROW_H) + OVERSCAN);
+  const first = Math.max(0, Math.floor(port.top / ROW_H) - OVERSCAN);
+  const last = Math.min(visible.length, Math.ceil((port.top + port.height) / ROW_H) + OVERSCAN);
   const shown = visible.slice(first, last);
 
   // Keep the current lead's row in view.
@@ -200,6 +206,25 @@ export function ListPanel() {
     if (rowTop < el.scrollTop) el.scrollTo({ top: rowTop, behavior: 'smooth' });
     else if (rowTop + ROW_H > el.scrollTop + room) el.scrollTo({ top: rowTop + ROW_H - room, behavior: 'smooth' });
   }, [focus]);
+
+  const countries = useMemo(() => distinct(leads, 'country'), [leads]);
+  const industries = useMemo(() => distinct(leads, 'industry'), [leads]);
+  // A header you can click to sort: ascending, descending, then back to the list order.
+  const sortHead = (key: SortKey, label: string, title = '', className = '') => {
+    const on = view.sort?.key === key ? view.sort.dir : null;
+    return (
+      <th
+        className={`sortable ${className}${on ? ' sorted' : ''}`}
+        data-testid={'sort-' + key}
+        title={(title ? title + '. ' : '') + 'Click to sort. The dialer calls in the order shown.'}
+        aria-sort={on === 'asc' ? 'ascending' : on === 'desc' ? 'descending' : 'none'}
+        onClick={() => setView({ sort: nextSort(view.sort, key) })}
+      >
+        {label}
+        <span className="arrow">{on === 'asc' ? ' ▲' : on === 'desc' ? ' ▼' : ''}</span>
+      </th>
+    );
+  };
 
   return (
     <section className="card listPanel" aria-label="Call list">
@@ -224,12 +249,33 @@ export function ListPanel() {
           value={search}
           onChange={(e) => useApp.setState({ search: e.target.value })}
         />
+        <select data-testid="filter-country" className={view.country ? 'on' : ''} title="Work on one country. The dialer only calls the leads shown." value={view.country} onChange={(e) => setView({ country: e.target.value })}>
+          <option value="">All countries</option>
+          {countries.map((c) => (
+            <option key={c.value} value={c.value}>{c.value === BLANK ? 'No country' : c.value} ({c.count})</option>
+          ))}
+        </select>
+        <select data-testid="filter-industry" className={view.industry ? 'on' : ''} title="Work on one industry. The dialer only calls the leads shown." value={view.industry} onChange={(e) => setView({ industry: e.target.value })}>
+          <option value="">All industries</option>
+          {industries.map((c) => (
+            <option key={c.value} value={c.value}>{c.value === BLANK ? 'No industry' : c.value} ({c.count})</option>
+          ))}
+        </select>
         <select data-testid="filter" title="Filter by status" value={f} onChange={(e) => useApp.setState({ filter: e.target.value })}>
           {filterOptions.map(([v, label]) => (
             <option key={v} value={v}>{label}</option>
           ))}
         </select>
       </div>
+      {(isNarrowed(view) || view.sort) && (
+        <div className="viewBar" data-testid="view-bar">
+          <span>
+            {isNarrowed(view) ? <>The dialer is working on <b>{describeView(view)}</b> only. </> : null}
+            {view.sort ? <>Calling order: <b>{SORT_LABELS[view.sort.key]}</b>, {view.sort.dir === 'asc' ? 'A to Z / low to high' : 'Z to A / high to low'}.</> : null}
+          </span>
+          <button className="ghost" data-testid="view-reset" onClick={() => setView({ sort: null, country: '', industry: '' })}>Back to the full list</button>
+        </div>
+      )}
       <AddLeadRow />
       <div className="tableWrap" ref={wrapRef}>
         {leads.length > 0 && (
@@ -239,9 +285,17 @@ export function ListPanel() {
             </colgroup>
             <thead>
               <tr>
-                <th>#</th><th title="Timezone vs Skopje">Timezone</th><th>Industry</th><th>Country</th><th>Company</th><th>Job Title</th>
-                <th>Name</th><th>Mobile</th><th>Work Number</th><th>Email</th><th>Notes</th>
-                <th className="st">Status</th><th className="calls" title="Number of calls made to this lead">Calls</th><th className="act" />
+                <th>#</th>
+                {sortHead('timezone', 'Timezone', 'Timezone vs Skopje')}
+                {sortHead('industry', 'Industry')}
+                {sortHead('country', 'Country')}
+                {sortHead('company', 'Company')}
+                {sortHead('title', 'Job Title')}
+                {sortHead('name', 'Name')}
+                <th>Mobile</th><th>Work Number</th><th>Email</th><th>Notes</th>
+                {sortHead('status', 'Status', '', 'st')}
+                {sortHead('calls', 'Calls', 'Number of calls made to this lead', 'calls')}
+                <th className="act" />
               </tr>
             </thead>
             <tbody data-testid="lead-body">
