@@ -16,13 +16,12 @@ export function Modal({ title, size, onClose, footer, children, testId }: {
   title: string; size?: 'narrow' | 'wide'; onClose: () => void; footer: ReactNode; children: ReactNode; testId?: string;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  // Put the cursor in the first field as soon as the dialog opens. This must not be delayed with a timer:
+  // a late timer would pull the cursor out of whatever field is being typed in by then.
   useEffect(() => {
-    const t = setTimeout(() => {
-      const first = bodyRef.current?.querySelector<HTMLElement>('[data-autofocus], textarea, input, select');
-      first?.focus();
-      if (first instanceof HTMLInputElement && first.type === 'text') first.select();
-    }, 30);
-    return () => clearTimeout(t);
+    const first = bodyRef.current?.querySelector<HTMLElement>('[data-autofocus], textarea, input, select');
+    first?.focus();
+    if (first instanceof HTMLInputElement && first.type === 'text') first.select();
   }, []);
   return (
     <div className="modalBack" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
