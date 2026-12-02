@@ -1,43 +1,36 @@
-import { useEffect, useRef, useState } from 'react';
-import { fillPitch, normalizePitch, type PitchData } from '../../../shared/pitch';
+import { useEffect, useState } from 'react';
+import { fillPitch, type PitchData } from '../../../shared/pitch';
 import { uid } from '../../../shared/types';
-import { confirmBox, engine, promptBox, saveSettings, toast, useApp } from '../store';
+import {
+  clearTailored, confirmBox, copyTailorPrompt, engine, loadTailored, openModal, pasteTailored, promptBox, saveSettings, setPitch,
+  tailorWithClaude, toast, useApp,
+} from '../store';
 
 /** The pitch script, kept in front of the rep during calls. Written here or loaded from a document. */
 export function PitchPanel() {
   useApp((s) => s.v); // the current lead's details are filled into the script
   const settings = useApp((s) => s.settings);
-  const [data, setData] = useState<PitchData | null>(null);
+  const data = useApp((s) => s.pitch);
+  const claude = useApp((s) => s.claude);
+  const tailoredAll = useApp((s) => s.tailored);
   const [editing, setEditing] = useState(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = useRef<PitchData | null>(null);
+  // Which version is showing: the tailored one when there is one, unless the rep asked for their own script.
+  const [wantScript, setWantScript] = useState(false);
+  const change = (next: PitchData, now = false) => setPitch(next, now);
 
+  // The lead the pitch is for: the one on the call, or the one coming up next.
+  const target = engine.current || engine.pickNext();
+  const targetId = target?.id || '';
   useEffect(() => {
-    void window.api.getPitch().then((d) => {
-      const n = normalizePitch(d);
-      setData(n);
-      if (!n.scripts.length) setEditing(true);
-    });
-    // Save anything still waiting when the panel closes.
-    return () => {
-      if (saveTimer.current) {
-        clearTimeout(saveTimer.current);
-        if (latest.current) void window.api.savePitch(latest.current);
-      }
-    };
-  }, []);
-
-  const change = (next: PitchData, now = false) => {
-    setData(next);
-    latest.current = next;
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    const save = () => {
-      saveTimer.current = null;
-      void window.api.savePitch(next).catch(() => toast('Could not save the pitch.', 5000));
-    };
-    if (now) save();
-    else saveTimer.current = setTimeout(save, 600);
-  };
+    if (targetId) void loadTailored(targetId);
+    setWantScript(false);
+  }, [targetId]);
+  useEffect(() => {
+    if (data && !data.scripts.length) setEditing(true);
+  }, [data]);
+  const mine = targetId ? tailoredAll[targetId] : undefined;
+  const tailoredText = mine?.text || '';
+  const showTailored = !!tailoredText && !wantScript && !editing;
 
   if (!data) return <aside className="card pitch" data-testid="pitch-panel" />;
   const active = data.scripts.find((s) => s.id === data.activeId) || null;
@@ -76,7 +69,8 @@ export function PitchPanel() {
     toast(`Pitch loaded from ${file.name}.`);
   };
   const size = (delta: number) => void saveSettings({ ...settings, pitchFontSize: settings.pitchFontSize + delta }, true);
-  const shown = active ? fillPitch(active.text, engine.current, settings.repName) : '';
+  const shown = showTailored ? tailoredText : active ? fillPitch(active.text, engine.current, settings.repName) : '';
+  const who = target ? target.name || target.number : '';
 
   return (
     <aside className="card pitch" data-testid="pitch-panel" aria-label="Pitch script">
@@ -101,6 +95,34 @@ export function PitchPanel() {
         <button className="ghost" title="Smaller text" onClick={() => size(-1)}>A−</button>
         <button className="ghost" title="Larger text" onClick={() => size(1)}>A+</button>
       </div>
+      {target && !editing && (
+        <div className="tailorBar" data-testid="tailor-bar">
+          <div className="tailorFor">
+            For <b>{who}</b>
+            {tailoredText && (
+              <span className="seg">
+                <button className={showTailored ? 'on' : ''} data-testid="view-tailored" onClick={() => setWantScript(false)}>Tailored</button>
+                <button className={showTailored ? '' : 'on'} data-testid="view-script" onClick={() => setWantScript(true)}>My script</button>
+              </span>
+            )}
+          </div>
+          <div className="tailorBtns">
+            <button
+              className="primary"
+              data-testid="tailor-claude"
+              disabled={!!mine?.busy}
+              title={claude.hasKey ? 'Claude rewrites your pitch for this lead' : 'Needs a Claude API key: opens the setup'}
+              onClick={() => { setWantScript(false); void tailorWithClaude(targetId); }}
+            >
+              {mine?.busy ? 'Writing…' : tailoredText ? 'Tailor again' : 'Tailor with Claude'}
+            </button>
+            <button data-testid="tailor-copy" title="No API key needed: copies a ready-made prompt to paste into a Claude chat" onClick={() => void copyTailorPrompt(targetId)}>Copy prompt</button>
+            <button data-testid="tailor-paste" title="Takes Claude's answer from the clipboard and keeps it for this lead" onClick={() => { setWantScript(false); void pasteTailored(targetId); }}>Paste result</button>
+            {tailoredText && <button className="ghost danger" data-testid="tailor-clear" title="Remove the tailored pitch for this lead" onClick={() => void clearTailored(targetId)}>Remove</button>}
+            <button className="ghost" data-testid="tailor-setup" onClick={() => openModal({ type: 'claude' })}>Claude setup</button>
+          </div>
+        </div>
+      )}
       {editing ? (
         <>
           <textarea
@@ -117,7 +139,7 @@ export function PitchPanel() {
           </div>
         </>
       ) : (
-        <div className="pitchRead" data-testid="pitch-read" style={{ fontSize: settings.pitchFontSize }}>
+        <div className={'pitchRead' + (showTailored ? ' tailored' : '')} data-testid="pitch-read" data-version={showTailored ? 'tailored' : 'script'} style={{ fontSize: settings.pitchFontSize }}>
           {shown || <span className="muted">This pitch is empty. Press "Write / edit" to type it, or "Load document".</span>}
         </div>
       )}

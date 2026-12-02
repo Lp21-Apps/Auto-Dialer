@@ -3,13 +3,14 @@ import { COUNTRY_NAMES } from '../../../shared/countries';
 import { fmtDur, parseTime } from '../../../shared/format';
 import { parseHotkey } from '../../../shared/hotkey';
 import { FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
+import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
 import { STATUSES } from '../../../shared/statuses';
 import type { Settings, StatusKey } from '../../../shared/types';
 import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
-  saveSheetConfig, tagCallback, testDial, testSheet, toast, useApp,
+  saveClaudeConfig, saveSheetConfig, tagCallback, testDial, testSheet, toast, useApp,
 } from '../store';
 
 /* ---------- Building blocks ---------------------------------------------------- */
@@ -576,6 +577,97 @@ function SettingsModal() {
   );
 }
 
+/* ---------- Claude: tailoring the pitch ------------------------------------------------- */
+
+function ClaudeModal() {
+  const claude = useApp((s) => s.claude);
+  const settings = useApp((s) => s.settings);
+  const [key, setKey] = useState('');
+  const [model, setModel] = useState<string>(claude.model);
+  const [rules, setRules] = useState(settings.tailorRules);
+  const [auto, setAuto] = useState(settings.tailorAuto);
+  const save = async () => {
+    const ok = await saveClaudeConfig({ model, ...(key.trim() ? { key: key.trim() } : {}) });
+    if (!ok) return;
+    await saveSettings({ ...useApp.getState().settings, tailorRules: rules, tailorAuto: auto }, true);
+    toast('Claude setup saved.');
+    closeModal();
+  };
+  return (
+    <Modal
+      title="Tailor the pitch with Claude"
+      testId="claude-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          {claude.hasKey && (
+            <button className="danger left" data-testid="claude-remove" onClick={() => void saveClaudeConfig({ key: '' }).then(() => toast('The API key was removed from this computer.'))}>
+              Remove the key
+            </button>
+          )}
+          <button onClick={closeModal}>Cancel</button>
+          <button className="primary" data-testid="claude-save" onClick={() => void save()}>Save</button>
+        </>
+      }
+    >
+      <div className="help">
+        <p className="muted">
+          Claude can rewrite your pitch for the person you are about to call, using their industry, company, job title, country and your notes.
+          There are two ways to use it.
+        </p>
+        <h4>Without an API key</h4>
+        <p>
+          In the Pitch panel press <b>Copy prompt</b>, paste it into a Claude chat (claude.ai), copy the answer, and press <b>Paste result</b>.
+          Nothing to set up, and it costs nothing beyond your Claude plan.
+        </p>
+        <h4>With an API key</h4>
+        <p>
+          The dialer asks Claude directly when you press <b>Tailor with Claude</b>, and can do it by itself for every lead. This needs a key from
+          the Claude Console (platform.claude.com), which is billed by use and is separate from a Claude chat plan.
+        </p>
+        <div className="form" style={{ gridTemplateColumns: '120px 1fr' }}>
+          <label htmlFor="c_key">API key</label>
+          <div>
+            <input
+              id="c_key"
+              type="password"
+              data-testid="claude-key"
+              style={{ width: '100%' }}
+              autoComplete="off"
+              placeholder={claude.hasKey ? 'A key is saved. Type a new one to replace it.' : 'sk-ant-...'}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            <div className="small muted" style={{ marginTop: 3 }}>Stored on this computer, protected by Windows. It is never shown again.</div>
+          </div>
+          <label htmlFor="c_model">Model</label>
+          <select id="c_model" data-testid="claude-model" value={model} onChange={(e) => setModel(e.target.value)}>
+            {TAILOR_MODELS.map((m) => (<option key={m.id} value={m.id}>{m.label}</option>))}
+          </select>
+          <label>Automatic</label>
+          <label className="check">
+            <input type="checkbox" data-testid="claude-auto" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Tailor the pitch by itself for
+            each lead as it comes up, and prepare the next one in advance
+          </label>
+        </div>
+        <h4>Your instructions for tailoring (used both ways)</h4>
+        <textarea
+          data-testid="claude-rules"
+          style={{ width: '100%', minHeight: 90 }}
+          placeholder={'Optional. For example:\nKeep it under one minute. Never change the price or the pilot offer. Friendly but formal. Write in English.'}
+          value={rules}
+          onChange={(e) => setRules(e.target.value)}
+        />
+        <p className="small muted" style={{ marginTop: 10 }}>
+          What is sent to Claude: your pitch, your instructions, and the lead's name, job title, company, industry, country and notes. Phone numbers
+          and email addresses are not sent. Claude is told to use only those details and not to invent facts about the person or company. A
+          tailored pitch is kept with the lead, so it is only written once unless you ask again.
+        </p>
+      </div>
+    </Modal>
+  );
+}
+
 /* ---------- Google Sheets connection --------------------------------------------------- */
 
 const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 28);
@@ -732,6 +824,7 @@ function HelpModal() {
           <li><b>Export &gt; CRM sheet layout</b> gives the list in the same columns as the team's Google Sheet, with Status / comment, Next Call and the dates of the last five calls in Call 1 to Call 5. &quot;Copy&quot; puts it on the clipboard to paste straight into the sheet.</li>
           <li><b>Sort and narrow the list:</b> click a column header (Timezone, Industry, Country, Company, Job Title, Name, Status, Calls) to sort, and pick a country or industry above the list to work on that group only. The dialer calls the leads you see, in the order you see them. Callbacks and follow-ups that are due are still called first.</li>
           <li><b>Google Sheets</b> (Sheet button): connect the dialer to your Google Sheet once, then get leads from it and send results back into the same rows. It can also send each result by itself as you tap it.</li>
+          <li><b>Tailored pitch:</b> in the Pitch panel, Claude can rewrite your pitch for the lead you are calling. Without an API key use Copy prompt and Paste result with a Claude chat. With an API key (Claude setup) press Tailor with Claude, or let it happen by itself for every lead.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
@@ -753,5 +846,6 @@ export function Modals() {
   if (modal.type === 'callback') return <CallbackModal status={modal.status} keeps={modal.keeps} />;
   if (modal.type === 'settings') return <SettingsModal />;
   if (modal.type === 'sheets') return <SheetsModal />;
+  if (modal.type === 'claude') return <ClaudeModal />;
   return <HelpModal />;
 }

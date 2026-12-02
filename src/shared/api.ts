@@ -1,6 +1,7 @@
 import type { SheetSpec } from './exporter';
 import type { PitchData } from './pitch';
 import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
+import type { TailorModel, TailorRequest } from './tailor';
 import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
 
 export interface BootData {
@@ -75,6 +76,16 @@ export interface Api {
   sheetsSaveConfig(config: { url: string; tab: string; key?: string }): Promise<{ url: string; tab: string; hasKey: boolean }>;
   sheetsRead(): Promise<SheetRead>;
   sheetsWrite(updates: RowUpdate[]): Promise<SheetWriteResult>;
+  /** The Claude connection for tailoring pitches. The key itself is never sent back to the page. */
+  claudeGetConfig(): Promise<{ hasKey: boolean; model: TailorModel }>;
+  claudeSaveConfig(config: { key?: string; model?: string }): Promise<{ hasKey: boolean; model: TailorModel }>;
+  /** Ask Claude to adapt the pitch to one lead. */
+  claudeTailor(request: TailorRequest): Promise<string>;
+  /** The tailored pitch saved for a lead, if any. */
+  getTailored(leadId: string): Promise<{ text: string; at: number } | null>;
+  saveTailored(leadId: string, text: string): Promise<void>;
+  deleteTailored(leadId: string): Promise<void>;
+  readClipboard(): Promise<string>;
   getPitch(): Promise<PitchData>;
   savePitch(data: PitchData): Promise<void>;
   /** Read a pitch from a .txt, .md or .docx file. */

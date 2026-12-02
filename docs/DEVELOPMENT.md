@@ -82,4 +82,7 @@ added (`win.certificateFile` or Azure Trusted Signing in `electron-builder.yml`)
 - Sorting and country / industry selection (`src/shared/view.ts`). The engine asks the host for the calling order.
 - Google Sheets sync through an Apps Script web app (`src/shared/sheetsScript.ts`, `src/shared/sheetsync.ts`,
   `src/main/sheets.ts`). The tests run the real script against `tests/helpers/fakeSheet.ts`. Not yet run against Google.
+- Pitch tailoring with Claude (`src/shared/tailor.ts` builds the prompt, `src/main/claude.ts` calls the API through the
+  official SDK with the key kept in the main process). A clipboard route works without a key. Tested against a stand-in
+  server, not yet against the real API.
 - A call log export (one row per call) and the rep name on each call record.

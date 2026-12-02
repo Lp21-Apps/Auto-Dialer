@@ -7,7 +7,7 @@ import {
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
@@ -59,6 +59,11 @@ CREATE TABLE IF NOT EXISTS call_records (
 );
 CREATE INDEX IF NOT EXISTS records_list ON call_records(list_id, ended_at);
 CREATE INDEX IF NOT EXISTS records_lead ON call_records(lead_id);
+CREATE TABLE IF NOT EXISTS lead_pitch (
+  lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -162,7 +167,12 @@ export class Store {
         this.db.exec(`ALTER TABLE leads ADD COLUMN linkedin TEXT NOT NULL DEFAULT '';
                       ALTER TABLE leads ADD COLUMN prior_calls TEXT NOT NULL DEFAULT '[]';`);
       }
-      // Future schema changes: add "if (v < 5) { ... }" steps here.
+      if (v < 5) {
+        // 1.7: the pitch tailored for a lead.
+        this.db.exec(`CREATE TABLE IF NOT EXISTS lead_pitch (
+          lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE, text TEXT NOT NULL, created_at INTEGER NOT NULL);`);
+      }
+      // Future schema changes: add "if (v < 6) { ... }" steps here.
     }
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
@@ -320,6 +330,23 @@ export class Store {
 
   deleteRecordsForList(listId: string): void {
     this.db.prepare('DELETE FROM call_records WHERE list_id = ?').run(listId);
+  }
+
+  /* ---------- Tailored pitches ---------- */
+
+  getTailored(leadId: string): { text: string; at: number } | null {
+    const r = this.db.prepare('SELECT text, created_at FROM lead_pitch WHERE lead_id = ?').get(leadId) as { text: string; created_at: number } | undefined;
+    return r ? { text: r.text, at: r.created_at } : null;
+  }
+
+  saveTailored(leadId: string, text: string): void {
+    this.db
+      .prepare('INSERT INTO lead_pitch (lead_id, text, created_at) VALUES (?, ?, ?) ON CONFLICT(lead_id) DO UPDATE SET text = excluded.text, created_at = excluded.created_at')
+      .run(leadId, text, Date.now());
+  }
+
+  deleteTailored(leadId: string): void {
+    this.db.prepare('DELETE FROM lead_pitch WHERE lead_id = ?').run(leadId);
   }
 
   /* ---------- Backup ---------- */

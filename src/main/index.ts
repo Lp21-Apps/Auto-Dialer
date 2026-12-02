@@ -1,3 +1,4 @@
+import { clipboard } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,6 +13,8 @@ import { isValidDialUri } from '../shared/phone';
 import type { RowUpdate } from '../shared/sheetsync';
 import type { CallList, CallRecord, Lead, Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
+import { getClaudeConfig, saveClaudeConfig, tailorPitch } from './claude';
+import type { TailorRequest } from '../shared/tailor';
 import { getSheetsConfig, readSheet, saveSheetsConfig, writeSheet } from './sheets';
 import { buildXlsx, readXlsx } from './xlsx';
 
@@ -233,6 +236,13 @@ function registerIpc(): void {
   handle('sheetsSaveConfig', (c: { url: string; tab: string; key?: string }) => saveSheetsConfig(c));
   handle('sheetsRead', () => readSheet());
   handle('sheetsWrite', (updates: RowUpdate[]) => writeSheet(updates));
+  handle('claudeGetConfig', () => getClaudeConfig());
+  handle('claudeSaveConfig', (c: { key?: string; model?: string }) => saveClaudeConfig(c || {}));
+  handle('claudeTailor', (r: TailorRequest) => tailorPitch(r));
+  handle('getTailored', (id: string) => store.getTailored(String(id)));
+  handle('saveTailored', (id: string, text: string) => store.saveTailored(String(id), String(text).slice(0, 200_000)));
+  handle('deleteTailored', (id: string) => store.deleteTailored(String(id)));
+  handle('readClipboard', () => clipboard.readText());
   handle('getPitch', (): PitchData => normalizePitch(store.getJson('pitch')));
   handle('savePitch', (data: PitchData) => store.setJson('pitch', normalizePitch(data)));
   handle('importPitchFile', async (): Promise<ImportedText | null> => {

@@ -9,6 +9,8 @@ import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
+import { normalizePitch, type PitchData } from '../../shared/pitch';
+import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead, type TailorModel } from '../../shared/tailor';
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
 import { applyUpdates, planPush } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
@@ -23,6 +25,7 @@ export type ModalState =
   | { type: 'callback'; status: StatusKey; /** The lead stays this (Pitched) and only gets a new follow-up time. */ keeps?: StatusKey }
   | { type: 'settings' }
   | { type: 'sheets' }
+  | { type: 'claude' }
   | { type: 'help' }
   | null;
 
@@ -60,6 +63,12 @@ interface AppState {
   update: UpdateStatus;
   /** The Google Sheets connection. */
   sheet: { url: string; tab: string; hasKey: boolean; busy: boolean };
+  /** The rep's pitch scripts. Null until loaded. */
+  pitch: PitchData | null;
+  /** The Claude connection for tailoring. */
+  claude: { hasKey: boolean; model: TailorModel };
+  /** Tailored pitches by lead id, as far as they have been loaded. `text: ''` means none is saved. */
+  tailored: Record<string, { text: string; busy: boolean }>;
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
@@ -82,6 +91,9 @@ export const useApp = create<AppState>(() => ({
   view: DEFAULT_VIEW,
   update: { state: 'idle' },
   sheet: { url: '', tab: '', hasKey: false, busy: false },
+  pitch: null,
+  claude: { hasKey: false, model: DEFAULT_TAILOR_MODEL },
+  tailored: {},
   focus: null,
   taggedTick: 0,
 }));
@@ -174,6 +186,7 @@ export const engine = new SessionEngine({
       lastCallInProgress = inCall;
       window.api.setCallInProgress(inCall);
     }
+    setTimeout(autoTailor, 0);
     set((s) => ({
       v: s.v + 1,
       lists: s.lists.map((l) => (l.id === engine.listId && l.leadCount !== engine.leads.length ? { ...l, leadCount: engine.leads.length } : l)),
@@ -200,6 +213,8 @@ export async function init(): Promise<void> {
     const data = await window.api.loadList(boot.activeListId);
     engine.load(boot.activeListId, data.leads, data.records);
     window.api.setCallInProgress(false);
+    void window.api.getPitch().then((d) => set({ pitch: normalizePitch(d) })).catch(() => set({ pitch: normalizePitch(null) }));
+    void window.api.claudeGetConfig().then((c) => set({ claude: c })).catch(() => {});
     void window.api.sheetsGetConfig().then((c) => set((s) => ({ sheet: { ...s.sheet, ...c } }))).catch(() => {});
     window.api.onUpdateStatus((update) => {
       set({ update });
@@ -311,6 +326,143 @@ export async function copyNumber(): Promise<void> {
     toast('Number copied.');
   } catch {
     toast('Could not copy the number.');
+  }
+}
+
+/* ---------- Pitch scripts and tailoring with Claude --------------------------------------- */
+
+let pitchTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Change the pitch scripts. Saved a moment after the last keystroke, or at once when `now` is set. */
+export function setPitch(next: PitchData, now = false): void {
+  set({ pitch: next });
+  if (pitchTimer) clearTimeout(pitchTimer);
+  const save = () => {
+    pitchTimer = null;
+    void window.api.savePitch(next).catch(() => toast('Could not save the pitch.', 5000));
+  };
+  if (now) save();
+  else pitchTimer = setTimeout(save, 600);
+}
+
+const activePitchText = () => {
+  const p = get().pitch;
+  return p?.scripts.find((s) => s.id === p.activeId)?.text || '';
+};
+const setTailored = (id: string, patch: Partial<{ text: string; busy: boolean }>) =>
+  set((s) => ({ tailored: { ...s.tailored, [id]: { ...(s.tailored[id] || { text: '', busy: false }), ...patch } } }));
+
+/** Load the tailored pitch saved for a lead, once. */
+export async function loadTailored(id: string): Promise<string> {
+  const known = get().tailored[id];
+  if (known) return known.text;
+  setTailored(id, {});
+  try {
+    const t = await window.api.getTailored(id);
+    setTailored(id, { text: t?.text || '' });
+    return t?.text || '';
+  } catch {
+    return '';
+  }
+}
+
+const tailorRequest = (id: string) => {
+  const lead = engine.leads.find((l) => l.id === id);
+  if (!lead) return null;
+  const s = get().settings;
+  return { pitch: activePitchText(), rules: s.tailorRules, repName: s.repName, lead: tailorLead(lead) };
+};
+
+/** With an API key: ask Claude to adapt the pitch to this lead, and keep the result for the lead. */
+export async function tailorWithClaude(id: string, quiet = false): Promise<void> {
+  if (get().tailored[id]?.busy) return;
+  if (!get().claude.hasKey) {
+    if (!quiet) openModal({ type: 'claude' });
+    return;
+  }
+  const req = tailorRequest(id);
+  if (!req) return;
+  if (!req.pitch.trim()) {
+    if (!quiet) toast('Write your pitch first: there is nothing to tailor yet.', 5000);
+    return;
+  }
+  setTailored(id, { busy: true });
+  try {
+    const text = await window.api.claudeTailor(req);
+    await window.api.saveTailored(id, text);
+    setTailored(id, { text, busy: false });
+    if (!quiet) toast(`Pitch tailored for ${leadName(id)}.`);
+  } catch (e) {
+    setTailored(id, { busy: false });
+    // In the background, say it once rather than for every lead.
+    if (!quiet || !autoTailorFailed) toast(errText(e), 8000);
+    if (quiet) autoTailorFailed = true;
+  }
+}
+
+/** Without an API key, step 1: put a ready-made prompt on the clipboard to paste into a Claude chat. */
+export async function copyTailorPrompt(id: string): Promise<void> {
+  const req = tailorRequest(id);
+  if (!req) return;
+  if (!req.pitch.trim()) return toast('Write your pitch first: there is nothing to tailor yet.', 5000);
+  try {
+    lastCopiedPrompt = tailorClipboardPrompt(req);
+    await navigator.clipboard.writeText(lastCopiedPrompt);
+    toast('Prompt copied. Paste it into Claude, copy the answer, then press "Paste result" here.', 8000);
+  } catch {
+    toast('Could not copy the prompt.', 5000);
+  }
+}
+
+/** Without an API key, step 2: take the answer from the clipboard and keep it as this lead's tailored pitch. */
+export async function pasteTailored(id: string): Promise<void> {
+  let text = '';
+  try {
+    text = cleanTailored(await window.api.readClipboard());
+  } catch {
+    /* handled below */
+  }
+  if (!text) return toast('The clipboard is empty. Copy Claude\'s answer first.', 5000);
+  if (lastCopiedPrompt && text === cleanTailored(lastCopiedPrompt)) {
+    return toast('The clipboard still holds the prompt. Copy Claude\'s answer, then press "Paste result" again.', 7000);
+  }
+  await saved(window.api.saveTailored(id, text));
+  setTailored(id, { text });
+  toast(`Tailored pitch saved for ${leadName(id)}.`);
+}
+
+export async function clearTailored(id: string): Promise<void> {
+  await saved(window.api.deleteTailored(id));
+  setTailored(id, { text: '' });
+}
+
+export async function saveClaudeConfig(config: { key?: string; model?: string }): Promise<boolean> {
+  try {
+    set({ claude: await window.api.claudeSaveConfig(config) });
+    autoTailorFailed = false;
+    return true;
+  } catch (e) {
+    toast(errText(e), 7000);
+    return false;
+  }
+}
+
+let lastCopiedPrompt = '';
+let autoTailorFailed = false;
+let lastAutoFor = '';
+
+/** Automatic tailoring: prepare the pitch for the lead on the call and for the one after, so there is no waiting. */
+function autoTailor(): void {
+  const s = get();
+  if (!s.settings.tailorAuto || !s.claude.hasKey || !activePitchText().trim()) return;
+  const ids = [engine.current?.id, engine.pickNext(engine.current?.id)?.id].filter(Boolean) as string[];
+  const key = ids.join(',');
+  if (!key || key === lastAutoFor) return;
+  lastAutoFor = key;
+  for (const id of ids) {
+    void loadTailored(id).then((text) => {
+      if (!text) void tailorWithClaude(id, true);
+    });
   }
 }
 

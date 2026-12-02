@@ -99,6 +99,21 @@ Shortcuts only work while the app window is in front.
   call count and history are not touched. Empty cells in the import never erase what is already there.
 - An exported file can be imported again later. Statuses, call counts and notes come back with it.
 
+## A pitch tailored to each lead
+
+In the **Pitch** panel, Claude can rewrite your pitch for the person you are about to call, using their industry,
+company, job title, country and your notes. Your own script is never changed, and a tailored pitch is kept with the lead.
+
+- **Without an API key:** press **Copy prompt**, paste it into a Claude chat (claude.ai), copy the answer, then press
+  **Paste result**. Nothing to set up.
+- **With an API key:** open **Claude setup**, paste a key from the Claude Console (platform.claude.com, billed by use,
+  separate from a Claude chat plan), and press **Tailor with Claude**. Tick **Automatic** to have it done for every lead
+  as it comes up, with the next lead's pitch prepared in advance.
+
+In **Claude setup** you can also write standing instructions (tone, what never to change, the language) and choose the
+model. What is sent: your pitch, your instructions, and the lead's name, job title, company, industry, country and
+notes. Phone numbers and email addresses are not sent.
+
 ## Google Sheets
 
 The dialer can read leads from your Google Sheet and write results back into the same rows. Set it up once with

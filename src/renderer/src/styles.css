@@ -316,3 +316,12 @@ th.sortable .arrow{font-size:10px}
   table.leads td.st,table.leads th.st,table.leads td.calls,table.leads th.calls{position:static;box-shadow:none}
   table.leads td.act{box-shadow:-6px 0 6px -6px rgba(0,0,0,.18)}
 }
+/* ---------- Tailored pitch ---------- */
+.tailorBar{padding:8px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.tailorFor{display:flex;align-items:center;gap:10px;font-size:13px;flex-wrap:wrap}
+.tailorBtns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tailorBtns button{padding:4px 9px;font-size:12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:3px 10px;font-size:12px;background:var(--panel)}
+.seg button.on{background:var(--accent);color:var(--accent-ink)}
+.pitchRead.tailored{background:linear-gradient(var(--accent-soft),var(--accent-soft)) top/100% 3px no-repeat}

@@ -112,3 +112,31 @@ describe('database upgrade from 1.1 and 1.2', () => {
     store.close();
   });
 });
+
+describe('tailored pitches', () => {
+  it('are kept per lead, replaced when written again, and go away with the lead', () => {
+    const store = new Store(tmpDb());
+    const listId = store.getActiveListId();
+    const a = makeLead({ name: 'A', mobile: '+359884127730' }, listId, 1);
+    const b = makeLead({ name: 'B', mobile: '+359884127731' }, listId, 2);
+    store.saveLeads([a, b]);
+    expect(store.getTailored(a.id)).toBeNull();
+    store.saveTailored(a.id, 'Hi A, first version');
+    store.saveTailored(a.id, 'Hi A, second version');
+    store.saveTailored(b.id, 'Hi B');
+    expect(store.getTailored(a.id)?.text).toBe('Hi A, second version');
+    store.deleteTailored(b.id);
+    expect(store.getTailored(b.id)).toBeNull();
+    store.deleteLeads([a.id]);
+    expect(store.getTailored(a.id)).toBeNull();
+    store.close();
+  });
+  it('are added by the upgrade from an older database', () => {
+    const file = tmpDb();
+    createV1(file);
+    const store = new Store(file);
+    store.saveTailored('a', 'Hi Elena');
+    expect(store.getTailored('a')?.text).toBe('Hi Elena');
+    store.close();
+  });
+});

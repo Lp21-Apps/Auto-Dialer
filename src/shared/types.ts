@@ -117,6 +117,10 @@ export interface Settings {
   skipWeekends: boolean;
   /** Send each result to the Google Sheet right after it is tapped. */
   sheetAutoSend: boolean;
+  /** The rep's standing instructions for tailoring a pitch with Claude. */
+  tailorRules: string;
+  /** Tailor the pitch by itself for each lead as it comes up (needs an API key). */
+  tailorAuto: boolean;
   /** The pitch script panel is showing. */
   pitchOpen: boolean;
   /** Text size in the pitch panel, in pixels. */
@@ -142,6 +146,8 @@ export const DEFAULT_SETTINGS: Settings = {
   callTo: '17:00',
   skipWeekends: true,
   sheetAutoSend: false,
+  tailorRules: '',
+  tailorAuto: false,
   pitchOpen: false,
   pitchFontSize: 15,
 };
@@ -172,6 +178,8 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     callTo: parseTime(s.callTo) || DEFAULT_SETTINGS.callTo,
     skipWeekends: !!s.skipWeekends,
     sheetAutoSend: !!s.sheetAutoSend,
+    tailorRules: String(s.tailorRules || '').slice(0, 4000),
+    tailorAuto: !!s.tailorAuto,
     pitchOpen: !!s.pitchOpen,
     pitchFontSize: clamp(s.pitchFontSize, 12, 28, 15),
   };
