@@ -345,7 +345,7 @@ function SettingsModal() {
         <label>Extra statuses</label>
         <label className="check">
           <input type="checkbox" data-testid="set-extra" checked={st.extraStatuses} onChange={(e) => up({ extraStatuses: e.target.checked })} /> Show
-          Callback, Not Interested and Wrong Number (keys 4, 5, 6)
+          Callback and Wrong Number (keys 5, 6)
         </label>
         <label htmlFor="s_delay">Pause before next dial</label>
         <div>
@@ -413,12 +413,12 @@ function HelpModal() {
           <li>Paste your lead list, or import an Excel or CSV file.</li>
           <li>Press <b>Start</b>. The first number opens in Linkus and dials.</li>
           <li>Have the call and type notes if needed.</li>
-          <li>Tap <b>No Answer</b>, <b>Pitched</b> or <b>Voicemail</b>. The status is saved and the next lead dials.</li>
+          <li>Tap <b>No Answer</b>, <b>Pitched</b>, <b>Voicemail</b> or <b>Not Interested</b>. The status is saved and the next lead dials.</li>
           <li><b>Pause</b> stops auto-dial at any time. <b>Export</b> saves the results as Excel or CSV.</li>
         </ol>
         <h4>Keyboard shortcuts</h4>
         <ul>
-          <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail (and <kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> for extra statuses)</li>
+          <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail, <kbd>4</kbd> Not Interested (and <kbd>5</kbd> <kbd>6</kbd> for extra statuses)</li>
           <li>While typing notes: <kbd>Alt</kbd>+number, or <kbd>Esc</kbd> to leave the notes box</li>
           <li><kbd>P</kbd> start, pause or resume. <kbd>S</kbd> skip. <kbd>R</kbd> redial. <kbd>U</kbd> undo the last status.</li>
           <li>Shortcuts only work while this window is in front.</li>
@@ -426,6 +426,8 @@ function HelpModal() {
         <h4>Good to know</h4>
         <ul>
           <li>Numbers are cleaned automatically: spaces, dashes and brackets are removed, 00 becomes +, and the country's dialing code is added when it is missing.</li>
+          <li><b>Not Interested</b> takes the lead out of the list. It stays in your exports, and you can see it again with the status filter &quot;Not Interested (removed)&quot;. To bring it back, press Edit there and set the status to Queued.</li>
+          <li>Notes: type in the notes box during a call. They are saved with the status you tap, or right away with <b>Save note</b>. The <b>Note</b> button on a row adds a note to any lead.</li>
           <li>No Answer leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>

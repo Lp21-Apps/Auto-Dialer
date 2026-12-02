@@ -462,3 +462,32 @@ describe('lists and recovery', () => {
     expect(r.engine.leads.map((l) => l.number)).toEqual(['+38970123456', '+38970123457']);
   });
 });
+
+describe('notes and removal', () => {
+  it('adds a note without tagging, and clears the notes box for the current lead', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.setNotes('first');
+    expect(e.addNote(e.current!.id, e.state.notes)).toBe(true);
+    expect(e.state.notes).toBe('');
+    expect(e.addNote(byName(e, 'Marko').id, '  later  ')).toBe(true);
+    expect(e.addNote(byName(e, 'Marko').id, '   ')).toBe(false);
+    e.setNotes('second');
+    e.tag('Pitched');
+    expect(byName(e, 'Elena').notes).toBe('first | second');
+    expect(byName(e, 'Marko')).toMatchObject({ notes: 'later', status: 'Calling' });
+    expect(r.db.get(byName(e, 'Elena').id)?.notes).toBe('first | second');
+  });
+  it('Not Interested finishes the lead and is never picked again', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.tag('Not Interested');
+    expect(r.toasts.at(-2) ?? r.toasts.at(-1)).toContain('removed from the list');
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Not Interested', pendingRetry: false });
+    e.tag('Pitched');
+    expect(e.pickNext()).toBeNull();
+    expect(e.requeueNoAnswer()).toBe(0);
+  });
+});

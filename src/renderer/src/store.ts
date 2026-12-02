@@ -376,6 +376,18 @@ export function loadSample(): void {
   toast('Sample leads added and Test mode turned on, so nothing really dials. Turn it off in Settings.', 6000);
 }
 
+/** Save what is in the notes box to the current lead now, without tagging a status. */
+export function saveCallNote(): void {
+  const l = engine.current;
+  if (l && engine.addNote(l.id, engine.state.notes)) toast('Note saved for ' + leadName(l.id) + '.');
+}
+
+/** Add a note to any lead from its row. */
+export async function addNoteTo(id: string): Promise<void> {
+  const text = await promptBox('Add a note', `Note for ${leadName(id)}:`, '', 'Save note');
+  if (text && engine.addNote(id, text)) toast('Note saved for ' + leadName(id) + '.');
+}
+
 export function saveLead(id: string, edit: LeadEdit): void {
   engine.updateLead(id, edit);
 }

@@ -213,3 +213,9 @@ th,td{padding:8px 8px}
 td.act button{padding:4px 7px}
 .pill.call{background:var(--accent);color:var(--accent-ink)}
 @media (prefers-color-scheme: dark){.sbtn kbd{background:transparent}}
+.statusBtns.two{grid-template-columns:repeat(2,1fr)}
+.statusBtns.two .sbtn.extra{padding:14px 8px;font-size:15px}
+.counters{grid-template-columns:repeat(auto-fit,minmax(72px,1fr))}
+.notesHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.notesCard .notesHead label{margin:0}
+.notesHead button{padding:4px 10px}

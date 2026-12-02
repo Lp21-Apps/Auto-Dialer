@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtDur, ordinal } from '../../../shared/format';
 import { listStats, sessionRate } from '../../../shared/stats';
-import { activeStatuses, EXTRA_STATUSES, isDone, statusToken } from '../../../shared/statuses';
-import { copyNumber, engine, exportList, redial, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { activeStatuses, isDone, statusToken } from '../../../shared/statuses';
+import { copyNumber, engine, exportList, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -115,12 +115,23 @@ function NotesCard() {
   }, [taggedTick]);
   return (
     <div className="card notesCard">
-      <label htmlFor="notes">Notes for this call</label>
+      <div className="notesHead">
+        <label htmlFor="notes">Notes from the conversation</label>
+        <button
+          className="small"
+          data-testid="save-note"
+          title="Save this note to the lead now, without choosing a status"
+          disabled={!engine.current || !engine.state.notes.trim()}
+          onClick={saveCallNote}
+        >
+          Save note
+        </button>
+      </div>
       <textarea
         id="notes"
         ref={ref}
         data-testid="notes"
-        placeholder="Optional. Saved with the status you tap."
+        placeholder="Optional. Saved with the status you tap, or press Save note."
         value={engine.state.notes}
         onChange={(e) => engine.setNotes(e.target.value)}
       />
@@ -134,9 +145,10 @@ function NotesCard() {
 function StatusButtons() {
   const extra = useApp((s) => s.settings.extraStatuses);
   const canTag = engine.callInProgress;
+  const list = activeStatuses(extra);
   return (
-    <div className="statusBtns" data-testid="status-buttons">
-      {activeStatuses(extra).map((s) => (
+    <div className={'statusBtns' + (list.length % 3 ? ' two' : '')} data-testid="status-buttons">
+      {list.map((s) => (
         <button
           key={s.key}
           className={`sbtn ${s.colorToken}${s.core ? '' : ' extra'}`}
@@ -178,11 +190,8 @@ function Stats() {
   const rate = sessionRate(engine.state.sessionStartedAt, engine.state.sessionCalls, Date.now());
   const counters: [string, number, string][] = [
     ['Calls made', s.calls, ''],
-    ['Pitched', s.byStatus['Pitched'] || 0, statusToken('Pitched')],
-    ['Voicemail', s.byStatus['Voicemail'] || 0, statusToken('Voicemail')],
-    ['No Answer', s.byStatus['No Answer'] || 0, statusToken('No Answer')],
+    ...activeStatuses(extra).map((x): [string, number, string] => [x.key, s.byStatus[x.key] || 0, statusToken(x.key)]),
   ];
-  if (extra) for (const x of EXTRA_STATUSES) counters.push([x.key, s.byStatus[x.key] || 0, x.colorToken]);
   return (
     <div className="card stats" data-testid="stats">
       <div className="counters">

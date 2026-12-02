@@ -25,15 +25,16 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
    an `.xlsx` or `.csv` file. Check that the columns are matched correctly (a Mobile column is required), then **Import**.
 2. Press **Start** (or `P`). The first number opens in Linkus and dials.
 3. Have the call. Type notes if you need to.
-4. Tap the result: **No Answer** (`1`), **Pitched** (`2`) or **Voicemail** (`3`). It is saved and the next lead dials.
+4. Tap the result: **No Answer** (`1`), **Pitched** (`2`), **Voicemail** (`3`) or **Not Interested** (`4`). It is saved
+   and the next lead dials.
 5. When you are done, press **Export** to save the results as Excel or CSV.
 
 ### Keyboard shortcuts
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` | No Answer, Pitched, Voicemail |
-| `4` `5` `6` | Callback, Not Interested, Wrong Number (turn on Extra statuses in Settings) |
+| `1` `2` `3` `4` | No Answer, Pitched, Voicemail, Not Interested |
+| `5` `6` | Callback, Wrong Number (turn on Extra statuses in Settings) |
 | `Alt` + number | The same, while you are typing in the notes box |
 | `Esc` | Leave the notes box, or close a dialog |
 | `P` | Start, Pause, Resume |
@@ -47,6 +48,11 @@ Shortcuts only work while the app window is in front.
 
 - **No Answer leads come back.** They move to the end of the list and are called again, up to 2 calls per lead
   (change this in Settings).
+- **Not Interested removes the lead from the list.** It is not called again and no longer shows in the list, but it
+  stays in your exports. To see removed leads, pick **Not Interested (removed)** in the status filter. To bring one
+  back, press **Edit** there and set its status to Queued.
+- **Notes**: type in the notes box during the call. They are saved with the status you tap, or right away with
+  **Save note**. The **Note** button on any row adds a note to that lead at any time.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang
   that up, tag the call again, then press Resume.

@@ -9,6 +9,8 @@ export interface StatusDef {
   core: boolean;
   /** A retryable status puts the lead back at the end of the list until max attempts. */
   retryable?: boolean;
+  /** Tagging this status takes the lead out of the dialer list. It is kept for exports and can be restored. */
+  removes?: boolean;
 }
 
 // Statuses are configuration, not code paths.
@@ -17,8 +19,8 @@ export const STATUSES: StatusDef[] = [
   { key: 'No Answer', hotkey: '1', colorToken: 'na', core: true, retryable: true },
   { key: 'Pitched', hotkey: '2', colorToken: 'pi', core: true },
   { key: 'Voicemail', hotkey: '3', colorToken: 'vm', core: true },
-  { key: 'Callback', hotkey: '4', colorToken: 'cb', core: false },
-  { key: 'Not Interested', hotkey: '5', colorToken: 'ni', core: false },
+  { key: 'Not Interested', hotkey: '4', colorToken: 'ni', core: true, removes: true },
+  { key: 'Callback', hotkey: '5', colorToken: 'cb', core: false },
   { key: 'Wrong Number', hotkey: '6', colorToken: 'wn', core: false },
 ];
 
@@ -46,6 +48,9 @@ export function parseStatus(text: unknown): StatusKey | null {
   const s = STATUSES.find((x) => x.key.toLowerCase() === t);
   return s ? s.key : null;
 }
+
+/** Taken out of the dialer list (Not Interested). Still stored and exported. */
+export const isRemoved = (l: Lead): boolean => !!statusDef(l.status)?.removes;
 
 /** Still to be called. */
 export const isOpen = (l: Lead): boolean => l.status === 'Queued' || l.pendingRetry;

@@ -238,11 +238,11 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   await expect(rows(page)).toHaveCount(5);
   await form.getByPlaceholder('Mobile').fill('');
 
-  // Key 5 = Not Interested
+  // Key 5 = Callback (an extra status)
   await rows(page).nth(4).getByTestId('row-call').click();
   await key(page, '5');
-  await expect(rows(page).nth(4).getByTestId('lead-status')).toHaveText('Not Interested');
-  await expect(page.getByTestId('counter-not-interested').locator('b')).toHaveText('1');
+  await expect(rows(page).nth(4).getByTestId('lead-status')).toHaveText('Callback');
+  await expect(page.getByTestId('counter-callback').locator('b')).toHaveText('1');
 
   // Edit by double-click: the number preview updates as you type.
   await rows(page).nth(1).locator('.nm').dblclick();
@@ -256,7 +256,7 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   await page.getByTestId('search').fill('adria');
   expect(await rowNames(page)).toEqual(['Ana Kovač']);
   await page.getByTestId('search').fill('');
-  await page.getByTestId('filter').selectOption('Not Interested');
+  await page.getByTestId('filter').selectOption('Callback');
   expect(await rowNames(page)).toEqual(['Late Lead']);
   await page.getByTestId('filter').selectOption('open');
   await expect(rows(page)).toHaveCount(4);
@@ -272,4 +272,61 @@ test('only phone links can be handed to Windows', async () => {
   expect(await a.dialed()).toEqual(['sip:+359884127730']);
   // The page has no Node.js access.
   expect(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined');
+});
+
+test('Not Interested removes the lead from the dialer list but keeps it for export', async () => {
+  const { page } = a;
+  await pasteList(page);
+  await expect(page.getByTestId('status-buttons').locator('button')).toHaveCount(4);
+  await key(page, 'p');
+  await expect(currentName(page)).toHaveText('Elena Petrova');
+  await key(page, '4'); // Not Interested
+  await expect(toastText(page)).toContainText('Elena Petrova: Not Interested (removed from the list)');
+  await expect(currentName(page)).toHaveText('Marko Jovanovski'); // auto-next carries on
+  expect(await rowNames(page)).toEqual(['Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
+  await expect(page.getByTestId('list-count')).toHaveText('3 leads, 1 removed');
+  await expect(page.getByTestId('counter-not-interested').locator('b')).toHaveText('1');
+  await expect(page.getByTestId('progress-text')).toHaveText('1 of 4 leads done (25%)');
+  await page.getByTestId('btn-stop').click();
+  await page.getByTestId('status-pi').click();
+
+  // Still there under its own filter, without a Call button. Edit can bring it back.
+  await page.getByTestId('filter').selectOption('Not Interested');
+  expect(await rowNames(page)).toEqual(['Elena Petrova']);
+  await expect(rows(page).nth(0).getByTestId('row-call')).toHaveCount(0);
+  await rows(page).nth(0).getByTestId('row-edit').click();
+  await page.getByTestId('edit-status').selectOption('Queued');
+  await page.getByTestId('edit-save').click();
+  await page.getByTestId('filter').selectOption('all');
+  expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
+
+  // Undo also brings a removed lead back.
+  await rows(page).nth(2).getByTestId('row-call').click();
+  await key(page, '4');
+  expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Stefan Nikolić']);
+  await key(page, 'u');
+  await expect(currentName(page)).toHaveText('Ana Kovač');
+  expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
+});
+
+test('notes: save during a call without tagging, and add a note from any row', async () => {
+  const { page } = a;
+  await pasteList(page);
+  await expect(page.getByTestId('save-note')).toBeDisabled();
+  await key(page, 'p');
+  await page.getByTestId('notes').fill('Asked for the price list');
+  await page.getByTestId('save-note').click();
+  await expect(page.getByTestId('notes')).toHaveValue('');
+  await expect(rows(page).nth(0).locator('td.notes')).toHaveText('Asked for the price list');
+  await expect(currentName(page)).toHaveText('Elena Petrova'); // still on the same call
+  await page.getByTestId('notes').fill('Decision in January');
+  await page.keyboard.press('Alt+2');
+  await expect(rows(page).nth(0).locator('td.notes')).toHaveText('Asked for the price list | Decision in January');
+
+  // A note for a lead that is not being called.
+  await rows(page).nth(3).getByTestId('row-note').click();
+  await page.getByTestId('ask-input').fill('Only reachable after 3 pm');
+  await page.getByTestId('ask-ok').click();
+  await expect(rows(page).nth(3).locator('td.notes')).toHaveText('Only reachable after 3 pm');
+  await expect(rows(page).nth(3).getByTestId('lead-status')).toHaveText('Queued');
 });

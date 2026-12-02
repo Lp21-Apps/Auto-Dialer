@@ -1,10 +1,11 @@
 import { memo, useEffect, useMemo, useRef, type FormEvent } from 'react';
 import { COUNTRY_NAMES, normKey } from '../../../shared/countries';
-import { activeStatuses, isDone, isOpen, statusLabel, statusToken } from '../../../shared/statuses';
+import { activeStatuses, isDone, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
 import type { Lead } from '../../../shared/types';
-import { addLead, callLead, engine, importFile, loadSample, openModal, useApp } from '../store';
+import { addLead, addNoteTo, callLead, engine, importFile, loadSample, openModal, useApp } from '../store';
 
 const Row = memo(function Row({ lead, index, current, countdown }: { lead: Lead; index: number; current: boolean; countdown: boolean }) {
+  const removed = isRemoved(lead);
   const upNext = current && countdown;
   return (
     <tr
@@ -35,7 +36,8 @@ const Row = memo(function Row({ lead, index, current, countdown }: { lead: Lead;
         <div title={lead.notes}>{lead.notes}</div>
       </td>
       <td className="act">
-        <button data-testid="row-call" title="Call this lead now" onClick={() => void callLead(lead.id)}>Call</button>{' '}
+        {!removed && <button data-testid="row-call" title="Call this lead now" onClick={() => void callLead(lead.id)}>Call</button>}{' '}
+        <button className="ghost" data-testid="row-note" title="Add a note to this lead" onClick={() => void addNoteTo(lead.id)}>Note</button>{' '}
         <button className="ghost" data-testid="row-edit" title="Edit" onClick={() => openModal({ type: 'edit', leadId: lead.id })}>Edit</button>
       </td>
     </tr>
@@ -77,11 +79,12 @@ export function ListPanel() {
 
   const { leads, state } = engine;
   const list = lists.find((l) => l.id === activeListId);
+  const removedCount = useMemo(() => leads.filter(isRemoved).length, [leads]);
 
   const filterOptions = useMemo<[string, string][]>(
     () => [
       ['all', 'All statuses'], ['open', 'To call'], ['done', 'Done'], ['Queued', 'Queued'], ['retry', 'Retry queued'],
-      ...activeStatuses(extra).map((s) => [s.key, s.key] as [string, string]),
+      ...activeStatuses(extra).map((s) => [s.key, s.removes ? `${s.key} (removed)` : s.key] as [string, string]),
     ],
     [extra],
   );
@@ -91,7 +94,11 @@ export function ListPanel() {
     const q = normKey(search);
     const qDigits = search.replace(/\D/g, '');
     const out: { lead: Lead; index: number }[] = [];
-    leads.forEach((l, index) => {
+    let index = -1;
+    leads.forEach((l) => {
+      // Not Interested leads are out of the dialer list. They only show under their own filter.
+      if (isRemoved(l) && l.status !== f) return;
+      index++;
       if (f === 'open' && !isOpen(l)) return;
       if (f === 'done' && !isDone(l)) return;
       if (f === 'retry' && !l.pendingRetry) return;
@@ -119,7 +126,10 @@ export function ListPanel() {
       <div className="listHead">
         <h2 data-testid="list-title">
           {list?.name || 'Call list'}
-          <span className="count">{leads.length} lead{leads.length === 1 ? '' : 's'}</span>
+          <span className="count" data-testid="list-count">
+            {leads.length - removedCount} lead{leads.length - removedCount === 1 ? '' : 's'}
+            {removedCount > 0 && `, ${removedCount} removed`}
+          </span>
         </h2>
         <input
           type="search"
@@ -162,7 +172,7 @@ export function ListPanel() {
             </div>
           </div>
         )}
-        {leads.length > 0 && !visible.length && <div className="empty">No leads match this filter.</div>}
+        {leads.length > 0 && !visible.length && <div className="empty">No leads to show here.</div>}
       </div>
       <datalist id="countryList">
         {COUNTRY_NAMES.map((c) => (

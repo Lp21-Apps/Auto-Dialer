@@ -416,7 +416,7 @@ export class SessionEngine {
     this.host.saveLeads([tagged]);
     this.host.addRecord(record);
     this.host.tagged?.();
-    this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : ''}`);
+    this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : def.removes ? ' (removed from the list)' : ''}`);
     if (this.state.running && !this.state.paused) this.goNext(tagged.id);
     else this.host.changed();
   }
@@ -496,6 +496,18 @@ export class SessionEngine {
     })!;
     this.host.saveLeads([next]);
     this.host.changed();
+  }
+
+  /** Add a note to a lead at any time, without tagging a status. */
+  addNote(id: string, text: string): boolean {
+    const l = this.leads.find((x) => x.id === id);
+    const note = text.trim();
+    if (!l || !note) return false;
+    const next = this.patch(id, { notes: l.notes ? l.notes + ' | ' + note : note })!;
+    if (id === this.state.currentLeadId) this.state.notes = '';
+    this.host.saveLeads([next]);
+    this.host.changed();
+    return true;
   }
 
   deleteLead(id: string): void {

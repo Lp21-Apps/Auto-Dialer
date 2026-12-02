@@ -68,4 +68,7 @@ added (`win.certificateFile` or Azure Trusted Signing in `electron-builder.yml`)
 - Switching lists, restoring or restarting for an update asks first when a call has no status yet.
 - Imports read `.xlsx` directly, and also read `Dialed Number`, `Last Called` and `Time on Calls (min)` from an export.
 - Digit shortcuts work by key position, so they also work on keyboard layouts where the top row needs Shift for digits.
+- Not Interested is shown by default (key 4) and removes the lead from the dialer list (`removes` flag on the status).
+  Callback and Wrong Number moved to keys 5 and 6.
+- Notes can be saved without tagging (Save note) and added to any lead from its row.
 - A call log export (one row per call) and the rep name on each call record.
