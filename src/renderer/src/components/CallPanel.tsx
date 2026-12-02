@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { fmtDur, ordinal } from '../../../shared/format';
 import { dialsWorkNumber } from '../../../shared/phone';
 import { listStats, sessionRate } from '../../../shared/stats';
-import { activeStatuses, isDone, statusToken } from '../../../shared/statuses';
+import { activeStatuses, isCallbackDue, isDone, statusToken } from '../../../shared/statuses';
 import { copyNumber, endCall, engine, exportList, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
@@ -29,7 +29,7 @@ function CurrentCard() {
 
   if (!l) {
     const next = engine.pickNext();
-    const done = leads.filter(isDone).length;
+    const done = leads.filter((x) => isDone(x)).length;
     if (!leads.length) {
       return (
         <div className="card current" data-testid="current-card" data-state="empty" aria-live="polite">
@@ -61,7 +61,7 @@ function CurrentCard() {
           <div className="muted">
             Next up: <b data-testid="next-up">{next.name || next.number}</b>
             {next.company ? ' at ' + next.company : ''}
-            {next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
+            {isCallbackDue(next) ? ' (callback due)' : next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
           </div>
           <div className="muted small" style={{ marginTop: 6 }}>
             {done} of {leads.length} done. Press <b>{state.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.
@@ -86,6 +86,7 @@ function CurrentCard() {
               <span className="pulse" />
               <b style={{ color: 'var(--call)' }}>Calling</b>{' '}
               <span className="attemptTag" data-testid="attempt">{ordinal((l.attempts || 0) + 1)} attempt</span>
+              {l.callbackAt != null && l.prevStatus === 'Callback' && <span className="tag cbTag" data-testid="cb-tag">Scheduled callback</span>}
             </span>
             <Timer since={state.callStartedAt} />
           </>

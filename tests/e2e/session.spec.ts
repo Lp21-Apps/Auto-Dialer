@@ -71,6 +71,7 @@ test('full session with keys only: auto-next, retry at the end, undo, list compl
 
   // Ana: Callback, from the numpad (numpad digits count too)
   await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '5', code: 'Numpad5', bubbles: true })));
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Stefan Nikolić');
   await key(page, '2'); // Stefan: Pitched, then the retry comes up
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
@@ -173,6 +174,7 @@ test('redial sends the number again; Stop keeps the call taggable', async () => 
   await expect(page.getByTestId('btn-start')).toHaveText('Start');
   await expect(currentName(page)).toHaveText('Elena Petrova');
   await page.getByTestId('status-cb').click();
+  await page.getByTestId('cb-none').click();
   await expect(card()).toHaveAttribute('data-state', 'ready');
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Callback');
   expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.elena]);
@@ -245,6 +247,7 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   // Key 5 = Callback: marked and kept in the list
   await rows(page).nth(4).getByTestId('row-call').click();
   await key(page, '5');
+  await page.getByTestId('cb-none').click();
   await expect(rows(page).nth(4).getByTestId('lead-status')).toHaveText('Callback');
   await expect(page.getByTestId('counter-callback').locator('b')).toHaveText('1');
 
@@ -441,6 +444,7 @@ test('Voicemail is called again; Callback is marked and kept without more calls'
   await key(page, '3'); // Elena: Voicemail, goes to the end for another call
   await expect(toastText(page)).toContainText('Elena Petrova: Voicemail (will retry at the end)');
   await key(page, '5'); // Marko: Callback
+  await page.getByTestId('cb-none').click();
   await key(page, '2'); // Ana: Pitched
   await key(page, '2'); // Stefan: Pitched, then Elena comes up again
   await expect(currentName(page)).toHaveText('Elena Petrova');
@@ -493,6 +497,7 @@ test('importing again updates the details of leads already in the list and keeps
   await page.keyboard.press('Alt+1'); // Elena: No Answer, moves to the end
   await page.getByTestId('btn-stop').click();
   await page.getByTestId('status-cb').click(); // Ivan: Callback
+  await page.getByTestId('cb-none').click();
 
   await pasteList(page, head + '+2\tFreight\tBulgaria\tBalkan Freight Group\tHead of Procurement\tElena Petrova\t0884127730\t02 555 0100\telena@example.com\n0\tRetail\tBulgaria\tShop Ltd\tOwner\tIvan Ivanov\t0884127731\t\t\n0\tIT\tBulgaria\tNew Co\tCEO\tNew Person\t0884 999 000\t\t');
   await expect(toastText(page)).toContainText('Added 1 lead, updated 1 already in the list, 1 already up to date.');
@@ -519,4 +524,60 @@ test('importing again updates the details of leads already in the list and keeps
   await expect(page.getByTestId('list-count')).toHaveText('3 leads');
   await rows(page).nth(1).getByTestId('row-call').click();
   expect((await a.dialed()).at(-1)).toBe('tel:+359884555777');
+});
+
+test('Callback asks when, shows the time, and the lead is dialed first once it is due', async () => {
+  const { page } = a;
+  await pasteList(page);
+  await key(page, 'p');
+  await key(page, '5'); // Callback: asks when
+  await expect(page.getByTestId('callback-modal')).toContainText('Call Elena Petrova back when?');
+  await page.keyboard.press('Escape'); // changed my mind: nothing is saved
+  await expect(currentName(page)).toHaveText('Elena Petrova');
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Calling');
+
+  await page.getByTestId('status-cb').click();
+  await page.getByTestId('cb-tomorrow').click();
+  await expect(page.getByTestId('cb-time')).toHaveValue('10:00');
+  await page.getByTestId('cb-save').click();
+  await expect(toastText(page)).toContainText('Elena Petrova: Callback (call back 20');
+  await expect(currentName(page)).toHaveText('Marko Jovanovski'); // auto-next carries on
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText(/^Callback 20\d\d-\d\d-\d\d 10:00$/);
+  await expect(page.getByTestId('due-chip')).toHaveCount(0);
+
+  // Marko asks to be called back "a minute ago", so his callback is due at once.
+  await key(page, 'p'); // pause first, so the next dial does not start when the result is saved
+  await key(page, '5');
+  const past = await page.evaluate(() => {
+    const d = new Date(Date.now() - 60_000);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return { date: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, time: `${p(d.getHours())}:${p(d.getMinutes())}` };
+  });
+  await page.getByTestId('cb-date').fill(past.date);
+  await page.getByTestId('cb-time').fill(past.time);
+  await page.getByTestId('cb-save').click();
+  await expect(rows(page).nth(1).getByTestId('lead-status')).toHaveText('Callback due now');
+  await expect(page.getByTestId('due-chip')).toHaveText('1 callback due');
+  await page.getByTestId('due-chip').click();
+  expect(await rowNames(page)).toEqual(['Marko Jovanovski']);
+  await page.getByTestId('filter').selectOption('all');
+
+  // Resume: the due callback is dialed before the Queued leads.
+  await expect(page.getByTestId('next-up')).toHaveText('Marko Jovanovski');
+  await page.getByTestId('btn-start').click();
+  await expect(currentName(page)).toHaveText('Marko Jovanovski');
+  await expect(page.getByTestId('cb-tag')).toBeVisible();
+  await expect(page.getByTestId('attempt')).toHaveText('2nd attempt');
+  await key(page, '2'); // Pitched: the callback is done
+  await expect(currentName(page)).toHaveText('Ana Kovač');
+  await expect(rows(page).nth(1).getByTestId('lead-status')).toHaveText('Pitched');
+  await expect(page.getByTestId('due-chip')).toHaveCount(0);
+  expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.marko, NUMBERS.marko, NUMBERS.ana]);
+
+  // The agreed time can be changed in Edit.
+  await rows(page).nth(0).getByTestId('row-edit').click();
+  await expect(page.getByTestId('edit-cbtime')).toHaveValue('10:00');
+  await page.getByTestId('edit-cbtime').fill('15:30');
+  await page.getByTestId('edit-save').click();
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText('15:30');
 });

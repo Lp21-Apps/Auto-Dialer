@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { COUNTRY_NAMES, normKey } from '../../../shared/countries';
 import { dialsWorkNumber } from '../../../shared/phone';
-import { activeStatuses, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
+import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
 import type { Lead } from '../../../shared/types';
 import { addLead, addNoteTo, callLead, engine, importFile, loadSample, openModal, useApp } from '../store';
 
@@ -20,7 +20,8 @@ const C = ({ children, title }: { children: ReactNode; title?: string }) => (
   <div className="c" title={title}>{children}</div>
 );
 
-const Row = memo(function Row({ lead, index, current, countdown }: { lead: Lead; index: number; current: boolean; countdown: boolean }) {
+// `due` is passed in so a row redraws when its callback time comes, even though the lead itself did not change.
+const Row = memo(function Row({ lead, index, current, countdown, due }: { lead: Lead; index: number; current: boolean; countdown: boolean; due: boolean }) {
   const removed = isHidden(lead);
   const viaWork = dialsWorkNumber(lead);
   const upNext = current && countdown;
@@ -53,7 +54,7 @@ const Row = memo(function Row({ lead, index, current, countdown }: { lead: Lead;
       <td className="email" data-testid="lead-email"><C title={lead.email}>{lead.email}</C></td>
       <td className="notes"><C title={lead.notes}>{lead.notes}</C></td>
       <td className="st">
-        <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status))} data-testid="lead-status">
+        <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status)) + (due && !upNext ? ' due' : '')} data-testid="lead-status">
           {upNext ? 'Up next' : statusLabel(lead)}
         </span>
       </td>
@@ -109,11 +110,13 @@ export function ListPanel() {
   const heldCount = useMemo(() => leads.filter((l) => l.holdUntil != null && l.status !== 'Calling').length, [leads]);
   const removedCount = useMemo(() => leads.filter((l) => isRemoved(l) && l.holdUntil == null).length, [leads]);
   const listed = leads.length - removedCount - heldCount;
+  const dueCount = leads.filter((l) => isCallbackDue(l)).length;
 
   const filterOptions = useMemo<[string, string][]>(
     () => [
       ['all', 'All statuses'], ['open', 'To call'], ['done', 'Done'], ['Queued', 'Queued'], ['retry', 'Retry queued'],
       ['hold', 'On hold (2 weeks after 5 calls)'],
+      ['cbdue', 'Callbacks due now'],
       ...activeStatuses(extra).map((s) => [s.key, s.removes ? `${s.key} (removed)` : s.key] as [string, string]),
     ],
     [extra],
@@ -130,10 +133,11 @@ export function ListPanel() {
       const held = l.holdUntil != null && l.status !== 'Calling';
       if (f === 'hold' ? !held : held || (isRemoved(l) && l.status !== f)) return;
       index++;
+      if (f === 'cbdue' && !isCallbackDue(l)) return;
       if (f === 'open' && !isOpen(l)) return;
       if (f === 'done' && !isDone(l)) return;
       if (f === 'retry' && !l.pendingRetry) return;
-      if (!['all', 'open', 'done', 'retry', 'hold'].includes(f) && l.status !== f) return;
+      if (!['all', 'open', 'done', 'retry', 'hold', 'cbdue'].includes(f) && l.status !== f) return;
       if (q || qDigits) {
         const text = normKey([l.name, l.company, l.title, l.industry, l.country, l.timezone, l.mobileRaw, l.workRaw, l.email, l.number, l.notes].join(' '));
         const textHit = !!q && text.includes(q);
@@ -143,7 +147,7 @@ export function ListPanel() {
       out.push({ lead: l, index });
     });
     return out;
-  }, [leads, search, f]);
+  }, [leads, search, f, f === 'cbdue' || f === 'open' || f === 'done' ? Math.floor(Date.now() / 20_000) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Only the rows in view (plus a few above and below) are drawn.
   const [view, setView] = useState({ top: 0, height: 600 });
@@ -188,6 +192,11 @@ export function ListPanel() {
             {removedCount > 0 && `, ${removedCount} removed`}
             {heldCount > 0 && `, ${heldCount} on hold`}
           </span>
+          {dueCount > 0 && (
+            <button className="dueChip" data-testid="due-chip" title="Show the callbacks that are due" onClick={() => useApp.setState({ filter: 'cbdue' })}>
+              {dueCount} callback{dueCount === 1 ? '' : 's'} due
+            </button>
+          )}
         </h2>
         <input
           type="search"
@@ -219,7 +228,7 @@ export function ListPanel() {
             <tbody data-testid="lead-body">
               {first > 0 && <tr className="spacer" style={{ height: first * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
               {shown.map(({ lead, index }) => (
-                <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} />
+                <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)} />
               ))}
               {last < visible.length && <tr className="spacer" style={{ height: (visible.length - last) * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
             </tbody>

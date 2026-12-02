@@ -6,6 +6,7 @@ import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type L
 import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
+import { statusDef } from '../../shared/statuses';
 import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
 /* ---------- UI state --------------------------------------------------------- */
@@ -13,6 +14,7 @@ import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type List
 export type ModalState =
   | { type: 'import'; sourceName?: string; rows?: string[][] }
   | { type: 'edit'; leadId: string }
+  | { type: 'callback' }
   | { type: 'settings' }
   | { type: 'help' }
   | null;
@@ -191,6 +193,8 @@ export async function init(): Promise<void> {
       else if (update.state === 'error') toast('Could not check for updates: ' + update.message, 6000);
     });
     // Leads whose two weeks on hold are over come back by themselves.
+    checkCallbacks(true);
+    setInterval(() => checkCallbacks(), 20_000);
     setInterval(() => {
       const n = engine.releaseExpiredHolds();
       if (n) toast(`${n} lead${n === 1 ? ' is' : 's are'} back from the 2-week hold.`, 5000);
@@ -213,7 +217,31 @@ export const endCall = () => {
   if (!get().settings.hangupHotkey) toast('Set the Linkus hang-up shortcut in Settings first.', 5000);
   else engine.endCall();
 };
-export const tag = (status: StatusKey) => engine.tag(status);
+export const tag = (status: StatusKey) => {
+  // Callback asks when to call again before the result is saved.
+  if (statusDef(status)?.schedules && engine.callInProgress) openModal({ type: 'callback' });
+  else engine.tag(status);
+};
+
+/** Save the Callback result with the agreed time (or none). */
+export function tagCallback(callbackAt: number | null): void {
+  closeModal();
+  engine.tag('Callback', { callbackAt });
+}
+
+const announcedCallbacks = new Set<string>();
+
+/** Tell the rep when a callback becomes due: a toast, and a Windows notification if the app is in the background. */
+function checkCallbacks(firstRun = false): void {
+  const fresh = engine.dueCallbacks().filter((l) => !announcedCallbacks.has(l.id + ':' + l.callbackAt));
+  if (!fresh.length) return;
+  for (const l of fresh) announcedCallbacks.add(l.id + ':' + l.callbackAt);
+  const who = fresh.length === 1 ? fresh[0].name || fresh[0].number : `${fresh.length} leads`;
+  const text = fresh.length === 1 ? `Callback due: ${who}. It is next in line.` : `${fresh.length} callbacks are due. They are next in line.`;
+  toast(text, 8000);
+  if (!firstRun || !document.hasFocus()) window.api.notify('Callback due', fresh.length === 1 ? `${who}${fresh[0].company ? ' at ' + fresh[0].company : ''}` : `${fresh.length} callbacks are due`);
+  set((s) => ({ v: s.v + 1 }));
+}
 
 export async function callLead(id: string): Promise<void> {
   const c = engine.current;
@@ -253,6 +281,7 @@ async function showList(id: string): Promise<void> {
   const data = await window.api.loadList(id);
   set({ activeListId: id, search: '', filter: 'all' });
   engine.load(id, data.leads, data.records);
+  checkCallbacks(true);
   void saved(window.api.setActiveList(id));
 }
 

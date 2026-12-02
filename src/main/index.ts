@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -216,6 +216,19 @@ function registerIpc(): void {
   });
   handle('openDefaultApps', async () => {
     if (process.platform === 'win32') await shell.openExternal('ms-settings:defaultapps');
+  });
+  ipcMain.on('notify', (event, title, body) => {
+    if (!win || event.sender !== win.webContents || !Notification.isSupported()) return;
+    const n = new Notification({ title: String(title).slice(0, 80), body: String(body).slice(0, 240) });
+    n.on('click', () => {
+      if (win?.isMinimized()) win.restore();
+      win?.focus();
+    });
+    n.show();
+    if (!win.isFocused()) {
+      win.flashFrame(true);
+      win.once('focus', () => win?.flashFrame(false));
+    }
   });
   ipcMain.on('callInProgress', (event, value) => {
     if (win && event.sender === win.webContents) callInProgress = !!value;

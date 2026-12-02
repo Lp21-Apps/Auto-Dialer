@@ -11,6 +11,8 @@ export interface StatusDef {
   retryable?: boolean;
   /** A lead with this status is never put on hold, however many calls it took (Pitched, Callback). */
   noHold?: boolean;
+  /** Tagging this status asks when to call again (Callback). The lead is dialed again once that time comes. */
+  schedules?: boolean;
   /** Tagging this status takes the lead out of the dialer list. It is kept for exports and can be restored. */
   removes?: boolean;
 }
@@ -24,7 +26,7 @@ export const STATUSES: StatusDef[] = [
   // Not Interested and Wrong Number: the lead is removed from the list.
   { key: 'Voicemail', hotkey: '3', colorToken: 'vm', core: true, retryable: true },
   { key: 'Not Interested', hotkey: '4', colorToken: 'ni', core: true, removes: true },
-  { key: 'Callback', hotkey: '5', colorToken: 'cb', core: true, noHold: true },
+  { key: 'Callback', hotkey: '5', colorToken: 'cb', core: true, noHold: true, schedules: true },
   { key: 'Wrong Number', hotkey: '6', colorToken: 'wn', core: true, removes: true },
 ];
 
@@ -62,14 +64,27 @@ export const isOnHold = (l: Lead, now = Date.now()): boolean => l.holdUntil != n
 /** Out of the everyday list view: removed or on hold. */
 export const isHidden = (l: Lead): boolean => l.status !== 'Calling' && (isRemoved(l) || l.holdUntil != null);
 
+/** A callback whose agreed time has come. */
+export const isCallbackDue = (l: Lead, now = Date.now()): boolean =>
+  l.callbackAt != null && l.callbackAt <= now && !!statusDef(l.status)?.schedules;
+
 /** Still to be called. */
-export const isOpen = (l: Lead): boolean => (l.status === 'Queued' || l.pendingRetry) && l.holdUntil == null;
-export const isDone = (l: Lead): boolean => !isOpen(l) && l.status !== 'Calling';
+export const isOpen = (l: Lead, now = Date.now()): boolean =>
+  ((l.status === 'Queued' || l.pendingRetry) && l.holdUntil == null) || isCallbackDue(l, now);
+export const isDone = (l: Lead, now = Date.now()): boolean => !isOpen(l, now) && l.status !== 'Calling';
 
 export const statusLabel = (l: Lead): string => {
   if (l.status === 'Calling') return l.status;
   if (l.holdUntil != null) return `${l.status}, on hold until ${dateOnly(l.holdUntil)}`;
+  if (l.callbackAt != null && statusDef(l.status)?.schedules) {
+    return isCallbackDue(l) ? `${l.status} due now` : `${l.status} ${dateTime(l.callbackAt)}`;
+  }
   return l.pendingRetry ? `${l.status}, retry queued` : l.status;
+};
+
+const dateTime = (t: number): string => {
+  const d = new Date(t);
+  return `${dateOnly(t)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
 const dateOnly = (t: number): string => {

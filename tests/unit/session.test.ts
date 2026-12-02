@@ -682,3 +682,77 @@ describe('ending the call from the dialer', () => {
     expect(e.current?.name).toBe('Ana');
   });
 });
+
+describe('callback scheduling', () => {
+  const HOUR = 3600_000;
+  it('saves the agreed time, does not call before it, and puts the lead first when it is due', () => {
+    const r = rig(3);
+    const e = r.engine;
+    e.start();
+    const due = Date.now() + 2 * HOUR;
+    e.tag('Callback', { callbackAt: due }); // Elena
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Callback', callbackAt: due, pendingRetry: false });
+    expect(r.toasts.some((t) => t === 'Elena: Callback (call back 2026-12-02 12:00)')).toBe(true);
+    expect(r.db.get(byName(e, 'Elena').id)?.callbackAt).toBe(due);
+    expect(e.current?.name).toBe('Marko');
+    expect(e.dueCallbacks()).toEqual([]);
+    e.stop();
+    e.tag('Pitched'); // Marko: one Queued lead (Ana) is left
+
+    vi.advanceTimersByTime(2 * HOUR + 1000);
+    expect(e.dueCallbacks().map((l) => l.name)).toEqual(['Elena']);
+    expect(e.pickNext()?.name).toBe('Elena'); // before the Queued lead
+    e.start();
+    expect(e.current).toMatchObject({ name: 'Elena', status: 'Calling', prevStatus: 'Callback' });
+    e.tag('Pitched');
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Pitched', callbackAt: null, attempts: 2 });
+    expect(e.current?.name).toBe('Ana');
+  });
+  it('a callback without a time is never dialed by the session', () => {
+    const r = rig(1);
+    const e = r.engine;
+    e.start();
+    e.tag('Callback');
+    expect(e.leads[0]).toMatchObject({ status: 'Callback', callbackAt: null });
+    vi.advanceTimersByTime(30 * 24 * HOUR);
+    expect(e.pickNext()).toBeNull();
+  });
+  it('calls the most overdue callback first, and a new Callback sets a new time', () => {
+    const r = rig(3);
+    const e = r.engine;
+    const now = Date.now();
+    e.start();
+    e.tag('Callback', { callbackAt: now + 3 * HOUR }); // Elena
+    e.tag('Callback', { callbackAt: now + 1 * HOUR }); // Marko
+    e.stop();
+    e.tag('Pitched'); // Ana
+    vi.advanceTimersByTime(4 * HOUR);
+    e.start();
+    expect(e.current?.name).toBe('Marko');
+    const later = Date.now() + 24 * HOUR;
+    e.tag('Callback', { callbackAt: later });
+    expect(byName(e, 'Marko')).toMatchObject({ status: 'Callback', callbackAt: later, attempts: 2 });
+    expect(e.current?.name).toBe('Elena');
+    e.tag('No Answer'); // a due callback that is not answered goes back into the normal retry flow
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'No Answer', callbackAt: null, pendingRetry: false });
+  });
+  it('undo brings the callback time back, and editing can change or clear it', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    const due = Date.now() + HOUR;
+    e.tag('Callback', { callbackAt: due });
+    e.undo();
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Calling', callbackAt: null });
+    e.tag('Callback', { callbackAt: due });
+    const l = byName(e, 'Elena');
+    const edit = { name: l.name, company: '', title: '', country: '', timezone: '', industry: '', workRaw: '', email: '', mobileRaw: l.mobileRaw, notes: '', pendingRetry: false };
+    e.updateLead(l.id, { ...edit, status: 'Callback', callbackAt: due + HOUR });
+    expect(byName(e, 'Elena').callbackAt).toBe(due + HOUR);
+    e.updateLead(l.id, { ...edit, status: 'Callback', callbackAt: null });
+    expect(byName(e, 'Elena').callbackAt).toBeNull();
+    e.updateLead(l.id, { ...edit, status: 'Callback', callbackAt: due });
+    e.updateLead(l.id, { ...edit, status: 'Pitched', callbackAt: due }); // not a callback any more
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Pitched', callbackAt: null });
+  });
+});
