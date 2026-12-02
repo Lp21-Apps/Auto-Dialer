@@ -104,3 +104,20 @@ describe('cleanDial: mobile first, work number as the fallback', () => {
     expect(dialsWorkNumber({ mobileRaw: '', workRaw: '' })).toBe(false);
   });
 });
+
+describe('hang-up shortcut', () => {
+  it('parses shortcuts into SendKeys notation', async () => {
+    const { parseHotkey, isSafeSendKeys } = await import('../../src/shared/hotkey');
+    expect(parseHotkey('Ctrl+Shift+F')).toEqual({ label: 'Ctrl+Shift+F', sendKeys: '^+f' });
+    expect(parseHotkey(' ctrl + shift + f ')).toEqual({ label: 'Ctrl+Shift+F', sendKeys: '^+f' });
+    expect(parseHotkey('Alt+F9')).toEqual({ label: 'Alt+F9', sendKeys: '%{F9}' });
+    expect(parseHotkey('F12')).toEqual({ label: 'F12', sendKeys: '{F12}' });
+    expect(parseHotkey('Control+Alt+3')?.sendKeys).toBe('^%3');
+    for (const bad of ['', 'F', 'Shift+F', 'Ctrl+', 'Ctrl+Shift', 'Ctrl+F+G', 'Ctrl+Enter', "Ctrl+'; calc", 'Ctrl+{F5}', 'F25']) {
+      expect(parseHotkey(bad)).toBeNull();
+    }
+    expect(isSafeSendKeys('^+f')).toBe(true);
+    expect(isSafeSendKeys('%{F9}')).toBe(true);
+    for (const bad of ["^+f'); calc", '{ENTER}', '^+fg', '', 'calc', '^+F', null]) expect(isSafeSendKeys(bad)).toBe(false);
+  });
+});

@@ -48,6 +48,7 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
 | `S` | Skip this lead for now (it moves to the end) |
 | `R` | Redial the current number |
 | `U` | Undo the last status |
+| `H` | End the call in Linkus |
 
 Shortcuts only work while the app window is in front.
 
@@ -64,6 +65,9 @@ Shortcuts only work while the app window is in front.
   leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the status filter
   **On hold**. A lead marked **Pitched** or **Callback** is never put on hold or removed, however many calls it took.
 - **Mobile first.** A lead with a mobile is always called on the mobile. If it only has a work number, that is called.
+- **End call** hangs up in Linkus by pressing its hang-up hotkey for you (Ctrl+Shift+F, change it in Settings if your
+  Linkus uses another). You still tap the result afterwards. In Settings you can also turn on hanging up automatically
+  whenever you tap a result.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang
   that up, tag the call again, then press Resume.

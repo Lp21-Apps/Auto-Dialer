@@ -1,9 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { BootData, ExportRequest, FileResult, ImportedFile, UpdateStatus } from '../shared/api';
 import { parseDelimited } from '../shared/importer';
+import { isSafeSendKeys } from '../shared/hotkey';
 import { isValidDialUri } from '../shared/phone';
 import type { CallList, CallRecord, Lead, Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
@@ -57,6 +59,51 @@ async function autoBackup(): Promise<void> {
 
 function removeDbFiles(file: string): void {
   for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
+}
+
+/* ---------- Pressing the Linkus hang-up shortcut -------------------------------- */
+
+const run = (file: string, args: string[]) =>
+  new Promise<void>((resolve, reject) => {
+    execFile(file, args, { windowsHide: true, timeout: 5000 }, (err) => (err ? reject(err) : resolve()));
+  });
+
+/**
+ * Press a keyboard shortcut system-wide, the same as if the rep pressed it. Used to hang up in Linkus,
+ * which click-to-call cannot do. `keys` is SendKeys text that was already validated (isSafeSendKeys).
+ */
+async function pressHotkey(keys: string, focusLinkus: boolean): Promise<void> {
+  if (process.env.AUTO_DIALER_FAKE_HOTKEYS) {
+    // Tests: record instead of pressing keys.
+    const g = globalThis as unknown as { __hotkeys?: string[] };
+    (g.__hotkeys ||= []).push(keys + (focusLinkus ? ' focus' : ''));
+    return;
+  }
+  if (process.platform !== 'win32') throw new Error('ending calls only works on Windows');
+  try {
+    // Windows Script Host: starts fast and needs nothing installed.
+    const script = join(app.getPath('userData'), 'press-hotkey.js');
+    writeFileSync(
+      script,
+      'var a = WScript.Arguments; var w = new ActiveXObject("WScript.Shell");\r\n' +
+        'if (a(1) == "1") { w.AppActivate("Linkus"); WScript.Sleep(200); }\r\n' +
+        'w.SendKeys(a(0));\r\n',
+    );
+    await run('cscript.exe', ['//nologo', '//E:JScript', script, keys, focusLinkus ? '1' : '0']);
+  } catch {
+    // Some PCs have Windows Script Host turned off: try PowerShell instead.
+    const ps =
+      "$w = New-Object -ComObject WScript.Shell; " +
+      (focusLinkus ? "[void]$w.AppActivate('Linkus'); Start-Sleep -Milliseconds 200; " : '') +
+      `$w.SendKeys('${keys}')`;
+    try {
+      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps]);
+    } catch {
+      throw new Error('Windows blocked the app from pressing the shortcut. Hang up in Linkus instead.');
+    }
+  }
+  // Come back to the dialer so the result keys keep working.
+  if (focusLinkus) setTimeout(() => { app.focus({ steal: true }); win?.focus(); }, 250);
 }
 
 /* ---------- Window ---------------------------------------------------------- */
@@ -162,6 +209,10 @@ function registerIpc(): void {
     // Only tel:, callto: and sip: with a plain number are ever handed to Windows.
     if (!isValidDialUri(uri)) throw new Error('That is not a phone number the app can dial.');
     await shell.openExternal(uri);
+  });
+  handle('hangup', async (keys: string, focusLinkus: boolean) => {
+    if (!isSafeSendKeys(keys)) throw new Error('that shortcut is not valid');
+    await pressHotkey(keys, !!focusLinkus);
   });
   handle('openDefaultApps', async () => {
     if (process.platform === 'win32') await shell.openExternal('ms-settings:defaultapps');

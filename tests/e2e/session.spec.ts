@@ -452,3 +452,34 @@ test('Voicemail is called again; Callback is marked and kept without more calls'
   // The Callback lead was dialed once only.
   expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.marko, NUMBERS.ana, NUMBERS.stefan, NUMBERS.elena]);
 });
+
+test('End call presses the Linkus hang-up shortcut; it can also hang up on every result', async () => {
+  const { page } = a;
+  await pasteList(page);
+  await expect(page.getByTestId('btn-endcall')).toBeDisabled();
+  await key(page, 'p');
+  await page.getByTestId('btn-endcall').click();
+  await expect(toastText(page)).toContainText('Hang up sent to Linkus');
+  await expect(currentName(page)).toHaveText('Elena Petrova'); // still waiting for a result
+  await key(page, 'h');
+  await expect.poll(() => a.hotkeys()).toEqual(['^+f', '^+f']);
+
+  // Change the shortcut and turn on automatic hang-up.
+  await page.getByTestId('btn-settings').click();
+  await page.getByTestId('set-hangup').fill('nonsense');
+  await expect(page.getByTestId('settings-modal')).toContainText('Not a valid shortcut');
+  await page.getByTestId('set-hangup').fill('alt+f9');
+  await page.getByTestId('set-hangup-tag').check();
+  await page.getByTestId('set-hangup-focus').check();
+  await page.getByTestId('settings-save').click();
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+
+  await key(page, '2'); // Pitched: hangs up, then dials Marko
+  await expect(currentName(page)).toHaveText('Marko Jovanovski');
+  expect(await a.hotkeys()).toEqual(['^+f', '^+f', '%{F9} focus']);
+  expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.marko]);
+
+  // Only a real shortcut can be sent.
+  const err = await page.evaluate(() => window.api.hangup("^+f'); calc", false).then(() => '', (e) => String(e)));
+  expect(err).toContain('not valid');
+});

@@ -13,13 +13,14 @@ interface Rig {
   dbRecords: Map<string, CallRecord>;
   tagged: number;
   failDial: boolean;
+  hangups: number;
 }
 
 const NUMBERS = ['+359884127730', '+38970123456', '+385915550101', '+381645550199'];
 const NAMES = ['Elena', 'Marko', 'Ana', 'Stefan'];
 
 function rig(count = 4, settings: Partial<Settings> = {}): Rig {
-  const r = { dialed: [], toasts: [], settings: { ...DEFAULT_SETTINGS, maxAttempts: 2, ...settings }, db: new Map(), dbRecords: new Map(), tagged: 0, failDial: false } as unknown as Rig;
+  const r = { dialed: [], toasts: [], settings: { ...DEFAULT_SETTINGS, maxAttempts: 2, ...settings }, db: new Map(), dbRecords: new Map(), tagged: 0, failDial: false, hangups: 0 } as unknown as Rig;
   const host: EngineHost = {
     settings: () => r.settings,
     dial: async (n) => {
@@ -27,6 +28,7 @@ function rig(count = 4, settings: Partial<Settings> = {}): Rig {
       r.dialed.push(n);
     },
     dialSource: () => 'uri',
+    hangup: () => { r.hangups++; },
     toast: (m) => r.toasts.push(m),
     saveLeads: (ls) => ls.forEach((l) => r.db.set(l.id, l)),
     deleteLeads: (ids) => ids.forEach((id) => r.db.delete(id)),
@@ -629,5 +631,54 @@ describe('what each result does to the lead', () => {
     const e = r.engine;
     for (let i = 0; i < 5; i++) { e.callLead(e.leads[0].id); e.tag(i < 4 ? 'No Answer' : 'Callback'); }
     expect(e.leads[0]).toMatchObject({ attempts: 5, status: 'Callback', holdUntil: null, pendingRetry: false });
+  });
+});
+
+describe('ending the call from the dialer', () => {
+  it('End call presses the hang-up shortcut and leaves the lead waiting for a result', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    e.endCall();
+    expect(r.hangups).toBe(1);
+    expect(r.toasts.at(-1)).toBe('Hang up sent to Linkus. Now tap the result.');
+    expect(e.callInProgress).toBe(true);
+    expect(e.current?.name).toBe('Elena');
+  });
+  it('can hang up by itself on every result, then dials the next lead after a short wait', () => {
+    const r = rig(3, { hangupOnTag: true });
+    const e = r.engine;
+    e.start();
+    e.tag('Pitched');
+    expect(r.hangups).toBe(1);
+    expect(e.current).toBeNull(); // waiting for Linkus to end the call
+    expect(r.dialed).toHaveLength(1);
+    vi.advanceTimersByTime(800);
+    expect(e.current?.name).toBe('Marko');
+    expect(r.dialed).toHaveLength(2);
+  });
+  it('does not dial the next lead if the session is paused, stopped or undone during that wait', () => {
+    for (const act of ['pause', 'stop', 'undo'] as const) {
+      const r = rig(3, { hangupOnTag: true });
+      const e = r.engine;
+      e.start();
+      e.tag('Pitched');
+      if (act === 'pause') e.togglePause();
+      else if (act === 'stop') e.stop();
+      else e.undo();
+      vi.advanceTimersByTime(5000);
+      expect(r.dialed).toHaveLength(1);
+      expect(e.current?.name ?? null).toBe(act === 'undo' ? 'Elena' : null);
+    }
+  });
+  it('calling another lead during the wait dials only that lead', () => {
+    const r = rig(3, { hangupOnTag: true });
+    const e = r.engine;
+    e.start();
+    e.tag('Pitched');
+    e.callLead(byName(e, 'Ana').id);
+    vi.advanceTimersByTime(5000);
+    expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[2]]);
+    expect(e.current?.name).toBe('Ana');
   });
 });

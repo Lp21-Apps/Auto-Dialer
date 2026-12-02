@@ -3,7 +3,7 @@ import { fmtDur, ordinal } from '../../../shared/format';
 import { dialsWorkNumber } from '../../../shared/phone';
 import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isDone, statusToken } from '../../../shared/statuses';
-import { copyNumber, engine, exportList, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { copyNumber, endCall, engine, exportList, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -181,6 +181,9 @@ function Controls() {
       {state.running && (
         <button data-testid="btn-stop" title="Stop the session" onClick={stop}>Stop</button>
       )}
+      <button className="danger" data-testid="btn-endcall" title="End the call in Linkus. Key: H" disabled={!engine.callInProgress} onClick={endCall}>
+        End call
+      </button>
       <button data-testid="btn-skip" title="Skip this lead for now (moves it to the end). Key: S" disabled={!hasCurrent} onClick={skip}>Skip</button>
       <button data-testid="btn-redial" title="Dial the current number again. Key: R" disabled={!hasCurrent} onClick={redial}>Redial</button>
       <button data-testid="btn-undo" title="Undo the last status. Key: U" disabled={!state.undoDepth} onClick={undo}>Undo</button>

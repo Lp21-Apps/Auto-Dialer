@@ -4,7 +4,7 @@ import { CallPanel } from './components/CallPanel';
 import { Banners, Header } from './components/Header';
 import { ListPanel } from './components/ListPanel';
 import { AskDialog, Modals, Toasts } from './components/Modals';
-import { closeModal, init, redial, skip, startOrPause, tag, undo, useApp } from './store';
+import { closeModal, endCall, init, redial, skip, startOrPause, tag, undo, useApp } from './store';
 
 /**
  * The digit a key press stands for. Numpad digits count (with NumLock on), and the top row works by
@@ -54,6 +54,7 @@ function useHotkeys(): void {
       else if (k === 's') { e.preventDefault(); skip(); }
       else if (k === 'r') { e.preventDefault(); redial(); }
       else if (k === 'u') { e.preventDefault(); undo(); }
+      else if (k === 'h') { e.preventDefault(); endCall(); }
     };
     // Hotkeys only work while the app window has focus: there are no global shortcuts.
     document.addEventListener('keydown', onKey);
