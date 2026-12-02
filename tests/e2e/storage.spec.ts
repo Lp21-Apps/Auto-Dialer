@@ -11,6 +11,7 @@ test('data survives closing and reopening the app', async () => {
   await key(a.page, 'p');
   await a.page.getByTestId('notes').fill('Call back in May');
   await a.page.keyboard.press('Alt+2');
+  await a.page.getByTestId('cb-none').click();
   await key(a.page, '1'); // Marko: No Answer, retry queued, moved to the end
   await expect(currentName(a.page)).toHaveText('Ana Kovač');
   await a.page.getByTestId('btn-stop').click();
@@ -41,8 +42,11 @@ test('crash recovery: a lead stuck in Calling goes back to its previous status',
   await key(a.page, 'p');
   await key(a.page, '1'); // Elena: No Answer, retry queued
   await key(a.page, '2'); // Marko: Pitched
+  await a.page.getByTestId('cb-none').click();
   await key(a.page, '2'); // Ana: Pitched
+  await a.page.getByTestId('cb-none').click();
   await key(a.page, '2'); // Stefan: Pitched, Elena's retry is now ringing
+  await a.page.getByTestId('cb-none').click();
   await expect(currentName(a.page)).toHaveText('Elena Petrova');
   await expect(a.page.getByTestId('attempt')).toHaveText('2nd attempt');
   await expect(rows(a.page).nth(3).getByTestId('lead-status')).toHaveText('Calling');
@@ -69,6 +73,7 @@ test('export to Excel and CSV, then import the Excel file back with its progress
   await key(page, 'p');
   await page.getByTestId('notes').fill('Wants agenda, "by email"');
   await page.keyboard.press('Alt+2'); // Elena: Pitched
+  await page.getByTestId('cb-none').click();
   await key(page, '1'); // Marko: No Answer (retry queued)
   await key(page, '5'); // Ana: Callback, tomorrow at 10:00
   await page.getByTestId('cb-tomorrow').click();
@@ -117,6 +122,7 @@ test('export to Excel and CSV, then import the Excel file back with its progress
 
   // Round trip: import the exported workbook into a new list.
   await page.getByTestId('status-pi').click(); // tag Stefan so switching lists does not ask
+  await page.getByTestId('cb-none').click();
   await page.getByTestId('list-options').click();
   await page.getByRole('menuitem', { name: 'New list' }).click();
   await page.getByTestId('ask-input').fill('Round trip');
@@ -194,6 +200,7 @@ test('a full 9,999 lead list: quick paste, the size limit, and a fast session', 
   await expect(currentName(page)).toHaveText('Lead 0');
   t = Date.now();
   await key(page, '2');
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Lead 1');
   expect(Date.now() - t).toBeLessThan(1500);
   expect(await a.dialed()).toEqual(['tel:+359884000000', 'tel:+359884000001']);

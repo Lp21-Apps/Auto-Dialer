@@ -57,6 +57,7 @@ test('full session with keys only: auto-next, retry at the end, undo, list compl
   // Notes typed in the box are saved with the status. Alt+number works while typing.
   await page.getByTestId('notes').fill('Wants agenda by email');
   await page.keyboard.press('Alt+2'); // Pitched
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
   await expect(page.getByTestId('notes')).toHaveValue('');
   // Focus left the notes box, so a plain 1 tags the call instead of typing a digit.
@@ -74,6 +75,7 @@ test('full session with keys only: auto-next, retry at the end, undo, list compl
   await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Stefan Nikolić');
   await key(page, '2'); // Stefan: Pitched, then the retry comes up
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
   await expect(page.getByTestId('attempt')).toHaveText('2nd attempt');
 
@@ -84,6 +86,7 @@ test('full session with keys only: auto-next, retry at the end, undo, list compl
   await expect(toastText(page)).toContainText('Undone. Auto-dial is paused');
   await expect(rows(page).nth(3).getByTestId('lead-status')).toHaveText('No Answer, retry queued');
   await key(page, '2'); // tag Stefan again, nothing dials while paused
+  await page.getByTestId('cb-none').click();
   await expect(card()).toHaveAttribute('data-state', 'paused');
   await key(page, 'p'); // Resume
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
@@ -161,6 +164,7 @@ test('calling a specific row mid-session asks first, then dials at once', async 
   await expect(currentName(page)).toHaveText('Stefan Nikolić');
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Queued'); // Elena was released
   await page.getByTestId('status-pi').click();
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Elena Petrova'); // the session carries on from the top
   expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.stefan, NUMBERS.elena]);
 });
@@ -217,6 +221,7 @@ test('test mode and sample leads: nothing is dialed', async () => {
   await key(page, 'p');
   await expect(toastText(page)).toContainText('Test mode: would dial +359884127730');
   await key(page, '2');
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
   expect(await a.dialed()).toEqual([]);
 });
@@ -296,6 +301,7 @@ test('Not Interested removes the lead from the dialer list but keeps it for expo
   await expect(page.getByTestId('progress-text')).toHaveText('1 of 4 leads done (25%)');
   await page.getByTestId('btn-stop').click();
   await page.getByTestId('status-pi').click();
+  await page.getByTestId('cb-none').click();
 
   // Still there under its own filter, without a Call button. Edit can bring it back.
   await page.getByTestId('filter').selectOption('Not Interested');
@@ -338,6 +344,7 @@ test('notes: save during a call without tagging, and add a note from any row', a
   await expect(currentName(page)).toHaveText('Elena Petrova'); // still on the same call
   await page.getByTestId('notes').fill('Decision in January');
   await page.keyboard.press('Alt+2');
+  await page.getByTestId('cb-none').click();
   await expect(rows(page).nth(0).locator('td.notes')).toHaveText('Asked for the price list | Decision in January');
 
   // A note for a lead that is not being called.
@@ -388,6 +395,7 @@ test('mobile is always dialed when there is one; otherwise the work number', asy
   await expect(page.getByTestId('current-number')).toHaveText('+359884127730');
   await expect(page.getByTestId('current-email')).toHaveText('both@example.com');
   await key(page, '2');
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Work Only');
   await expect(page.getByTestId('current-number')).toHaveText('+35925550200');
   await expect(page.getByTestId('current-card')).toContainText('Work number');
@@ -395,6 +403,7 @@ test('mobile is always dialed when there is one; otherwise the work number', asy
 
   // Adding a mobile later switches the lead to the mobile.
   await key(page, '2');
+  await page.getByTestId('cb-none').click();
   await rows(page).nth(1).getByTestId('row-edit').click();
   await expect(page.getByTestId('edit-clean')).toHaveText('Will dial +35925550200 (work number, no mobile)');
   await page.locator('#e_mobile').fill('0884 127 731');
@@ -423,6 +432,7 @@ test('after 5 calls without a pitch the lead is on hold for 2 weeks and leaves t
   for (let i = 0; i < 5; i++) {
     await rows(page).filter({ hasText: 'Stays Here' }).getByTestId('row-call').click();
     await key(page, '2');
+    await page.getByTestId('cb-none').click();
   }
   expect(await rowNames(page)).toEqual(['Stays Here']);
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Pitched');
@@ -446,12 +456,15 @@ test('Voicemail is called again; Callback is marked and kept without more calls'
   await key(page, '5'); // Marko: Callback
   await page.getByTestId('cb-none').click();
   await key(page, '2'); // Ana: Pitched
+  await page.getByTestId('cb-none').click();
   await key(page, '2'); // Stefan: Pitched, then Elena comes up again
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Elena Petrova');
   await expect(page.getByTestId('attempt')).toHaveText('2nd attempt');
   expect(await rowNames(page)).toEqual(['Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić', 'Elena Petrova']);
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Callback');
   await key(page, '2');
+  await page.getByTestId('cb-none').click();
   await expect(page.getByTestId('current-card')).toHaveAttribute('data-state', 'complete');
   // The Callback lead was dialed once only.
   expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.marko, NUMBERS.ana, NUMBERS.stefan, NUMBERS.elena]);
@@ -479,6 +492,8 @@ test('End call presses the Linkus hang-up shortcut; it can also hang up on every
   await page.locator('body').click({ position: { x: 5, y: 5 } });
 
   await key(page, '2'); // Pitched: hangs up, then dials Marko
+
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
   expect(await a.hotkeys()).toEqual(['^+f', '^+f', '%{F9} focus']);
   expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.marko]);
@@ -532,14 +547,19 @@ test('Callback asks when, shows the time, and the lead is dialed first once it i
   await key(page, 'p');
   await key(page, '5'); // Callback: asks when
   await expect(page.getByTestId('callback-modal')).toContainText('Call Elena Petrova back when?');
+  await expect(page.locator('.cbQuick button')).toHaveText(['In 30 minutes', 'In 1 hour', 'In 2 hours', 'Later today 16:00', 'Tomorrow 10:00']);
   await page.keyboard.press('Escape'); // changed my mind: nothing is saved
   await expect(currentName(page)).toHaveText('Elena Petrova');
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Calling');
 
   await page.getByTestId('status-cb').click();
+  // The rep picks the day and types the time. A time that is not a time cannot be saved.
   await page.getByTestId('cb-tomorrow').click();
-  await expect(page.getByTestId('cb-time')).toHaveValue('10:00');
-  await page.getByTestId('cb-save').click();
+  await page.getByTestId('cb-time').fill('25:99');
+  await expect(page.getByTestId('cb-save')).toBeDisabled();
+  await page.getByTestId('cb-time').fill('10');
+  await expect(page.getByTestId('cb-preview')).toContainText('10:00');
+  await page.getByTestId('cb-time').press('Enter'); // Enter saves
   await expect(toastText(page)).toContainText('Elena Petrova: Callback (call back 20');
   await expect(currentName(page)).toHaveText('Marko Jovanovski'); // auto-next carries on
   await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText(/^Callback 20\d\d-\d\d-\d\d 10:00$/);
@@ -557,7 +577,7 @@ test('Callback asks when, shows the time, and the lead is dialed first once it i
   await page.getByTestId('cb-time').fill(past.time);
   await page.getByTestId('cb-save').click();
   await expect(rows(page).nth(1).getByTestId('lead-status')).toHaveText('Callback due now');
-  await expect(page.getByTestId('due-chip')).toHaveText('1 callback due');
+  await expect(page.getByTestId('due-chip')).toHaveText('1 due now');
   await page.getByTestId('due-chip').click();
   expect(await rowNames(page)).toEqual(['Marko Jovanovski']);
   await page.getByTestId('filter').selectOption('all');
@@ -569,6 +589,7 @@ test('Callback asks when, shows the time, and the lead is dialed first once it i
   await expect(page.getByTestId('cb-tag')).toBeVisible();
   await expect(page.getByTestId('attempt')).toHaveText('2nd attempt');
   await key(page, '2'); // Pitched: the callback is done
+  await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Ana Kovač');
   await expect(rows(page).nth(1).getByTestId('lead-status')).toHaveText('Pitched');
   await expect(page.getByTestId('due-chip')).toHaveCount(0);
@@ -580,4 +601,60 @@ test('Callback asks when, shows the time, and the lead is dialed first once it i
   await page.getByTestId('edit-cbtime').fill('15:30');
   await page.getByTestId('edit-save').click();
   await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText('15:30');
+});
+
+test('Pitched asks for a follow-up time; a pitched lead that does not answer stays Pitched', async () => {
+  const { page } = a;
+  await pasteList(page);
+  await key(page, 'p');
+  await key(page, 'p'); // pause: tag without dialing the next lead
+  await key(page, '2');
+  await expect(page.getByTestId('callback-modal')).toContainText('Pitched. Follow up with Elena Petrova when?');
+  await expect(page.getByTestId('cb-none')).toHaveText('No follow-up');
+  await expect(page.getByTestId('cb-time')).toHaveValue('10:00'); // a follow-up defaults to tomorrow morning
+  await expect(page.locator('.cbQuick button')).toHaveText(['Tomorrow 10:00', 'In 3 days', 'Next week', 'In 2 weeks', 'In 1 month']);
+  const past = await page.evaluate(() => {
+    const d = new Date(Date.now() - 60_000);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return { date: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, time: `${p(d.getHours())}:${p(d.getMinutes())}` };
+  });
+  await page.getByTestId('cb-date').fill(past.date);
+  await page.getByTestId('cb-time').fill(past.time);
+  await page.getByTestId('cb-save').click();
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Pitched, follow-up due now');
+  await expect(page.getByTestId('due-chip')).toHaveText('1 due now');
+
+  // Resume: the follow-up is dialed first. No answer: the lead stays Pitched and the app asks for a new time.
+  await key(page, 'p');
+  await expect(currentName(page)).toHaveText('Elena Petrova');
+  await expect(page.getByTestId('cb-tag')).toHaveText('Scheduled follow-up');
+  await key(page, '1');
+  await expect(page.getByTestId('callback-modal')).toContainText('No Answer. Follow up with Elena Petrova again when?');
+  await expect(page.getByTestId('callback-modal')).toContainText('The lead stays Pitched');
+  await page.getByTestId('cb-3days').click();
+  await page.getByTestId('cb-save').click();
+  await expect(toastText(page)).toContainText('Elena Petrova: No Answer (still Pitched, follow-up moved to 20');
+  await expect(currentName(page)).toHaveText('Marko Jovanovski');
+  await expect(rows(page).nth(0).locator('.nm')).toHaveText('Elena Petrova'); // not moved to the end
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText(/^Pitched, follow-up 20\d\d-\d\d-\d\d 10:00$/);
+  await expect(rows(page).nth(0).getByTestId('lead-calls')).toHaveText('2');
+  await expect(page.getByTestId('due-chip')).toHaveCount(0);
+  await expect(page.getByTestId('counter-pitched').locator('b')).toHaveText('1');
+  await expect(page.getByTestId('counter-no-answer').locator('b')).toHaveText('1');
+
+  // Voicemail on a pitched lead asks too. "No follow-up" keeps it Pitched without a new time.
+  await page.getByTestId('btn-stop').click();
+  await page.getByTestId('status-pi').click(); // Marko: Pitched
+  await page.getByTestId('cb-none').click();
+  await rows(page).nth(1).getByTestId('row-call').click();
+  await key(page, '3');
+  await expect(page.getByTestId('callback-modal')).toContainText('Voicemail. Follow up with Marko Jovanovski again when?');
+  await page.getByTestId('cb-none').click();
+  await expect(toastText(page)).toContainText('Marko Jovanovski: Voicemail (still Pitched, no follow-up set)');
+  await expect(rows(page).nth(1).getByTestId('lead-status')).toHaveText('Pitched');
+  // An ordinary lead is not asked: Voicemail just goes to the end for another call.
+  await rows(page).nth(2).getByTestId('row-call').click();
+  await key(page, '3');
+  await expect(page.getByTestId('callback-modal')).toHaveCount(0);
+  await expect(toastText(page)).toContainText('Ana Kovač: Voicemail (will retry at the end)');
 });

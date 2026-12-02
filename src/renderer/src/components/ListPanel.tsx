@@ -116,7 +116,7 @@ export function ListPanel() {
     () => [
       ['all', 'All statuses'], ['open', 'To call'], ['done', 'Done'], ['Queued', 'Queued'], ['retry', 'Retry queued'],
       ['hold', 'On hold (2 weeks after 5 calls)'],
-      ['cbdue', 'Callbacks due now'],
+      ['cbdue', 'Callbacks and follow-ups due now'],
       ...activeStatuses(extra).map((s) => [s.key, s.removes ? `${s.key} (removed)` : s.key] as [string, string]),
     ],
     [extra],
@@ -193,8 +193,8 @@ export function ListPanel() {
             {heldCount > 0 && `, ${heldCount} on hold`}
           </span>
           {dueCount > 0 && (
-            <button className="dueChip" data-testid="due-chip" title="Show the callbacks that are due" onClick={() => useApp.setState({ filter: 'cbdue' })}>
-              {dueCount} callback{dueCount === 1 ? '' : 's'} due
+            <button className="dueChip" data-testid="due-chip" title="Show the callbacks and follow-ups that are due" onClick={() => useApp.setState({ filter: 'cbdue' })}>
+              {dueCount} due now
             </button>
           )}
         </h2>

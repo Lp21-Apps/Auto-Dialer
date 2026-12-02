@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { COUNTRY_NAMES } from '../../../shared/countries';
-import { fmtDur } from '../../../shared/format';
+import { fmtDur, parseTime } from '../../../shared/format';
 import { parseHotkey } from '../../../shared/hotkey';
 import { FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
 import { STATUSES } from '../../../shared/statuses';
@@ -216,23 +216,33 @@ const p2 = (n: number) => String(n).padStart(2, '0');
 const dateValue = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const timeValue = (d: Date) => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
 /** Local date and time fields back to a timestamp. Null when either is missing or invalid. */
-function toStamp(date: string, time: string): number | null {
+function toStamp(date: string, typedTime: string): number | null {
+  const time = parseTime(typedTime);
+  if (!time) return null;
   const m = `${date}T${time}`.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
   if (!m) return null;
   const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
   return Number.isFinite(t) ? t : null;
 }
 
-function CallbackModal() {
+function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey }) {
   const lead = engine.current;
-  // Default: tomorrow at this hour.
+  const followUp = status === 'Pitched' || !!keeps;
+  // A callback is usually soon ("call me back in two hours"). A follow-up after a pitch is usually days away.
   const [when, setWhen] = useState(() => {
-    const d = new Date(Date.now() + 24 * 3600_000);
-    d.setMinutes(0, 0, 0);
+    const d = new Date();
+    if (status === 'Pitched' || keeps) {
+      d.setDate(d.getDate() + 1);
+      d.setHours(10, 0, 0, 0);
+    } else {
+      d.setTime(d.getTime() + 2 * 3600_000);
+      d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+    }
     return { date: dateValue(d), time: timeValue(d) };
   });
   if (!lead) return null;
   const stamp = toStamp(when.date, when.time);
+  const timeOk = parseTime(when.time) != null;
   const quick = (label: string, make: () => Date, id: string) => (
     <button
       key={id}
@@ -251,39 +261,78 @@ function CallbackModal() {
     d.setHours(hour, 0, 0, 0);
     return d;
   };
-  const save = () => stamp != null && tagCallback(stamp);
+  const inMinutes = (m: number) => () => new Date(Date.now() + m * 60_000);
+  const save = () => stamp != null && tagCallback(status, stamp);
   return (
     <Modal
-      title={`Call ${lead.name || lead.number} back when?`}
+      title={
+        keeps
+          ? `${status}. Follow up with ${lead.name || lead.number} again when?`
+          : followUp
+            ? `Pitched. Follow up with ${lead.name || lead.number} when?`
+            : `Call ${lead.name || lead.number} back when?`
+      }
       size="narrow"
       testId="callback-modal"
       onClose={closeModal}
       footer={
         <>
-          <button className="left" data-testid="cb-none" title="Mark as Callback without a time. The dialer will not call this lead again by itself." onClick={() => tagCallback(null)}>
-            No set time
+          <button className="left" data-testid="cb-none" title={keeps ? `Keep the lead as ${keeps} without a new follow-up. The dialer will not call it again by itself.` : `Mark as ${status} without a time. The dialer will not call this lead again by itself.`} onClick={() => tagCallback(status, null)}>
+            {followUp ? 'No follow-up' : 'No set time'}
           </button>
           <button onClick={closeModal}>Cancel</button>
-          <button className="primary" data-testid="cb-save" disabled={stamp == null} onClick={save}>Save callback</button>
+          <button className="primary" data-testid="cb-save" disabled={stamp == null} onClick={save}>{followUp ? 'Save follow-up' : 'Save callback'}</button>
         </>
       }
     >
       <div className="row cbQuick">
-        {quick('In 1 hour', () => new Date(Date.now() + 3600_000), 'hour')}
-        {quick('Later today 16:00', at(0, 16), 'today')}
-        {quick('Tomorrow 10:00', at(1, 10), 'tomorrow')}
-        {quick('In 3 days', at(3, 10), '3days')}
-        {quick('Next week', at(7, 10), 'week')}
+        {followUp ? (
+          <>
+            {quick('Tomorrow 10:00', at(1, 10), 'tomorrow')}
+            {quick('In 3 days', at(3, 10), '3days')}
+            {quick('Next week', at(7, 10), 'week')}
+            {quick('In 2 weeks', at(14, 10), '2weeks')}
+            {quick('In 1 month', at(30, 10), 'month')}
+          </>
+        ) : (
+          <>
+            {quick('In 30 minutes', inMinutes(30), '30min')}
+            {quick('In 1 hour', inMinutes(60), 'hour')}
+            {quick('In 2 hours', inMinutes(120), '2hours')}
+            {quick('Later today 16:00', at(0, 16), 'today')}
+            {quick('Tomorrow 10:00', at(1, 10), 'tomorrow')}
+          </>
+        )}
       </div>
-      <div className="row" style={{ marginTop: 12 }} onKeyDown={(e) => e.key === 'Enter' && save()}>
-        <input type="date" data-testid="cb-date" data-autofocus value={when.date} onChange={(e) => setWhen((w) => ({ ...w, date: e.target.value }))} />
-        <input type="time" data-testid="cb-time" value={when.time} onChange={(e) => setWhen((w) => ({ ...w, time: e.target.value }))} />
-        <span className="small muted">your time</span>
+      <div className="whenRow" onKeyDown={(e) => e.key === 'Enter' && save()}>
+        <label>
+          <span>Day</span>
+          <input type="date" data-testid="cb-date" value={when.date} onChange={(e) => setWhen((w) => ({ ...w, date: e.target.value }))} />
+        </label>
+        <label>
+          <span>Time</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            data-testid="cb-time"
+            data-autofocus
+            placeholder="14:30"
+            className={timeOk ? '' : 'bad'}
+            value={when.time}
+            onChange={(e) => setWhen((w) => ({ ...w, time: e.target.value }))}
+            onBlur={() => setWhen((w) => ({ ...w, time: parseTime(w.time) || w.time }))}
+          />
+        </label>
+        <span className="small muted whenHint" data-testid="cb-preview">
+          {stamp != null ? new Date(stamp).toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : 'Type the time, for example 14:30'}
+          <br />your time
+        </span>
       </div>
+      {keeps && <p className="small" style={{ marginTop: 10 }}>The lead stays <b>{keeps}</b>. The call is logged as {status}.</p>}
       {lead.timezone && <p className="small muted" style={{ marginTop: 10 }}>This lead's timezone vs Skopje: <b>{lead.timezone}</b></p>}
       <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
         When the time comes the lead moves to the front of the queue and you get a reminder. The call is not marked until you save or
-        choose "No set time".
+        choose "{followUp ? 'No follow-up' : 'No set time'}".
       </p>
     </Modal>
   );
@@ -357,13 +406,13 @@ function EditLeadModal({ leadId }: { leadId: string }) {
             <input type="checkbox" checked={f.pendingRetry} onChange={(e) => setF((p) => ({ ...p, pendingRetry: e.target.checked }))} /> Retry queued
           </label>
         </div>
-        {(f.status === 'Callback' || (calling && lead.prevStatus === 'Callback')) && (
+        {(f.status === 'Callback' || f.status === 'Pitched' || (calling && (lead.prevStatus === 'Callback' || lead.prevStatus === 'Pitched'))) && (
           <>
-            <label htmlFor="e_cbdate">Call back at</label>
+            <label htmlFor="e_cbdate">{(calling ? lead.prevStatus : f.status) === 'Pitched' ? 'Follow up at' : 'Call back at'}</label>
             <div className="row">
               <input id="e_cbdate" type="date" data-testid="edit-cbdate" value={f.cbDate} onChange={(e) => setF((p) => ({ ...p, cbDate: e.target.value }))} />
-              <input type="time" data-testid="edit-cbtime" value={f.cbTime} onChange={(e) => setF((p) => ({ ...p, cbTime: e.target.value }))} />
-              <span className="small muted">Leave empty for no set time.</span>
+              <input type="text" data-testid="edit-cbtime" placeholder="14:30" style={{ width: 80 }} value={f.cbTime} onChange={(e) => setF((p) => ({ ...p, cbTime: e.target.value }))} />
+              <span className="small muted">Pick the day and type the time. Leave empty for no set time.</span>
             </div>
           </>
         )}
@@ -541,8 +590,8 @@ function HelpModal() {
           <li>A lead with a mobile is always called on the mobile. If it only has a work number, that is called instead.</li>
           <li>After <b>5 calls</b> without a pitch, a lead goes <b>on hold for 2 weeks</b> from the last call. It leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the filter &quot;On hold&quot;. A lead marked <b>Pitched</b> or <b>Callback</b> is never put on hold or removed.</li>
           <li>The list has many columns. Use the slider under the list (or Shift + mouse wheel) to move left and right. Status, Calls and the Call, Note and Edit buttons always stay in view on the right.</li>
-          <li><b>Pitched</b> marks the lead and keeps it in the list, and it is not called again.</li>
-          <li><b>Callback</b> asks when to call back. When that time comes the lead goes to the front of the queue and you get a reminder, also as a Windows notification. Choose &quot;No set time&quot; to just mark the lead: then it is not called again by the dialer.</li>
+          <li><b>Pitched</b> asks when to follow up. The lead stays in the list as Pitched and comes to the front of the queue at that time. Choose &quot;No follow-up&quot; to just mark it. A pitched lead that does not answer a later call (No Answer or Voicemail) stays Pitched, and the app asks for a new follow-up time.</li>
+          <li><b>Callback</b> is for a lead who is not fully pitched yet and asks to be called later, for example in 2 hours. It asks when to call back. When that time comes the lead goes to the front of the queue and you get a reminder, also as a Windows notification. Choose &quot;No set time&quot; to just mark the lead: then it is not called again by the dialer.</li>
           <li><b>End call</b> (key H) hangs up in Linkus by pressing its hang-up hotkey for you (Ctrl+Shift+F unless you changed it in Settings). The lead still needs a result. In Settings you can also have the app hang up by itself whenever you tap a result.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
@@ -562,7 +611,7 @@ export function Modals() {
   if (!modal) return null;
   if (modal.type === 'import') return <ImportModal sourceName={modal.sourceName} rows={modal.rows} />;
   if (modal.type === 'edit') return <EditLeadModal leadId={modal.leadId} />;
-  if (modal.type === 'callback') return <CallbackModal />;
+  if (modal.type === 'callback') return <CallbackModal status={modal.status} keeps={modal.keeps} />;
   if (modal.type === 'settings') return <SettingsModal />;
   return <HelpModal />;
 }

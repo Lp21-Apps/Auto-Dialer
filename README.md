@@ -33,8 +33,8 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
 | Result | What happens to the lead |
 |---|---|
 | **No Answer**, **Voicemail** | Goes to the end of the list and is called again |
-| **Pitched** | Marked and kept in the list, not called again |
-| **Callback** | Asks when to call back. Kept in the list and called again when that time comes |
+| **Pitched** | The pitch was made. Asks when to follow up, and calls again at that time |
+| **Callback** | For a lead who is not fully pitched and asks to be called later ("call me back in 2 hours"). Asks when, and calls again at that time |
 | **Not Interested**, **Wrong Number** | Removed from the list, never called again |
 
 ### Keyboard shortcuts
@@ -69,9 +69,10 @@ Shortcuts only work while the app window is in front.
 - **End call** hangs up in Linkus by pressing its hang-up hotkey for you (Ctrl+Shift+F, change it in Settings if your
   Linkus uses another). You still tap the result afterwards. In Settings you can also turn on hanging up automatically
   whenever you tap a result.
-- **Callbacks.** Tapping Callback asks when to call back: pick a quick option or a date and time (in your own time).
+- **Callbacks and follow-ups.** Tapping Callback asks when to call back, and tapping Pitched asks when to follow up: pick a quick option or a date and time (in your own time).
   When the time comes the lead moves to the front of the queue, its status shows "Callback due now", and you get a
-  reminder in the app and as a Windows notification. "No set time" just marks the lead. The export has the time in a
+  reminder in the app and as a Windows notification. "No set time" (or "No follow-up") just marks the lead. A pitched lead that does not answer a later call (No Answer or
+  Voicemail) stays Pitched, and the app asks for a new follow-up time. The export has the time in a
   **Next Call** column.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang

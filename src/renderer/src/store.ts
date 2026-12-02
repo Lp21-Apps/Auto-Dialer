@@ -14,7 +14,7 @@ import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type List
 export type ModalState =
   | { type: 'import'; sourceName?: string; rows?: string[][] }
   | { type: 'edit'; leadId: string }
-  | { type: 'callback' }
+  | { type: 'callback'; status: StatusKey; /** The lead stays this (Pitched) and only gets a new follow-up time. */ keeps?: StatusKey }
   | { type: 'settings' }
   | { type: 'help' }
   | null;
@@ -219,14 +219,18 @@ export const endCall = () => {
 };
 export const tag = (status: StatusKey) => {
   // Callback asks when to call again before the result is saved.
-  if (statusDef(status)?.schedules && engine.callInProgress) openModal({ type: 'callback' });
+  const prev = engine.current?.prevStatus;
+  if (!engine.callInProgress) engine.tag(status);
+  else if (statusDef(status)?.schedules) openModal({ type: 'callback', status });
+  // A pitched lead did not answer: it stays Pitched, so ask for the new follow-up time.
+  else if (statusDef(status)?.retryable && prev && statusDef(prev)?.sticky) openModal({ type: 'callback', status, keeps: prev });
   else engine.tag(status);
 };
 
-/** Save the Callback result with the agreed time (or none). */
-export function tagCallback(callbackAt: number | null): void {
+/** Save a Callback or Pitched result with the agreed time (or none). */
+export function tagCallback(status: StatusKey, callbackAt: number | null): void {
   closeModal();
-  engine.tag('Callback', { callbackAt });
+  engine.tag(status, { callbackAt });
 }
 
 const announcedCallbacks = new Set<string>();
@@ -237,9 +241,10 @@ function checkCallbacks(firstRun = false): void {
   if (!fresh.length) return;
   for (const l of fresh) announcedCallbacks.add(l.id + ':' + l.callbackAt);
   const who = fresh.length === 1 ? fresh[0].name || fresh[0].number : `${fresh.length} leads`;
-  const text = fresh.length === 1 ? `Callback due: ${who}. It is next in line.` : `${fresh.length} callbacks are due. They are next in line.`;
+  const kind = (l: (typeof fresh)[number]) => (statusDef(l.status)?.scheduleWord === 'follow-up' ? 'Follow-up' : 'Callback');
+  const text = fresh.length === 1 ? `${kind(fresh[0])} due: ${who}. It is next in line.` : `${fresh.length} callbacks and follow-ups are due. They are next in line.`;
   toast(text, 8000);
-  if (!firstRun || !document.hasFocus()) window.api.notify('Callback due', fresh.length === 1 ? `${who}${fresh[0].company ? ' at ' + fresh[0].company : ''}` : `${fresh.length} callbacks are due`);
+  if (!firstRun || !document.hasFocus()) window.api.notify(fresh.length === 1 ? `${kind(fresh[0])} due` : 'Calls due', fresh.length === 1 ? `${who}${fresh[0].company ? ' at ' + fresh[0].company : ''}` : `${fresh.length} callbacks and follow-ups are due`);
   set((s) => ({ v: s.v + 1 }));
 }
 

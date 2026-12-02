@@ -61,7 +61,7 @@ function CurrentCard() {
           <div className="muted">
             Next up: <b data-testid="next-up">{next.name || next.number}</b>
             {next.company ? ' at ' + next.company : ''}
-            {isCallbackDue(next) ? ' (callback due)' : next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
+            {isCallbackDue(next) ? (next.status === 'Pitched' ? ' (follow-up due)' : ' (callback due)') : next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
           </div>
           <div className="muted small" style={{ marginTop: 6 }}>
             {done} of {leads.length} done. Press <b>{state.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.
@@ -86,7 +86,9 @@ function CurrentCard() {
               <span className="pulse" />
               <b style={{ color: 'var(--call)' }}>Calling</b>{' '}
               <span className="attemptTag" data-testid="attempt">{ordinal((l.attempts || 0) + 1)} attempt</span>
-              {l.callbackAt != null && l.prevStatus === 'Callback' && <span className="tag cbTag" data-testid="cb-tag">Scheduled callback</span>}
+              {l.callbackAt != null && (l.prevStatus === 'Callback' || l.prevStatus === 'Pitched') && (
+                <span className="tag cbTag" data-testid="cb-tag">{l.prevStatus === 'Pitched' ? 'Scheduled follow-up' : 'Scheduled callback'}</span>
+              )}
             </span>
             <Timer since={state.callStartedAt} />
           </>

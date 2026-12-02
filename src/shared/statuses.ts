@@ -11,8 +11,12 @@ export interface StatusDef {
   retryable?: boolean;
   /** A lead with this status is never put on hold, however many calls it took (Pitched, Callback). */
   noHold?: boolean;
-  /** Tagging this status asks when to call again (Callback). The lead is dialed again once that time comes. */
+  /** Tagging this status asks when to call again. The lead is dialed again once that time comes. */
   schedules?: boolean;
+  /** What the scheduled call is called: "callback" or "follow-up". */
+  scheduleWord?: string;
+  /** The mark stays when a later call is not answered (Pitched): the lead is still Pitched, and its follow-up moves on a day. */
+  sticky?: boolean;
   /** Tagging this status takes the lead out of the dialer list. It is kept for exports and can be restored. */
   removes?: boolean;
 }
@@ -21,12 +25,13 @@ export interface StatusDef {
 // To add a status later, add one entry here (and a color token in styles.css). Nothing else changes.
 export const STATUSES: StatusDef[] = [
   { key: 'No Answer', hotkey: '1', colorToken: 'na', core: true, retryable: true },
-  { key: 'Pitched', hotkey: '2', colorToken: 'pi', core: true, noHold: true },
-  // No Answer and Voicemail: the lead is called again. Pitched and Callback: marked, kept in the list, not called again.
+  { key: 'Pitched', hotkey: '2', colorToken: 'pi', core: true, noHold: true, schedules: true, scheduleWord: 'follow-up', sticky: true },
+  // No Answer and Voicemail: the lead is called again. Pitched and Callback: marked, kept in the list, and called
+  // again only at the follow-up or callback time that was agreed (never, when no time was set).
   // Not Interested and Wrong Number: the lead is removed from the list.
   { key: 'Voicemail', hotkey: '3', colorToken: 'vm', core: true, retryable: true },
   { key: 'Not Interested', hotkey: '4', colorToken: 'ni', core: true, removes: true },
-  { key: 'Callback', hotkey: '5', colorToken: 'cb', core: true, noHold: true, schedules: true },
+  { key: 'Callback', hotkey: '5', colorToken: 'cb', core: true, noHold: true, schedules: true, scheduleWord: 'callback' },
   { key: 'Wrong Number', hotkey: '6', colorToken: 'wn', core: true, removes: true },
 ];
 
@@ -77,7 +82,8 @@ export const statusLabel = (l: Lead): string => {
   if (l.status === 'Calling') return l.status;
   if (l.holdUntil != null) return `${l.status}, on hold until ${dateOnly(l.holdUntil)}`;
   if (l.callbackAt != null && statusDef(l.status)?.schedules) {
-    return isCallbackDue(l) ? `${l.status} due now` : `${l.status} ${dateTime(l.callbackAt)}`;
+    const word = statusDef(l.status)?.scheduleWord === 'follow-up' ? ', follow-up' : '';
+    return isCallbackDue(l) ? `${l.status}${word} due now` : `${l.status}${word} ${dateTime(l.callbackAt)}`;
   }
   return l.pendingRetry ? `${l.status}, retry queued` : l.status;
 };
