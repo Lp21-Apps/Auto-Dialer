@@ -79,6 +79,10 @@ Shortcuts only work while the app window is in front.
   of you, `-6` six hours behind, empty means the same time as you. Leads outside their hours are skipped and picked up
   when their hours open. Scheduled callbacks and follow-ups are always called at the agreed time, and Call on a row
   still works after a warning.
+- **Sort and narrow the list.** Click a column header to sort (Timezone, Industry, Country, Company, Job Title, Name,
+  Status, Calls), and choose a country or industry above the list to work on that group only. The dialer calls the
+  leads you see, in the order you see them. Callbacks and follow-ups that are due are still called first. "Back to the
+  full list" clears it.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang
   that up, tag the call again, then press Resume.

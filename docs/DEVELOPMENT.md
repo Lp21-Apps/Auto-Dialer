@@ -79,4 +79,5 @@ added (`win.certificateFile` or Azure Trusted Signing in `electron-builder.yml`)
 - Callback scheduling: `callbackAt` on the lead, asked for when Callback is tagged. A due callback is picked before
   Queued leads. Database schema version 3.
 - Calling hours by lead timezone (`src/shared/hours.ts`), off by default.
+- Sorting and country / industry selection (`src/shared/view.ts`). The engine asks the host for the calling order.
 - A call log export (one row per call) and the rep name on each call record.

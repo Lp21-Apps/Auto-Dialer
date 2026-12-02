@@ -6,7 +6,8 @@ import { dialsWorkNumber } from '../../../shared/phone';
 import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isCallbackDue, isDone, statusToken } from '../../../shared/statuses';
 import { linkedinUrl } from '../../../shared/pitch';
-import { copyNumber, endCall, engine, exportList, openLink, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { describeView } from '../../../shared/view';
+import { copyNumber, endCall, engine, exportList, openLink, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -28,6 +29,7 @@ function Timer({ since }: { since: number }) {
 
 function CurrentCard() {
   const { state, leads } = engine;
+  const view = useApp((s) => s.view);
   const l = engine.current;
 
   if (!l) {
@@ -52,6 +54,23 @@ function CurrentCard() {
             <div className="muted" data-testid="hours-text">{outsideHoursText(hours)}</div>
             <div className="muted small" style={{ marginTop: 6 }}>
               {done} of {leads.length} done. You can still press Call on a row, or change the hours in Settings.
+            </div>
+          </div>
+        </div>
+      );
+    }
+    const outside = next ? 0 : engine.waitingOutsideSelection();
+    if (!next && outside) {
+      return (
+        <div className="card current" data-testid="current-card" data-state="selection-done" aria-live="polite">
+          <div className="idle">
+            <div className="big">Selection done</div>
+            <div className="muted">
+              Every lead in {describeView(view) || 'this selection'} has been called. {outside} lead{outside === 1 ? '' : 's'} outside it{' '}
+              {outside === 1 ? 'is' : 'are'} still to call.
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <button data-testid="clear-view" onClick={() => setView({ country: '', industry: '' })}>Show all leads</button>
             </div>
           </div>
         </div>

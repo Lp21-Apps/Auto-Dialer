@@ -9,6 +9,7 @@ import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
+import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
 import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
@@ -51,6 +52,8 @@ interface AppState {
   ask: AskState | null;
   search: string;
   filter: string;
+  /** How the list is sorted and which country / industry it is narrowed to. The dialer calls in this order. */
+  view: ListView;
   update: UpdateStatus;
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
@@ -71,6 +74,7 @@ export const useApp = create<AppState>(() => ({
   ask: null,
   search: '',
   filter: 'all',
+  view: DEFAULT_VIEW,
   update: { state: 'idle' },
   focus: null,
   taggedTick: 0,
@@ -150,6 +154,7 @@ export const engine = new SessionEngine({
   dial: (number, lead) => activeDialer().dial(number, lead),
   dialSource: () => (activeDialer().id === 'yeastar-api' ? 'api' : 'uri'),
   hangup: () => activeDialer().hangup?.(),
+  callOrder: (leads) => arrange(leads, get().view),
   toast,
   saveLeads: (leads) => void saved(window.api.saveLeads(leads)),
   deleteLeads: (ids) => void saved(window.api.deleteLeads(ids)),
@@ -219,6 +224,11 @@ export async function openLink(kind: 'linkedin' | 'email', value: string): Promi
   } catch (e) {
     toast(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : String(e), 5000);
   }
+}
+
+/** Change the sort or the country / industry selection. The "next up" lead follows it. */
+export function setView(patch: Partial<ListView>): void {
+  set((s) => ({ view: { ...s.view, ...patch }, v: s.v + 1 }));
 }
 
 export const startOrPause = () => engine.start();
@@ -309,7 +319,7 @@ async function confirmLeaveCall(action: string): Promise<boolean> {
 async function showList(id: string): Promise<void> {
   engine.unload();
   const data = await window.api.loadList(id);
-  set({ activeListId: id, search: '', filter: 'all' });
+  set({ activeListId: id, search: '', filter: 'all', view: DEFAULT_VIEW });
   engine.load(id, data.leads, data.records);
   checkCallbacks(true);
   void saved(window.api.setActiveList(id));
