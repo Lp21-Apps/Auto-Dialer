@@ -1,0 +1,45 @@
+{
+  "name": "auto-next-dialer",
+  "version": "1.0.0",
+  "description": "Auto-Next Dialer: work through a lead list in Yeastar Linkus, tag each call, and the next number dials automatically.",
+  "author": "LP21 Apps",
+  "private": true,
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test --trace off",
+    "test:all": "npm run typecheck && npm test && npm run test:e2e",
+    "dist": "npm run build && electron-builder --win nsis --publish never",
+    "release": "npm run build && electron-builder --win nsis --publish always"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "zustand": "^5.1.0"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "electron-updater": "^6.8.11",
+    "exceljs": "^4.4.0",
+    "libphonenumber-js": "^1.13.17"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lp21-apps/auto-dialer.git"
+  }
+}

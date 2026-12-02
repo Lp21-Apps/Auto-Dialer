@@ -1,0 +1,222 @@
+import { useEffect, useRef, useState } from 'react';
+import { fmtDur, ordinal } from '../../../shared/format';
+import { listStats, sessionRate } from '../../../shared/stats';
+import { activeStatuses, EXTRA_STATUSES, isDone, statusToken } from '../../../shared/statuses';
+import { copyNumber, engine, exportList, redial, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+
+/** Re-render every `ms` while mounted. */
+function useTick(ms: number): void {
+  const [, setN] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setN((n) => n + 1), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+}
+
+function Timer({ since }: { since: number }) {
+  useTick(1000);
+  return (
+    <span className="timer" data-testid="call-timer" title="Time since dialing. The app cannot see when the call ends in Linkus.">
+      {fmtDur((Date.now() - since) / 1000)}
+    </span>
+  );
+}
+
+function CurrentCard() {
+  const { state, leads } = engine;
+  const l = engine.current;
+
+  if (!l) {
+    const next = engine.pickNext();
+    const done = leads.filter(isDone).length;
+    if (!leads.length) {
+      return (
+        <div className="card current" data-testid="current-card" data-state="empty" aria-live="polite">
+          <div className="idle">
+            <div className="big">No leads yet</div>
+            <div className="muted">Paste a list from Excel or Google Sheets, import a file, or add leads one at a time.</div>
+          </div>
+        </div>
+      );
+    }
+    if (!next) {
+      return (
+        <div className="card current" data-testid="current-card" data-state="complete" aria-live="polite">
+          <div className="idle">
+            <div className="big">List complete</div>
+            <div className="muted">All {leads.length} leads have a status. Export the results, or re-queue leads from List options.</div>
+            <div style={{ marginTop: 12, display: 'flex', gap: 8, justifyContent: 'center' }}>
+              <button onClick={() => void exportList('xlsx')}>Export Excel</button>
+              <button onClick={() => void exportList('csv')}>Export CSV</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="card current" data-testid="current-card" data-state={state.running && state.paused ? 'paused' : 'ready'} aria-live="polite">
+        <div className="idle">
+          <div className="big">{state.running && state.paused ? 'Paused' : 'Ready to call'}</div>
+          <div className="muted">
+            Next up: <b data-testid="next-up">{next.name || next.number}</b>
+            {next.company ? ' at ' + next.company : ''}
+            {next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
+          </div>
+          <div className="muted small" style={{ marginTop: 6 }}>
+            {done} of {leads.length} done. Press <b>{state.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const sub = [l.title, l.company].filter(Boolean).join(' at ');
+  const counting = state.countdown != null;
+  return (
+    <div className="card current" data-testid="current-card" data-state={counting ? 'countdown' : 'calling'} aria-live="polite">
+      <div className="state">
+        {counting ? (
+          <span>
+            <span className="muted">Dialing in</span> <span className="countdown" data-testid="countdown">{state.countdown}</span>
+          </span>
+        ) : (
+          <>
+            <span>
+              <span className="pulse" />
+              <b style={{ color: 'var(--call)' }}>Calling</b>{' '}
+              <span className="attemptTag" data-testid="attempt">{ordinal((l.attempts || 0) + 1)} attempt</span>
+            </span>
+            <Timer since={state.callStartedAt} />
+          </>
+        )}
+      </div>
+      <h2 data-testid="current-name">{l.name || 'Unnamed lead'}</h2>
+      <div className="sub">{sub || ' '}</div>
+      <dl>
+        <dt>Number</dt>
+        <dd>
+          <span className="number" data-testid="current-number">{l.number || 'none'}</span>{' '}
+          <button className="ghost small" title="Copy number" onClick={() => void copyNumber()}>Copy</button>
+          {l.numberWarning && <span className="warn">{l.numberWarning}</span>}
+        </dd>
+        {l.country && (<><dt>Country</dt><dd>{l.country}</dd></>)}
+        {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
+      </dl>
+    </div>
+  );
+}
+
+function NotesCard() {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const taggedTick = useApp((s) => s.taggedTick);
+  // After a status is tagged, leave the notes box so the next 1/2/3 press tags the next call instead of typing a digit.
+  useEffect(() => {
+    if (taggedTick && document.activeElement === ref.current) ref.current?.blur();
+  }, [taggedTick]);
+  return (
+    <div className="card notesCard">
+      <label htmlFor="notes">Notes for this call</label>
+      <textarea
+        id="notes"
+        ref={ref}
+        data-testid="notes"
+        placeholder="Optional. Saved with the status you tap."
+        value={engine.state.notes}
+        onChange={(e) => engine.setNotes(e.target.value)}
+      />
+      <div className="hint small muted">
+        While typing, use <kbd>Alt</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>, or press <kbd>Esc</kbd> then <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>.
+      </div>
+    </div>
+  );
+}
+
+function StatusButtons() {
+  const extra = useApp((s) => s.settings.extraStatuses);
+  const canTag = engine.callInProgress;
+  return (
+    <div className="statusBtns" data-testid="status-buttons">
+      {activeStatuses(extra).map((s) => (
+        <button
+          key={s.key}
+          className={`sbtn ${s.colorToken}${s.core ? '' : ' extra'}`}
+          data-testid={'status-' + s.colorToken}
+          disabled={!canTag}
+          onClick={() => tag(s.key)}
+        >
+          {s.key} <kbd>{s.hotkey}</kbd>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Controls() {
+  const { state } = engine;
+  const hasCurrent = !!engine.current;
+  const label = !state.running ? 'Start' : state.paused ? 'Resume' : 'Pause';
+  const title = !state.running ? 'Start dialing the list' : state.paused ? 'Resume auto-dial' : 'Pause auto-dial (the current call can still be tagged)';
+  return (
+    <div className="controls">
+      <button className="primary" data-testid="btn-start" title={title + '. Key: P'} disabled={!engine.leads.length} onClick={startOrPause}>
+        {label}
+      </button>
+      {state.running && (
+        <button data-testid="btn-stop" title="Stop the session" onClick={stop}>Stop</button>
+      )}
+      <button data-testid="btn-skip" title="Skip this lead for now (moves it to the end). Key: S" disabled={!hasCurrent} onClick={skip}>Skip</button>
+      <button data-testid="btn-redial" title="Dial the current number again. Key: R" disabled={!hasCurrent} onClick={redial}>Redial</button>
+      <button data-testid="btn-undo" title="Undo the last status. Key: U" disabled={!state.undoDepth} onClick={undo}>Undo</button>
+    </div>
+  );
+}
+
+function Stats() {
+  useTick(30_000);
+  const extra = useApp((s) => s.settings.extraStatuses);
+  const s = listStats(engine.leads, engine.records);
+  const rate = sessionRate(engine.state.sessionStartedAt, engine.state.sessionCalls, Date.now());
+  const counters: [string, number, string][] = [
+    ['Calls made', s.calls, ''],
+    ['Pitched', s.byStatus['Pitched'] || 0, statusToken('Pitched')],
+    ['Voicemail', s.byStatus['Voicemail'] || 0, statusToken('Voicemail')],
+    ['No Answer', s.byStatus['No Answer'] || 0, statusToken('No Answer')],
+  ];
+  if (extra) for (const x of EXTRA_STATUSES) counters.push([x.key, s.byStatus[x.key] || 0, x.colorToken]);
+  return (
+    <div className="card stats" data-testid="stats">
+      <div className="counters">
+        {counters.map(([name, n, cls]) => (
+          <div key={name} className={'counter ' + cls} data-testid={'counter-' + name.toLowerCase().replace(/\s+/g, '-')}>
+            <b>{n}</b>
+            <span>{name}</span>
+          </div>
+        ))}
+      </div>
+      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={s.pct} aria-label="List progress">
+        {s.segments.map((g) => (
+          <i key={g.status} className={statusToken(g.status)} style={{ width: g.pct.toFixed(2) + '%' }} title={`${g.status}: ${g.count}`} />
+        ))}
+      </div>
+      <div className="progressText">
+        <span data-testid="progress-text">
+          {s.done} of {s.total} leads done ({s.pct}%){s.retry ? `, ${s.retry} to retry` : ''}
+        </span>
+        <span data-testid="session-rate">{rate}</span>
+      </div>
+    </div>
+  );
+}
+
+export function CallPanel() {
+  useApp((s) => s.v);
+  return (
+    <section className="callPanel" aria-label="Current call">
+      <CurrentCard />
+      <NotesCard />
+      <StatusButtons />
+      <Controls />
+      <Stats />
+    </section>
+  );
+}

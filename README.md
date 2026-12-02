@@ -1,2 +1,80 @@
-# Auto-Dialer
-Auto Dialer for Work
+# Auto-Next Dialer
+
+A Windows calling tool for sales teams on **Yeastar Linkus**. You work through a lead list, tap a status after each call
+(No Answer, Pitched, Voicemail), and **the next number dials automatically**. Results and notes are saved as you go and
+export to Excel or CSV.
+
+This page is for reps. Developers: see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Set up (once per computer)
+
+1. Install and sign in to **Linkus Desktop Client**.
+2. Install **Auto-Next Dialer** with `Auto-Next-Dialer-Setup-x.y.z.exe`. It adds a Start menu and desktop shortcut.
+3. Tell Windows to send phone numbers to Linkus: **Settings > Apps > Default apps**, search for **TEL**, choose
+   **Linkus Desktop Client**. (The blue banner in the app has an **Open Default apps** button.)
+4. In the app, press **Test dial** and type your own mobile number. Linkus should open and start calling it. Hang up.
+5. Open **Settings** and fill in:
+   - **Default country**: used when a lead has no country and the number has no `+` code.
+   - **Your name**: saved with each call for the call log.
+
+Want to practice first? Press **Try with sample leads**. It turns on **Test mode**, so nothing is really dialed.
+
+## Daily use
+
+1. **Get your leads in.** Copy the rows in Excel or Google Sheets and press **Paste list**, or press **Import** and pick
+   an `.xlsx` or `.csv` file. Check that the columns are matched correctly (a Mobile column is required), then **Import**.
+2. Press **Start** (or `P`). The first number opens in Linkus and dials.
+3. Have the call. Type notes if you need to.
+4. Tap the result: **No Answer** (`1`), **Pitched** (`2`) or **Voicemail** (`3`). It is saved and the next lead dials.
+5. When you are done, press **Export** to save the results as Excel or CSV.
+
+### Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `1` `2` `3` | No Answer, Pitched, Voicemail |
+| `4` `5` `6` | Callback, Not Interested, Wrong Number (turn on Extra statuses in Settings) |
+| `Alt` + number | The same, while you are typing in the notes box |
+| `Esc` | Leave the notes box, or close a dialog |
+| `P` | Start, Pause, Resume |
+| `S` | Skip this lead for now (it moves to the end) |
+| `R` | Redial the current number |
+| `U` | Undo the last status |
+
+Shortcuts only work while the app window is in front.
+
+### Good to know
+
+- **No Answer leads come back.** They move to the end of the list and are called again, up to 2 calls per lead
+  (change this in Settings).
+- **Pause** stops auto-dial. You can still tag the call you are on.
+- **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang
+  that up, tag the call again, then press Resume.
+- **Call** on any row dials that lead right away, even one that already has a status.
+- The app cannot see when a call ends in Linkus. Your status tap is what moves the list forward, and the timer shows
+  the time since dialing, not exact talk time.
+- Numbers are cleaned automatically: spaces and brackets are removed, `00` becomes `+`, and the country code is added.
+  A number the app is unsure about shows an amber warning.
+- **Lists**: use the list selector and **List options** to keep one list per campaign or event.
+- An exported file can be imported again later. Statuses, call counts and notes come back with it.
+
+## Your data
+
+Everything is saved on your computer the moment you tap a status. Closing the app or a crash does not lose results.
+
+- **Settings > Back up now** saves all lists and results into one file. **Restore from a backup** loads such a file.
+- The app also keeps one automatic backup per day (the last 7 days) in the data folder (**Settings > Open folder**).
+- To move to a new computer: back up on the old one, install the app on the new one, restore.
+
+## Updates
+
+The app checks for updates by itself, downloads them in the background and installs them the next time you close it.
+
+## Trouble?
+
+| Problem | Fix |
+|---|---|
+| Nothing happens when a call should dial | Repeat step 3 of the setup: **TEL** must point to Linkus Desktop Client. Make sure Linkus is running and signed in. |
+| "Test mode: would dial ..." appears instead of a call | Test mode is on. Turn it off in Settings. |
+| A number has "No country code" | Add the lead's country, or set a Default country in Settings. |
+| Windows warns about an unknown publisher when installing | Click **More info > Run anyway**. The installer is not code-signed yet. |

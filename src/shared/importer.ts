@@ -1,0 +1,246 @@
+import { countryCode, normKey } from './countries';
+import { cleanNumber, looksPhone } from './phone';
+import { parseStatus, statusDef } from './statuses';
+import { uid, type Lead } from './types';
+
+export type FieldKey =
+  | 'ignore'
+  | 'name'
+  | 'first'
+  | 'last'
+  | 'company'
+  | 'title'
+  | 'country'
+  | 'mobile'
+  | 'dialed'
+  | 'status'
+  | 'notes'
+  | 'attempts'
+  | 'retry'
+  | 'lastCalled'
+  | 'minutes';
+
+export const FIELDS: [FieldKey, string][] = [
+  ['ignore', 'Ignore'],
+  ['name', 'Name'],
+  ['first', 'First name'],
+  ['last', 'Last name'],
+  ['company', 'Company'],
+  ['title', 'Job Title'],
+  ['country', 'Country'],
+  ['mobile', 'Mobile'],
+  ['dialed', 'Dialed Number'],
+  ['status', 'Status'],
+  ['notes', 'Notes'],
+  ['attempts', 'Calls'],
+  ['retry', 'Retry Pending'],
+  ['lastCalled', 'Last Called'],
+  ['minutes', 'Time on Calls (min)'],
+];
+
+const FIELD_ALIASES: Record<Exclude<FieldKey, 'ignore'>, string[]> = {
+  name: ['name', 'full name', 'fullname', 'contact', 'contact name', 'lead', 'lead name', 'person', 'ime', 'ime i prezime'],
+  first: ['first name', 'firstname', 'first', 'given name', 'forename'],
+  last: ['last name', 'lastname', 'surname', 'family name', 'last', 'prezime'],
+  company: ['company', 'company name', 'organisation', 'organization', 'account', 'account name', 'business', 'firm', 'employer'],
+  title: ['job title', 'title', 'position', 'role', 'designation', 'job', 'job position'],
+  country: ['country', 'country name', 'nation', 'country region', 'country code'],
+  mobile: [
+    'mobile', 'mobile number', 'mobile phone', 'phone', 'phone number', 'cell', 'cell phone', 'cellphone', 'telephone', 'tel',
+    'number', 'contact number', 'whatsapp', 'mob', 'gsm', 'direct phone', 'phone mobile', 'mobile no', 'phone no',
+  ],
+  dialed: ['dialed number', 'dialled number'],
+  status: ['status', 'outcome', 'result', 'call status', 'call result'],
+  notes: ['notes', 'note', 'comments', 'comment', 'remarks'],
+  attempts: ['calls', 'attempts', 'attempt', 'call attempts'],
+  retry: ['retry pending', 'retry'],
+  lastCalled: ['last called'],
+  minutes: ['time on calls min', 'time on calls'],
+};
+const ALIAS_INDEX = new Map<string, FieldKey>();
+for (const [f, list] of Object.entries(FIELD_ALIASES)) for (const a of list) ALIAS_INDEX.set(a, f as FieldKey);
+
+/** Tab if present, else ";" when there are more ";" than ",", else ",". */
+export function detectDelimiter(text: string): string {
+  const firstLine = text.split('\n').find((x) => x.trim()) || '';
+  const count = (ch: string) => firstLine.split(ch).length - 1;
+  return count('\t') ? '\t' : count(';') > count(',') ? ';' : count(',') ? ',' : '\t';
+}
+
+/** Parse pasted or file text (CSV, TSV, ";" separated) into trimmed rows, dropping empty rows. */
+export function parseDelimited(input: unknown): string[][] {
+  const text = String(input ?? '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const delim = detectDelimiter(text);
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i++; } else inQ = false;
+      } else cell += ch;
+    } else if (ch === '"' && cell === '') inQ = true;
+    else if (ch === delim) { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  row.push(cell);
+  rows.push(row);
+  return rows.map((r) => r.map((c) => c.trim())).filter((r) => r.some((c) => c !== ''));
+}
+
+export interface MappingGuess {
+  hasHeader: boolean;
+  map: FieldKey[];
+}
+
+/** Guess what each column holds, from a header row when there is one, otherwise from the values. */
+export function guessMapping(rows: string[][]): MappingGuess {
+  const first = rows[0] || [];
+  const ncol = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  const headerHits = first.map((c) => ALIAS_INDEX.get(normKey(c)) || null);
+  const hasHeader = headerHits.some(Boolean) && !first.some(looksPhone);
+  const map: FieldKey[] = new Array(ncol).fill('ignore');
+  if (hasHeader) {
+    headerHits.forEach((f, i) => { if (f && !map.includes(f)) map[i] = f; });
+    return { hasHeader, map };
+  }
+  // No header: guess from the values (first 30 rows).
+  const sample = rows.slice(0, 30);
+  const share = (i: number, test: (v: string) => boolean) => {
+    const v = sample.map((r) => r[i]).filter((x) => x);
+    return v.length ? v.filter(test).length / v.length : 0;
+  };
+  for (let i = 0; i < ncol; i++) {
+    if (!map.includes('mobile') && share(i, looksPhone) > 0.6) map[i] = 'mobile';
+    else if (!map.includes('country') && share(i, (x) => !!countryCode(x) && !looksPhone(x)) > 0.6) map[i] = 'country';
+    else if (!map.includes('status') && share(i, (x) => !!parseStatus(x)) > 0.6) map[i] = 'status';
+  }
+  const order: FieldKey[] = ['name', 'company', 'title', 'notes'];
+  for (let i = 0; i < ncol; i++) {
+    if (map[i] !== 'ignore') continue;
+    const f = order.find((o) => !map.includes(o));
+    if (f) map[i] = f;
+  }
+  return { hasHeader, map };
+}
+
+export interface LeadFields {
+  name?: string;
+  company?: string;
+  title?: string;
+  country?: string;
+  mobile?: string;
+  /** The cleaned number from an earlier export. Used when the raw number alone has no country code. */
+  dialed?: string;
+  status?: string;
+  notes?: string;
+  attempts?: string;
+  retry?: string;
+  lastCalled?: string;
+  minutes?: string;
+}
+
+function parseStamp(text: string | undefined): number | null {
+  const m = String(text || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (!m) return null;
+  const t = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
+/** Build a lead from loose text fields (import, paste, Add lead row). */
+export function makeLead(f: LeadFields, listId: string, position: number, defaultCountry = ''): Lead {
+  let { number, warning } = cleanNumber(f.mobile, f.country, defaultCountry);
+  if (!number.startsWith('+') && /^\s*\+/.test(f.dialed || '')) ({ number, warning } = cleanNumber(f.dialed));
+  const status = parseStatus(f.status) || 'Queued';
+  const wantsRetry = /^(yes|true|1|y)$/i.test(String(f.retry || '').trim());
+  const minutes = parseFloat(String(f.minutes || '').replace(',', '.'));
+  return {
+    id: uid(),
+    listId,
+    position,
+    name: (f.name || '').trim(),
+    company: (f.company || '').trim(),
+    title: (f.title || '').trim(),
+    country: (f.country || '').trim(),
+    mobileRaw: (f.mobile || '').trim(),
+    number,
+    numberWarning: warning,
+    status,
+    prevStatus: null,
+    // Only a retryable status (No Answer) can be waiting for a retry.
+    pendingRetry: wantsRetry && !!statusDef(status)?.retryable,
+    attempts: Math.max(0, parseInt(String(f.attempts || ''), 10) || 0),
+    notes: (f.notes || '').trim(),
+    lastCalledAt: parseStamp(f.lastCalled),
+    totalCallSeconds: Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes * 60) : 0,
+    createdAt: Date.now(),
+  };
+}
+
+export interface BuildOptions {
+  listId: string;
+  hasHeader: boolean;
+  map: FieldKey[];
+  skipDuplicates: boolean;
+  /** Cleaned numbers already in the list. */
+  existingNumbers: Iterable<string>;
+  /** Position for the first new lead. */
+  startPosition: number;
+  defaultCountry?: string;
+}
+
+export interface BuildResult {
+  leads: Lead[];
+  added: number;
+  duplicates: number;
+  noNumber: number;
+}
+
+/** Turn parsed rows into leads using the chosen column mapping. */
+export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
+  const data = o.hasHeader ? rows.slice(1) : rows;
+  const existing = new Set<string>([...o.existingNumbers].filter(Boolean));
+  const leads: Lead[] = [];
+  let duplicates = 0;
+  let noNumber = 0;
+  let pos = o.startPosition;
+  for (const r of data) {
+    const f: Record<string, string> = {};
+    o.map.forEach((m, i) => {
+      const v = r[i];
+      if (m !== 'ignore' && v != null && v !== '') f[m] = f[m] ? f[m] + ' ' + v : v;
+    });
+    if (!f.name && (f.first || f.last)) f.name = [f.first, f.last].filter(Boolean).join(' ');
+    if (!f.mobile && f.dialed) f.mobile = f.dialed;
+    if (!f.mobile) { noNumber++; continue; }
+    const l = makeLead(f, o.listId, pos, o.defaultCountry);
+    if (!l.number) { noNumber++; continue; }
+    if (o.skipDuplicates && existing.has(l.number)) { duplicates++; continue; }
+    existing.add(l.number);
+    leads.push(l);
+    pos++;
+  }
+  return { leads, added: leads.length, duplicates, noNumber };
+}
+
+/** "Added 4 leads, skipped 1 duplicate, 1 without a number." */
+export function importSummary(r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'>): string {
+  return (
+    `Added ${r.added} lead${r.added === 1 ? '' : 's'}` +
+    (r.duplicates ? `, skipped ${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'}` : '') +
+    (r.noNumber ? `, ${r.noNumber} without a number` : '') +
+    '.'
+  );
+}
+
+export const SAMPLE_ROWS: string[][] = [
+  ['Elena Petrova', 'Balkan Freight Group', 'Head of Procurement', 'Bulgaria', '+359 88 412 7730'],
+  ['Marko Jovanovski', 'Vardar Logistics', 'Operations Director', 'North Macedonia', '070 123 456'],
+  ['Ana Kovač', 'Adria Cargo d.o.o.', 'Purchasing Manager', 'Croatia', '091 555 0101'],
+  ['Stefan Nikolić', 'Danube Trade', 'CEO', 'Serbia', '(064) 555-0199'],
+  ['Ioana Popescu', 'Carpathia Supply', 'Supply Chain Lead', 'Romania', '0040 722 555 010'],
+  ['Nikos Papadakis', 'Aegean Shipping', 'Fleet Manager', 'Greece', '69 4555 0123'],
+];

@@ -1,0 +1,448 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { COUNTRY_NAMES } from '../../../shared/countries';
+import { fmtDur } from '../../../shared/format';
+import { FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
+import { STATUSES } from '../../../shared/statuses';
+import type { Settings, StatusKey } from '../../../shared/types';
+import {
+  backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
+  testDial, useApp,
+} from '../store';
+
+/* ---------- Building blocks ---------------------------------------------------- */
+
+export function Modal({ title, size, onClose, footer, children, testId }: {
+  title: string; size?: 'narrow' | 'wide'; onClose: () => void; footer: ReactNode; children: ReactNode; testId?: string;
+}) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const first = bodyRef.current?.querySelector<HTMLElement>('[data-autofocus], textarea, input, select');
+      first?.focus();
+      if (first instanceof HTMLInputElement && first.type === 'text') first.select();
+    }, 30);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="modalBack" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={'modal ' + (size || '')} role="dialog" aria-modal="true" aria-label={title} data-testid={testId}>
+        <header>
+          <h3>{title}</h3>
+          <button className="ghost" aria-label="Close" onClick={onClose}>✕</button>
+        </header>
+        <div className="body" ref={bodyRef}>{children}</div>
+        <footer>{footer}</footer>
+      </div>
+    </div>
+  );
+}
+
+export function Toasts() {
+  const toasts = useApp((s) => s.toasts);
+  return (
+    <div id="toasts" role="status" aria-live="polite" data-testid="toasts">
+      {toasts.map((t) => (
+        <div key={t.id} className="toast">{t.text}</div>
+      ))}
+    </div>
+  );
+}
+
+/** Confirm and prompt dialogs (Electron has no window.prompt). */
+export function AskDialog() {
+  const ask = useApp((s) => s.ask);
+  const [value, setValue] = useState('');
+  useEffect(() => setValue(ask?.defaultValue || ''), [ask]);
+  useEffect(() => {
+    if (!ask) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') ask.resolve(null);
+      else if (e.key === 'Enter' && ask.kind === 'confirm') { e.preventDefault(); ask.resolve(''); }
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [ask]);
+  if (!ask) return null;
+  const ok = () => ask.resolve(ask.kind === 'prompt' ? value : '');
+  return (
+    <Modal
+      title={ask.title}
+      size="narrow"
+      testId="ask-dialog"
+      onClose={() => ask.resolve(null)}
+      footer={
+        <>
+          <button data-testid="ask-cancel" onClick={() => ask.resolve(null)}>Cancel</button>
+          <button className={ask.danger ? 'danger' : 'primary'} data-testid="ask-ok" onClick={ok}>{ask.confirmLabel || 'OK'}</button>
+        </>
+      }
+    >
+      <p>{ask.message}</p>
+      {ask.kind === 'prompt' && (
+        <input
+          type="text"
+          data-testid="ask-input"
+          style={{ width: '100%' }}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && ok()}
+        />
+      )}
+    </Modal>
+  );
+}
+
+/* ---------- Paste / import -------------------------------------------------------- */
+
+function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows?: string[][] }) {
+  const defaultSkip = useApp((s) => s.settings.skipDuplicates);
+  const [text, setText] = useState('');
+  const [hasHeader, setHasHeader] = useState(false);
+  const [map, setMap] = useState<FieldKey[]>([]);
+  const [skipDup, setSkipDup] = useState(defaultSkip);
+
+  const parsed = useMemo(() => fileRows || parseDelimited(text), [fileRows, text]);
+  // Guess the columns again whenever the rows change. Manual choices are kept until then.
+  useEffect(() => {
+    const g = guessMapping(parsed);
+    setMap(g.map);
+    setHasHeader(g.hasHeader);
+  }, [parsed]);
+
+  const ncol = parsed.reduce((m, r) => Math.max(m, r.length), 0);
+  const mapping = Array.from({ length: ncol }, (_, i) => map[i] || 'ignore');
+  const data = hasHeader ? parsed.slice(1) : parsed;
+  const noMobile = !mapping.includes('mobile') && !mapping.includes('dialed');
+  const doImport = () => {
+    if (importRows(parsed, mapping, hasHeader, skipDup)) closeModal();
+  };
+
+  return (
+    <Modal
+      title={sourceName ? 'Import ' + sourceName : 'Paste a list'}
+      size="wide"
+      testId="import-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button onClick={closeModal}>Cancel</button>
+          <button className="primary" data-testid="import-go" disabled={!data.length || noMobile} onClick={doImport}>Import</button>
+        </>
+      }
+    >
+      {fileRows ? (
+        <p className="fileNote">Check the column matching below before importing <b>{sourceName}</b>.</p>
+      ) : (
+        <>
+          <p className="muted">
+            Copy the rows in Excel or Google Sheets (Ctrl+C) and paste them here (Ctrl+V). A header row is optional. Check the column matching
+            below before importing.
+          </p>
+          <textarea
+            className="paste"
+            data-testid="paste-text"
+            placeholder={'Name\tCompany\tJob Title\tCountry\tMobile\nElena Petrova\tBalkan Freight Group\tHead of Procurement\tBulgaria\t+359 88 412 7730'}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              // Take the clipboard text in one step. Letting the text box insert thousands of lines itself is very slow.
+              const pasted = e.clipboardData.getData('text/plain');
+              if (!pasted) return;
+              e.preventDefault();
+              const ta = e.currentTarget;
+              setText(ta.value.slice(0, ta.selectionStart) + pasted + ta.value.slice(ta.selectionEnd));
+            }}
+          />
+        </>
+      )}
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 8 }}>
+        <label className="check">
+          <input type="checkbox" data-testid="import-header" checked={hasHeader} onChange={(e) => setHasHeader(e.target.checked)} /> First row is a header
+        </label>
+        <label className="check">
+          <input type="checkbox" data-testid="import-skipdup" checked={skipDup} onChange={(e) => setSkipDup(e.target.checked)} /> Skip numbers already in this list
+        </label>
+      </div>
+      {parsed.length > 0 && (
+        <>
+          <div className="small" style={{ marginTop: 12 }} data-testid="import-count">
+            <b>{data.length}</b> row{data.length === 1 ? '' : 's'} found{data.length > 6 ? ', first 6 shown' : ''}.{' '}
+            {noMobile && <span className="err">Pick which column is the Mobile number.</span>}
+          </div>
+          <div className="preview">
+            <table>
+              <thead>
+                <tr>
+                  {mapping.map((m, i) => (
+                    <th key={i}>
+                      <select
+                        data-testid={'import-col-' + i}
+                        value={m}
+                        onChange={(e) => {
+                          const next = mapping.slice();
+                          next[i] = e.target.value as FieldKey;
+                          setMap(next);
+                        }}
+                      >
+                        {FIELDS.map(([v, label]) => (
+                          <option key={v} value={v}>{label}</option>
+                        ))}
+                      </select>
+                      {hasHeader && <div className="small muted" style={{ fontWeight: 400, marginTop: 2 }}>{parsed[0][i] || ''}</div>}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.slice(0, 6).map((r, ri) => (
+                  <tr key={ri}>
+                    {mapping.map((_, i) => (
+                      <td key={i}>{r[i] || ''}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+/* ---------- Edit lead ------------------------------------------------------------- */
+
+function EditLeadModal({ leadId }: { leadId: string }) {
+  const lead = engine.leads.find((l) => l.id === leadId);
+  const [f, setF] = useState(() => ({
+    name: lead?.name || '', company: lead?.company || '', title: lead?.title || '', country: lead?.country || '',
+    mobileRaw: lead?.mobileRaw || '', notes: lead?.notes || '', status: (lead?.status || 'Queued') as StatusKey, pendingRetry: !!lead?.pendingRetry,
+  }));
+  if (!lead) return null;
+  const calling = lead.status === 'Calling';
+  const clean = previewNumber(f.mobileRaw, f.country);
+  const history = engine.records.filter((r) => r.leadId === lead.id);
+  const field = (k: keyof typeof f) => ({
+    value: f[k] as string,
+    onChange: (e: { target: { value: string } }) => setF((p) => ({ ...p, [k]: e.target.value })),
+  });
+  const save = () => {
+    saveLead(lead.id, f);
+    closeModal();
+  };
+  return (
+    <Modal
+      title="Edit lead"
+      testId="edit-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button className="danger left" data-testid="edit-delete" onClick={() => void deleteLead(lead.id).then((ok) => ok && closeModal())}>
+            Delete lead
+          </button>
+          <button onClick={closeModal}>Cancel</button>
+          <button className="primary" data-testid="edit-save" onClick={save}>Save</button>
+        </>
+      }
+    >
+      <div className="form">
+        <label htmlFor="e_name">Name</label><input id="e_name" {...field('name')} />
+        <label htmlFor="e_company">Company</label><input id="e_company" {...field('company')} />
+        <label htmlFor="e_title">Job title</label><input id="e_title" {...field('title')} />
+        <label htmlFor="e_country">Country</label><input id="e_country" list="countryList" {...field('country')} />
+        <label htmlFor="e_mobile">Mobile</label>
+        <div>
+          <input id="e_mobile" style={{ width: '100%' }} {...field('mobileRaw')} />
+          <div className="small muted" style={{ marginTop: 3 }} data-testid="edit-clean">
+            {clean.number ? 'Will dial ' + clean.number + (clean.warning ? '. ' + clean.warning : '') : clean.warning}
+          </div>
+        </div>
+        <label htmlFor="e_status">Status</label>
+        <div className="row">
+          <select id="e_status" data-testid="edit-status" disabled={calling} value={calling ? 'Calling' : f.status} onChange={(e) => setF((p) => ({ ...p, status: e.target.value as StatusKey }))}>
+            {(calling ? ['Calling'] : ['Queued', ...STATUSES.map((s) => s.key)]).map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          <label className="check small">
+            <input type="checkbox" checked={f.pendingRetry} onChange={(e) => setF((p) => ({ ...p, pendingRetry: e.target.checked }))} /> Retry queued
+          </label>
+        </div>
+        <label htmlFor="e_notes">Notes</label><textarea id="e_notes" rows={3} {...field('notes')} />
+        {history.length > 0 && (
+          <div className="full">
+            <div className="muted small" style={{ marginBottom: 4 }}>Call history</div>
+            <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+              {history.map((h) => (
+                <li key={h.id}>
+                  {new Date(h.endedAt).toLocaleString()} : <b>{h.status}</b> ({fmtDur(h.durationSec)}){h.note ? ', ' + h.note : ''}
+                  {h.userName ? ` (${h.userName})` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- Settings ---------------------------------------------------------------- */
+
+function SettingsModal() {
+  const current = useApp((s) => s.settings);
+  const boot = useApp((s) => s.boot);
+  const [st, setSt] = useState<Settings>(current);
+  const up = (patch: Partial<Settings>) => setSt((p) => ({ ...p, ...patch }));
+  const save = async () => {
+    await saveSettings({ ...st, setupDismissed: useApp.getState().settings.setupDismissed });
+    closeModal();
+  };
+  return (
+    <Modal
+      title="Settings"
+      testId="settings-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <span className="muted small left">Version {boot?.appVersion}</span>
+          <button onClick={closeModal}>Cancel</button>
+          <button className="primary" data-testid="settings-save" onClick={() => void save()}>Save</button>
+        </>
+      }
+    >
+      <div className="form">
+        <h4>Calling</h4>
+        <label htmlFor="s_proto">Dial using</label>
+        <div>
+          <select id="s_proto" data-testid="set-method" value={st.dialMethod} onChange={(e) => up({ dialMethod: e.target.value as Settings['dialMethod'] })}>
+            <option value="tel">tel: links (Linkus Desktop, recommended)</option>
+            <option value="callto">callto: links</option>
+            <option value="sip">sip: links</option>
+            <option value="yeastar-api" disabled>Yeastar API (coming later, needs the PBX admin)</option>
+          </select>{' '}
+          <button onClick={() => void testDial()}>Test dial</button>
+        </div>
+        <label>Test mode</label>
+        <label className="check">
+          <input type="checkbox" data-testid="set-test" checked={st.testMode} onChange={(e) => up({ testMode: e.target.checked })} /> Do not really dial.
+          Shows the number instead (for practice and training).
+        </label>
+        <label>No Answer retry</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-retry" checked={st.retryNoAnswer} onChange={(e) => up({ retryNoAnswer: e.target.checked })} /> Move No
+            Answer leads to the end of the list for another try
+          </label>
+          <div style={{ marginTop: 6 }} className="small">
+            Up to{' '}
+            <select data-testid="set-max" value={st.maxAttempts} onChange={(e) => up({ maxAttempts: +e.target.value })}>
+              {[2, 3, 4, 5].map((n) => (<option key={n} value={n}>{n}</option>))}
+            </select>{' '}
+            calls per lead in total
+          </div>
+        </div>
+        <label>Extra statuses</label>
+        <label className="check">
+          <input type="checkbox" data-testid="set-extra" checked={st.extraStatuses} onChange={(e) => up({ extraStatuses: e.target.checked })} /> Show
+          Callback, Not Interested and Wrong Number (keys 4, 5, 6)
+        </label>
+        <label htmlFor="s_delay">Pause before next dial</label>
+        <div>
+          <select id="s_delay" data-testid="set-delay" value={st.dialDelaySec} onChange={(e) => up({ dialDelaySec: +e.target.value })}>
+            {[0, 1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>{n ? `${n} second${n > 1 ? 's' : ''}` : 'None, dial at once'}</option>
+            ))}
+          </select>
+          <div className="small muted" style={{ marginTop: 3 }}>A short pause gives you time to cancel (press P) before the next number dials.</div>
+        </div>
+        <label htmlFor="s_country">Default country</label>
+        <div>
+          <input id="s_country" data-testid="set-country" list="settingsCountries" style={{ width: '100%' }} placeholder="e.g. North Macedonia" value={st.defaultCountry} onChange={(e) => up({ defaultCountry: e.target.value })} />
+          <datalist id="settingsCountries">{COUNTRY_NAMES.map((c) => (<option key={c} value={c} />))}</datalist>
+          <div className="small muted" style={{ marginTop: 3 }}>Used to add the dialing code when a lead has no country and its number has no + code.</div>
+        </div>
+
+        <h4>This computer</h4>
+        <label htmlFor="s_rep">Your name</label>
+        <div>
+          <input id="s_rep" data-testid="set-rep" style={{ width: '100%' }} placeholder="Optional" value={st.repName} onChange={(e) => up({ repName: e.target.value })} />
+          <div className="small muted" style={{ marginTop: 3 }}>Saved with each call, for the call log export.</div>
+        </div>
+        <label>Data folder</label>
+        <div>
+          <div className="path" data-testid="data-dir">{boot?.dataDir}</div>
+          <div className="row" style={{ marginTop: 6 }}>
+            <button onClick={() => void window.api.openDataFolder()}>Open folder</button>
+            <button onClick={() => void changeDataFolder()}>Move data...</button>
+          </div>
+        </div>
+        <label>Backup</label>
+        <div>
+          <div className="row">
+            <button data-testid="btn-backup" onClick={() => void backup()}>Back up now...</button>
+            <button onClick={() => void restore()}>Restore from a backup...</button>
+          </div>
+          <div className="small muted" style={{ marginTop: 3 }}>The app also keeps one automatic backup per day (last 7 days) in the data folder.</div>
+        </div>
+        <label>Updates</label>
+        <div className="row">
+          <button onClick={() => void window.api.checkForUpdates()}>Check for updates</button>
+          <span className="small muted">Updates download in the background and install when you close the app.</span>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- Help --------------------------------------------------------------------- */
+
+function HelpModal() {
+  return (
+    <Modal title="How to use the Auto-Next Dialer" testId="help-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+      <div className="help">
+        <h4>One-time setup on each computer</h4>
+        <ol>
+          <li>Install and sign in to <b>Linkus Desktop Client</b>.</li>
+          <li>Windows: <b>Settings &gt; Apps &gt; Default apps</b>, search for <b>TEL</b> and pick <b>Linkus Desktop Client</b>.</li>
+          <li>Press <b>Test dial</b> (in the setup banner or in Settings) and type your own mobile number. Linkus should open and call it.</li>
+          <li>Not sure it works yet? Turn on <b>Test mode</b> in Settings to practice without dialing.</li>
+        </ol>
+        <h4>Calling session</h4>
+        <ol>
+          <li>Paste your lead list, or import an Excel or CSV file.</li>
+          <li>Press <b>Start</b>. The first number opens in Linkus and dials.</li>
+          <li>Have the call and type notes if needed.</li>
+          <li>Tap <b>No Answer</b>, <b>Pitched</b> or <b>Voicemail</b>. The status is saved and the next lead dials.</li>
+          <li><b>Pause</b> stops auto-dial at any time. <b>Export</b> saves the results as Excel or CSV.</li>
+        </ol>
+        <h4>Keyboard shortcuts</h4>
+        <ul>
+          <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail (and <kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> for extra statuses)</li>
+          <li>While typing notes: <kbd>Alt</kbd>+number, or <kbd>Esc</kbd> to leave the notes box</li>
+          <li><kbd>P</kbd> start, pause or resume. <kbd>S</kbd> skip. <kbd>R</kbd> redial. <kbd>U</kbd> undo the last status.</li>
+          <li>Shortcuts only work while this window is in front.</li>
+        </ul>
+        <h4>Good to know</h4>
+        <ul>
+          <li>Numbers are cleaned automatically: spaces, dashes and brackets are removed, 00 becomes +, and the country's dialing code is added when it is missing.</li>
+          <li>No Answer leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
+          <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
+          <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
+          <li>Your lists are saved on this computer. Use Export to share results, and Settings &gt; Backup to copy everything to another computer.</li>
+          <li>An exported file can be imported back in later. Statuses, calls and notes come with it.</li>
+        </ul>
+      </div>
+    </Modal>
+  );
+}
+
+export function Modals() {
+  const modal = useApp((s) => s.modal);
+  useApp((s) => s.v);
+  if (!modal) return null;
+  if (modal.type === 'import') return <ImportModal sourceName={modal.sourceName} rows={modal.rows} />;
+  if (modal.type === 'edit') return <EditLeadModal leadId={modal.leadId} />;
+  if (modal.type === 'settings') return <SettingsModal />;
+  return <HelpModal />;
+}

@@ -1,0 +1,291 @@
+import Database from 'better-sqlite3';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { recleanLead } from '../shared/phone';
+import {
+  DEFAULT_SETTINGS, normalizeSettings, uid,
+  type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
+} from '../shared/types';
+
+const SCHEMA_VERSION = 1;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS lists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS leads (
+  id TEXT PRIMARY KEY,
+  list_id TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  position REAL NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  company TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT '',
+  mobile_raw TEXT NOT NULL DEFAULT '',
+  number TEXT NOT NULL DEFAULT '',
+  number_warning TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Queued',
+  prev_status TEXT,
+  pending_retry INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  last_called_at INTEGER,
+  total_call_seconds INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS leads_list ON leads(list_id, position);
+CREATE TABLE IF NOT EXISTS call_records (
+  id TEXT PRIMARY KEY,
+  lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  list_id TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER NOT NULL,
+  duration_sec INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'uri',
+  user_name TEXT
+);
+CREATE INDEX IF NOT EXISTS records_list ON call_records(list_id, ended_at);
+CREATE INDEX IF NOT EXISTS records_lead ON call_records(lead_id);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+interface LeadRow {
+  id: string; list_id: string; position: number; name: string; company: string; title: string; country: string;
+  mobile_raw: string; number: string; number_warning: string; status: string; prev_status: string | null;
+  pending_retry: number; attempts: number; notes: string; last_called_at: number | null; total_call_seconds: number; created_at: number;
+}
+interface RecordRow {
+  id: string; lead_id: string; list_id: string; started_at: number; ended_at: number; duration_sec: number;
+  status: string; note: string; source: string; user_name: string | null;
+}
+
+const toLead = (r: LeadRow): Lead => ({
+  id: r.id, listId: r.list_id, position: r.position, name: r.name, company: r.company, title: r.title, country: r.country,
+  mobileRaw: r.mobile_raw, number: r.number, numberWarning: r.number_warning, status: r.status as StatusKey,
+  prevStatus: (r.prev_status as StatusKey | null) || null, pendingRetry: !!r.pending_retry, attempts: r.attempts, notes: r.notes,
+  lastCalledAt: r.last_called_at || null, totalCallSeconds: r.total_call_seconds, createdAt: r.created_at,
+});
+const fromLead = (l: Lead) => ({
+  id: l.id, list_id: l.listId, position: l.position, name: l.name, company: l.company, title: l.title, country: l.country,
+  mobile_raw: l.mobileRaw, number: l.number, number_warning: l.numberWarning, status: l.status, prev_status: l.prevStatus,
+  pending_retry: l.pendingRetry ? 1 : 0, attempts: l.attempts, notes: l.notes, last_called_at: l.lastCalledAt,
+  total_call_seconds: l.totalCallSeconds, created_at: l.createdAt,
+});
+const toRecord = (r: RecordRow): CallRecord => ({
+  id: r.id, leadId: r.lead_id, listId: r.list_id, startedAt: r.started_at, endedAt: r.ended_at, durationSec: r.duration_sec,
+  status: r.status as StatusKey, note: r.note, source: r.source === 'api' ? 'api' : 'uri', userName: r.user_name || undefined,
+});
+
+/** Throws when the file is not an Auto-Next Dialer database. */
+export function assertDialerDatabase(file: string): void {
+  let db: Database.Database | null = null;
+  try {
+    db = new Database(file, { readonly: true, fileMustExist: true });
+    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
+    for (const t of ['lists', 'leads', 'call_records', 'settings']) {
+      if (!tables.includes(t)) throw new Error('This file is not an Auto-Next Dialer backup.');
+    }
+    const v = db.pragma('user_version', { simple: true }) as number;
+    if (v > SCHEMA_VERSION) throw new Error('This backup was made by a newer version of the app. Update the app first.');
+  } catch (e) {
+    if (e instanceof Error && /Auto-Next Dialer|newer version/.test(e.message)) throw e;
+    throw new Error('This file is not an Auto-Next Dialer backup.');
+  } finally {
+    db?.close();
+  }
+}
+
+export class Store {
+  private db: Database.Database;
+  readonly file: string;
+
+  constructor(file: string) {
+    this.file = file;
+    if (file !== ':memory:' && !existsSync(dirname(file))) mkdirSync(dirname(file), { recursive: true });
+    this.db = new Database(file);
+    this.db.pragma('journal_mode = WAL');
+    this.db.pragma('synchronous = NORMAL');
+    this.db.pragma('foreign_keys = ON');
+    this.migrate();
+    this.recoverCallingLeads();
+    this.ensureList();
+  }
+
+  private migrate(): void {
+    const v = this.db.pragma('user_version', { simple: true }) as number;
+    if (v > SCHEMA_VERSION) throw new Error('This data was created by a newer version of Auto-Next Dialer. Please update the app.');
+    if (v < 1) {
+      this.db.exec(SCHEMA);
+      this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
+    }
+    // Future schema changes: add "if (v < 2) { ... }" steps here.
+  }
+
+  /** After a crash or power cut, a lead stuck in "Calling" goes back to its previous status. */
+  private recoverCallingLeads(): void {
+    this.db.prepare("UPDATE leads SET status = COALESCE(prev_status, 'Queued'), prev_status = NULL WHERE status = 'Calling'").run();
+  }
+
+  private ensureList(): void {
+    const n = (this.db.prepare('SELECT COUNT(*) AS n FROM lists').get() as { n: number }).n;
+    if (!n) this.saveList({ id: uid(), name: 'My call list', createdAt: Date.now(), archived: false });
+  }
+
+  /* ---------- Settings ---------- */
+
+  private getValue(key: string): string | null {
+    const r = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+    return r ? r.value : null;
+  }
+  private setValue(key: string, value: string): void {
+    this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+
+  getSettings(): Settings {
+    try {
+      return normalizeSettings(JSON.parse(this.getValue('settings') || 'null'));
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  saveSettings(input: Settings): Settings {
+    const before = this.getSettings();
+    const next = normalizeSettings(input);
+    this.setValue('settings', JSON.stringify(next));
+    if (before.defaultCountry !== next.defaultCountry) this.recleanNumbers(next.defaultCountry);
+    return next;
+  }
+
+  /** The default country changed: clean every stored number again. */
+  private recleanNumbers(defaultCountry: string): void {
+    const rows = this.db.prepare('SELECT id, mobile_raw, country, number, number_warning FROM leads').all() as LeadRow[];
+    const upd = this.db.prepare('UPDATE leads SET number = ?, number_warning = ? WHERE id = ?');
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const before = { mobileRaw: r.mobile_raw, country: r.country, number: r.number, numberWarning: r.number_warning };
+        const after = recleanLead(before, defaultCountry);
+        if (after !== before) upd.run(after.number, after.numberWarning, r.id);
+      }
+    })();
+  }
+
+  /* ---------- Lists ---------- */
+
+  getLists(): ListInfo[] {
+    const rows = this.db
+      .prepare(
+        `SELECT l.id, l.name, l.created_at, l.archived, (SELECT COUNT(*) FROM leads WHERE list_id = l.id) AS lead_count
+         FROM lists l ORDER BY l.created_at, l.rowid`,
+      )
+      .all() as { id: string; name: string; created_at: number; archived: number; lead_count: number }[];
+    return rows.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, archived: !!r.archived, leadCount: r.lead_count }));
+  }
+
+  getActiveListId(): string {
+    const lists = this.getLists();
+    const id = this.getValue('activeListId');
+    return lists.some((l) => l.id === id) ? id! : lists[0].id;
+  }
+
+  setActiveList(id: string): void {
+    this.setValue('activeListId', id);
+  }
+
+  saveList(list: CallList): void {
+    this.db
+      .prepare(
+        `INSERT INTO lists (id, name, created_at, archived) VALUES (@id, @name, @createdAt, @archived)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, archived = excluded.archived`,
+      )
+      .run({ id: list.id, name: list.name, createdAt: list.createdAt, archived: list.archived ? 1 : 0 });
+  }
+
+  deleteList(id: string): void {
+    this.db.prepare('DELETE FROM lists WHERE id = ?').run(id);
+    this.ensureList();
+  }
+
+  clearList(id: string): void {
+    this.db.prepare('DELETE FROM leads WHERE list_id = ?').run(id); // call records go with their leads
+  }
+
+  loadList(id: string): { leads: Lead[]; records: CallRecord[] } {
+    const leads = (this.db.prepare('SELECT * FROM leads WHERE list_id = ? ORDER BY position, created_at').all(id) as LeadRow[]).map(toLead);
+    const records = (this.db.prepare('SELECT * FROM call_records WHERE list_id = ? ORDER BY ended_at').all(id) as RecordRow[]).map(toRecord);
+    return { leads, records };
+  }
+
+  /* ---------- Leads and call records ---------- */
+
+  saveLeads(leads: Lead[]): void {
+    if (!leads.length) return;
+    const stmt = this.db.prepare(
+      `INSERT INTO leads (id, list_id, position, name, company, title, country, mobile_raw, number, number_warning, status,
+         prev_status, pending_retry, attempts, notes, last_called_at, total_call_seconds, created_at)
+       VALUES (@id, @list_id, @position, @name, @company, @title, @country, @mobile_raw, @number, @number_warning, @status,
+         @prev_status, @pending_retry, @attempts, @notes, @last_called_at, @total_call_seconds, @created_at)
+       ON CONFLICT(id) DO UPDATE SET
+         list_id = excluded.list_id, position = excluded.position, name = excluded.name, company = excluded.company,
+         title = excluded.title, country = excluded.country, mobile_raw = excluded.mobile_raw, number = excluded.number,
+         number_warning = excluded.number_warning, status = excluded.status, prev_status = excluded.prev_status,
+         pending_retry = excluded.pending_retry, attempts = excluded.attempts, notes = excluded.notes,
+         last_called_at = excluded.last_called_at, total_call_seconds = excluded.total_call_seconds`,
+    );
+    this.db.transaction(() => {
+      for (const l of leads) stmt.run(fromLead(l));
+    })();
+  }
+
+  deleteLeads(ids: string[]): void {
+    const stmt = this.db.prepare('DELETE FROM leads WHERE id = ?');
+    this.db.transaction(() => {
+      for (const id of ids) stmt.run(id);
+    })();
+  }
+
+  addRecord(r: CallRecord): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, user_name)
+         VALUES (@id, @leadId, @listId, @startedAt, @endedAt, @durationSec, @status, @note, @source, @userName)`,
+      )
+      .run({ ...r, userName: r.userName || null });
+  }
+
+  deleteRecords(ids: string[]): void {
+    const stmt = this.db.prepare('DELETE FROM call_records WHERE id = ?');
+    this.db.transaction(() => {
+      for (const id of ids) stmt.run(id);
+    })();
+  }
+
+  deleteRecordsForList(listId: string): void {
+    this.db.prepare('DELETE FROM call_records WHERE list_id = ?').run(listId);
+  }
+
+  /* ---------- Backup ---------- */
+
+  /** Write a consistent copy of the whole database to a file. */
+  async backupTo(file: string): Promise<void> {
+    await this.db.backup(file);
+  }
+
+  close(): void {
+    if (!this.db.open) return;
+    try {
+      this.db.pragma('wal_checkpoint(TRUNCATE)');
+    } catch {
+      /* closing anyway */
+    }
+    this.db.close();
+  }
+}

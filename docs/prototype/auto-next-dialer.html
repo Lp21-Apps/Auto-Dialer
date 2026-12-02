@@ -1,0 +1,1234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-Next Dialer</title>
+<style>
+:root{
+  --bg:#f3f4f6; --panel:#ffffff; --ink:#16191d; --muted:#5d6876; --line:#e1e4e9; --soft:#f7f8fa;
+  --accent:#1f62d6; --accent-ink:#ffffff; --accent-soft:#e6eefc; --danger:#b42318;
+  --q:#56606d;  --q-bg:#eceef2;
+  --call:#1f62d6; --call-bg:#e3ecfd;
+  --na:#8f4f00; --na-bg:#ffefcf;
+  --pi:#106b37; --pi-bg:#d8f3e3;
+  --vm:#6337b3; --vm-bg:#ebe3fa;
+  --cb:#0a6677; --cb-bg:#d4f1f6;
+  --ni:#a8201a; --ni-bg:#fde2df;
+  --wn:#5a4636; --wn-bg:#eee5dc;
+  --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
+  --radius:10px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#111418; --panel:#1a1e24; --ink:#e8ebef; --muted:#9aa4b1; --line:#2c323b; --soft:#20252c;
+    --accent:#5b93f5; --accent-ink:#0b1220; --accent-soft:#1d2a40; --danger:#f2766b;
+    --q:#a6afbb; --q-bg:#2a3038;
+    --call:#8db4ff; --call-bg:#1c2b47;
+    --na:#f3bb5c; --na-bg:#3a2c12;
+    --pi:#6cd59a; --pi-bg:#143322;
+    --vm:#b99af2; --vm-bg:#2b2142;
+    --cb:#6fd0e0; --cb-bg:#12343b;
+    --ni:#f59a92; --ni-bg:#3d1b19;
+    --wn:#d2b9a3; --wn-bg:#342a22;
+    --shadow:0 1px 2px rgba(0,0,0,.4);
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:7px 12px;font-weight:500}
+button:hover:not(:disabled){border-color:var(--muted)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.primary:hover:not(:disabled){filter:brightness(1.08)}
+button.ghost{border-color:transparent;background:transparent}
+button.ghost:hover:not(:disabled){background:var(--soft);border-color:var(--line)}
+button.danger{color:var(--danger)}
+input,select,textarea{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+kbd{font:11px/1 ui-monospace,Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:2px 5px;background:var(--soft);color:var(--muted)}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+
+/* Header */
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+.brand{font-weight:700;font-size:16px;display:flex;align-items:center;gap:8px;margin-right:8px}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--pi)}
+.tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--na-bg);color:var(--na)}
+.campaign{display:flex;align-items:center;gap:6px}
+.campaign select{max-width:220px}
+.spacer{flex:1}
+.actions{display:flex;gap:6px;flex-wrap:wrap}
+.dropdown{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 4px);background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:4px;min-width:190px;z-index:30;display:none}
+.menu.open{display:block}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:6px}
+.menu button:hover{background:var(--soft)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+
+.banner{margin:12px 16px 0;padding:10px 14px;border-radius:var(--radius);background:var(--accent-soft);border:1px solid var(--line);display:flex;gap:12px;align-items:flex-start}
+.banner p{margin:0}
+.banner .grow{flex:1}
+
+/* Layout */
+.grid{display:grid;grid-template-columns:minmax(340px,400px) 1fr;gap:16px;padding:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.callPanel{display:flex;flex-direction:column;gap:12px;position:sticky;top:70px}
+@media (max-width:900px){.callPanel{position:static}.top{position:static}.banner{flex-wrap:wrap}}
+
+/* Current call */
+.current{padding:16px}
+.current .state{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.current h2{margin:0 0 2px;font-size:22px;line-height:1.2;word-break:break-word}
+.current .sub{color:var(--muted);margin-bottom:10px}
+.current dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}
+.current dt{color:var(--muted)}
+.current dd{margin:0;word-break:break-word}
+.number{font:600 18px/1.3 ui-monospace,Consolas,monospace;letter-spacing:.3px}
+.timer{font:600 20px/1 ui-monospace,Consolas,monospace;color:var(--call)}
+.idle{text-align:center;padding:10px 4px}
+.idle .big{font-size:17px;font-weight:600;margin-bottom:4px}
+.countdown{font-size:30px;font-weight:700;color:var(--call)}
+.pulse{width:9px;height:9px;border-radius:50%;background:var(--call);display:inline-block;margin-right:6px;animation:p 1.2s infinite}
+@keyframes p{0%{box-shadow:0 0 0 0 rgba(31,98,214,.5)}70%{box-shadow:0 0 0 8px rgba(31,98,214,0)}100%{box-shadow:0 0 0 0 rgba(31,98,214,0)}}
+.notesCard{padding:12px}
+.notesCard label{font-weight:600;display:block;margin-bottom:6px}
+.notesCard textarea{width:100%;min-height:74px;resize:vertical}
+.notesCard .hint{margin-top:4px}
+
+.statusBtns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.sbtn{padding:14px 8px;border-radius:10px;font-weight:700;font-size:15px;border:2px solid transparent;display:flex;flex-direction:column;align-items:center;gap:4px}
+.sbtn kbd{background:rgba(255,255,255,.55);color:inherit;border-color:currentColor;opacity:.75}
+.sbtn.na{background:var(--na-bg);color:var(--na)} .sbtn.na:hover:not(:disabled){border-color:var(--na)}
+.sbtn.pi{background:var(--pi-bg);color:var(--pi)} .sbtn.pi:hover:not(:disabled){border-color:var(--pi)}
+.sbtn.vm{background:var(--vm-bg);color:var(--vm)} .sbtn.vm:hover:not(:disabled){border-color:var(--vm)}
+.sbtn.cb{background:var(--cb-bg);color:var(--cb)} .sbtn.cb:hover:not(:disabled){border-color:var(--cb)}
+.sbtn.ni{background:var(--ni-bg);color:var(--ni)} .sbtn.ni:hover:not(:disabled){border-color:var(--ni)}
+.sbtn.wn{background:var(--wn-bg);color:var(--wn)} .sbtn.wn:hover:not(:disabled){border-color:var(--wn)}
+.sbtn.extra{padding:9px 6px;font-size:13px}
+.controls{display:flex;gap:6px;flex-wrap:wrap}
+.controls .primary{flex:1;min-width:110px;padding:10px}
+.controls button{padding:10px 12px}
+
+.stats{padding:14px}
+.counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.counter{background:var(--soft);border-radius:8px;padding:8px;text-align:center}
+.counter b{display:block;font-size:20px;line-height:1.2}
+.counter span{font-size:11px;color:var(--muted)}
+.counter.na b{color:var(--na)} .counter.pi b{color:var(--pi)} .counter.vm b{color:var(--vm)}
+.counter.cb b{color:var(--cb)} .counter.ni b{color:var(--ni)} .counter.wn b{color:var(--wn)}
+.bar{display:flex;height:12px;border-radius:999px;overflow:hidden;background:var(--q-bg)}
+.bar i{display:block;height:100%}
+.bar .pi{background:var(--pi)} .bar .vm{background:var(--vm)} .bar .na{background:var(--na)}
+.bar .cb{background:var(--cb)} .bar .ni{background:var(--ni)} .bar .wn{background:var(--wn)}
+.bar .call{background:var(--call)}
+.progressText{display:flex;justify-content:space-between;margin-top:6px;font-size:12px;color:var(--muted)}
+
+/* List */
+.listPanel{display:flex;flex-direction:column;min-width:0}
+.listHead{display:flex;gap:8px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.listHead h2{margin:0;font-size:16px;margin-right:auto}
+.listHead input{width:200px}
+.addRow{display:grid;grid-template-columns:1.3fr 1.2fr 1.1fr .9fr 1.1fr auto;gap:6px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--soft)}
+@media (max-width:1200px){.addRow{grid-template-columns:1fr 1fr 1fr}}
+.tableWrap{overflow:auto;max-height:calc(100vh - 210px)}
+@media (max-width:900px){.tableWrap{max-height:none}}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{position:sticky;top:0;background:var(--panel);font-size:12px;color:var(--muted);font-weight:600;z-index:1;white-space:nowrap}
+td.num{color:var(--muted);width:34px;font-variant-numeric:tabular-nums}
+td .nm{font-weight:600}
+td .co{color:var(--muted);font-size:12px}
+td.mob{font-family:ui-monospace,Consolas,monospace;white-space:nowrap}
+td.notes{max-width:240px;color:var(--muted);font-size:12px}
+td.notes div{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+td.act{white-space:nowrap;text-align:right}
+td.act button{padding:4px 8px;font-size:12px}
+tr.isCurrent td{background:var(--call-bg)}
+tr.isCurrent td:first-child{box-shadow:inset 3px 0 0 var(--call)}
+.warn{color:var(--na);font-size:11px;display:block;font-family:inherit}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill.q{background:var(--q-bg);color:var(--q)}
+.pill.call{background:var(--call);color:#fff}
+.pill.na{background:var(--na-bg);color:var(--na)}
+.pill.pi{background:var(--pi-bg);color:var(--pi)}
+.pill.vm{background:var(--vm-bg);color:var(--vm)}
+.pill.cb{background:var(--cb-bg);color:var(--cb)}
+.pill.ni{background:var(--ni-bg);color:var(--ni)}
+.pill.wn{background:var(--wn-bg);color:var(--wn)}
+.empty{padding:40px 20px;text-align:center;color:var(--muted)}
+.empty .big{font-size:16px;color:var(--ink);font-weight:600;margin-bottom:6px}
+.empty .row{display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap}
+
+/* Modal */
+.modalBack{position:fixed;inset:0;background:rgba(10,14,20,.45);display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;z-index:50;overflow:auto}
+.modalBack[hidden]{display:none}
+.modal{background:var(--panel);border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.3);width:min(760px,100%);max-width:100%}
+.modal header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+.modal header h3{margin:0;font-size:16px}
+.modal .body{padding:16px 18px;max-height:70vh;overflow:auto}
+.modal footer{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line)}
+.form{display:grid;grid-template-columns:150px 1fr;gap:10px 14px;align-items:center}
+.form label{color:var(--muted)}
+.form .full{grid-column:1/-1}
+@media (max-width:560px){.form{grid-template-columns:1fr}}
+.check{display:flex;gap:8px;align-items:flex-start}
+.check input{margin-top:3px}
+textarea.paste{width:100%;min-height:150px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.preview{overflow:auto;margin-top:12px;border:1px solid var(--line);border-radius:8px}
+.preview table{font-size:12px}
+.preview th select{font-size:12px;padding:3px 4px;color:var(--ink)}
+.help h4{margin:16px 0 6px}
+.help h4:first-child{margin-top:0}
+.help ol,.help ul{margin:0;padding-left:20px}
+.help li{margin:3px 0}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:8px 0 4px}
+
+#toasts{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;z-index:60;align-items:center;pointer-events:none}
+.toast{background:#1d232b;color:#fff;padding:9px 14px;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-size:13px;animation:t .2s ease-out}
+@keyframes t{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><span class="dot"></span>Auto-Next Dialer <span class="tag" id="modeTag" hidden>Test mode</span></div>
+  <div class="campaign">
+    <label for="campSel" class="muted small">List</label>
+    <select id="campSel" title="Switch call list"></select>
+    <div class="dropdown">
+      <button id="campMenuBtn" class="ghost" title="List options" aria-haspopup="true">List options ▾</button>
+      <div class="menu" id="campMenu">
+        <button data-cmd="newList">New list</button>
+        <button data-cmd="renameList">Rename this list</button>
+        <button data-cmd="duplicateList">Duplicate list (statuses reset)</button>
+        <hr>
+        <button data-cmd="requeueNA">Re-queue all No Answer leads</button>
+        <button data-cmd="resetStatuses">Reset all statuses to Queued</button>
+        <hr>
+        <button data-cmd="clearLeads" class="danger">Remove all leads</button>
+        <button data-cmd="deleteList" class="danger">Delete this list</button>
+      </div>
+    </div>
+  </div>
+  <div class="spacer"></div>
+  <div class="actions">
+    <button id="btnPaste">Paste list</button>
+    <button id="btnImport">Import CSV</button>
+    <input type="file" id="fileIn" accept=".csv,.tsv,.txt,text/csv" hidden>
+    <div class="dropdown">
+      <button id="btnExport" aria-haspopup="true">Export ▾</button>
+      <div class="menu" id="exportMenu">
+        <button data-exp="xlsx">Excel (.xlsx)</button>
+        <button data-exp="csv">CSV (for CRM import)</button>
+      </div>
+    </div>
+    <button id="btnSettings">Settings</button>
+    <button id="btnHelp">Help</button>
+  </div>
+</header>
+
+<div class="banner" id="setupBanner" hidden>
+  <div class="grow">
+    <p><b>One-time setup:</b> make Linkus Desktop the phone app in Windows so numbers open there. Windows Settings &gt; Apps &gt; Default apps &gt; search <b>TEL</b> &gt; choose <b>Linkus Desktop Client</b>. The first time you dial, your browser asks to open Linkus: tick <b>Always allow</b>.</p>
+  </div>
+  <button class="ghost" id="setupMore">More help</button>
+  <button class="ghost" id="setupClose" title="Hide">Got it</button>
+</div>
+
+<main class="grid">
+  <section class="callPanel" aria-label="Current call">
+    <div class="card current" id="currentCard" aria-live="polite"></div>
+    <div class="card notesCard">
+      <label for="notes">Notes for this call</label>
+      <textarea id="notes" placeholder="Optional. Saved with the status you tap."></textarea>
+      <div class="hint small muted">While typing, use <kbd>Alt</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>, or press <kbd>Esc</kbd> then <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>.</div>
+    </div>
+    <div class="statusBtns" id="statusBtns"></div>
+    <div class="controls">
+      <button id="btnStart" class="primary">Start</button>
+      <button id="btnStop" title="Stop the session">Stop</button>
+      <button id="btnSkip" title="Skip this lead for now (moves it to the end). Key: S">Skip</button>
+      <button id="btnRedial" title="Dial the current number again. Key: R">Redial</button>
+      <button id="btnUndo" title="Undo the last status. Key: U">Undo</button>
+    </div>
+    <div class="card stats" id="stats"></div>
+  </section>
+
+  <section class="card listPanel" aria-label="Call list">
+    <div class="listHead">
+      <h2 id="listTitle">Call list</h2>
+      <input type="search" id="search" placeholder="Search name, company, number">
+      <select id="filter" title="Filter by status"></select>
+    </div>
+    <form class="addRow" id="addForm" autocomplete="off">
+      <input name="name" placeholder="Name" aria-label="Name">
+      <input name="company" placeholder="Company" aria-label="Company">
+      <input name="title" placeholder="Job title" aria-label="Job title">
+      <input name="country" placeholder="Country" list="countryList" aria-label="Country">
+      <input name="mobile" placeholder="Mobile" aria-label="Mobile">
+      <button class="primary" type="submit">Add lead</button>
+    </form>
+    <div class="tableWrap" id="tableWrap">
+      <table>
+        <thead><tr><th>#</th><th>Lead</th><th>Country</th><th>Mobile</th><th>Status</th><th title="Number of calls made to this lead">Calls</th><th>Notes</th><th></th></tr></thead>
+        <tbody id="leadBody"></tbody>
+      </table>
+      <div class="empty" id="emptyState" hidden></div>
+    </div>
+  </section>
+</main>
+
+<div class="modalBack" id="modalBack" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <header><h3 id="modalTitle"></h3><button class="ghost" id="modalX" aria-label="Close">✕</button></header>
+    <div class="body" id="modalBody"></div>
+    <footer id="modalFoot"></footer>
+  </div>
+</div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<datalist id="countryList"></datalist>
+
+<script>
+'use strict';
+/* ==========================================================================
+   Auto-Next Dialer for Yeastar Linkus (Option A: click-to-call links)
+   Everything is stored in this browser (localStorage). No server needed.
+   ========================================================================== */
+
+const STORE_KEY = 'autoNextDialer.v1';
+
+/* ---------- Statuses ---------------------------------------------------- */
+// To add a status later, add a line here. Nothing else needs to change.
+const CORE_STATUSES = [
+  { k: 'No Answer', key: '1', cls: 'na' },
+  { k: 'Pitched',   key: '2', cls: 'pi' },
+  { k: 'Voicemail', key: '3', cls: 'vm' },
+];
+const EXTRA_STATUSES = [
+  { k: 'Callback',       key: '4', cls: 'cb' },
+  { k: 'Not Interested', key: '5', cls: 'ni' },
+  { k: 'Wrong Number',   key: '6', cls: 'wn' },
+];
+const ALL_STATUSES = CORE_STATUSES.concat(EXTRA_STATUSES);
+const STATUS_CLS = Object.fromEntries(ALL_STATUSES.map(s => [s.k, s.cls]));
+STATUS_CLS['Queued'] = 'q'; STATUS_CLS['Calling'] = 'call';
+const activeStatuses = () => S.settings.extraStatuses ? ALL_STATUSES : CORE_STATUSES;
+
+/* ---------- Countries and dialing codes --------------------------------- */
+const COUNTRIES = [
+ ['93','Afghanistan','AF'],['355','Albania','AL'],['213','Algeria','DZ'],['376','Andorra','AD'],['244','Angola','AO'],
+ ['54','Argentina','AR'],['374','Armenia','AM'],['61','Australia','AU'],['43','Austria','AT','Österreich'],['994','Azerbaijan','AZ'],
+ ['973','Bahrain','BH'],['880','Bangladesh','BD'],['375','Belarus','BY'],['32','Belgium','BE'],['501','Belize','BZ'],
+ ['229','Benin','BJ'],['975','Bhutan','BT'],['591','Bolivia','BO'],['387','Bosnia and Herzegovina','BA','Bosnia','BiH','Bosnia & Herzegovina'],
+ ['267','Botswana','BW'],['55','Brazil','BR'],['673','Brunei','BN'],['359','Bulgaria','BG'],['226','Burkina Faso','BF'],
+ ['257','Burundi','BI'],['855','Cambodia','KH'],['237','Cameroon','CM'],['1','Canada','CA'],['238','Cape Verde','CV','Cabo Verde'],
+ ['236','Central African Republic','CF'],['235','Chad','TD'],['56','Chile','CL'],['86','China','CN'],['57','Colombia','CO'],
+ ['269','Comoros','KM'],['242','Republic of the Congo','CG','Congo'],['243','DR Congo','CD','Democratic Republic of the Congo','DRC'],
+ ['506','Costa Rica','CR'],['225',"Côte d'Ivoire",'CI','Ivory Coast',"Cote d'Ivoire"],['385','Croatia','HR','Hrvatska'],['53','Cuba','CU'],
+ ['357','Cyprus','CY'],['420','Czechia','CZ','Czech Republic'],['45','Denmark','DK'],['253','Djibouti','DJ'],
+ ['1','Dominican Republic','DO'],['593','Ecuador','EC'],['20','Egypt','EG'],['503','El Salvador','SV'],['240','Equatorial Guinea','GQ'],
+ ['291','Eritrea','ER'],['372','Estonia','EE'],['268','Eswatini','SZ','Swaziland'],['251','Ethiopia','ET'],['679','Fiji','FJ'],
+ ['358','Finland','FI'],['33','France','FR'],['241','Gabon','GA'],['220','Gambia','GM'],['995','Georgia','GE'],
+ ['49','Germany','DE','Deutschland'],['233','Ghana','GH'],['350','Gibraltar','GI'],['30','Greece','GR','Hellas'],['299','Greenland','GL'],
+ ['502','Guatemala','GT'],['224','Guinea','GN'],['592','Guyana','GY'],['509','Haiti','HT'],['504','Honduras','HN'],
+ ['852','Hong Kong','HK'],['36','Hungary','HU'],['354','Iceland','IS'],['91','India','IN'],['62','Indonesia','ID'],
+ ['98','Iran','IR'],['964','Iraq','IQ'],['353','Ireland','IE'],['972','Israel','IL'],['39','Italy','IT','Italia'],
+ ['1','Jamaica','JM'],['81','Japan','JP'],['962','Jordan','JO'],['7','Kazakhstan','KZ'],['254','Kenya','KE'],
+ ['383','Kosovo','XK'],['965','Kuwait','KW'],['996','Kyrgyzstan','KG'],['856','Laos','LA'],['371','Latvia','LV'],
+ ['961','Lebanon','LB'],['266','Lesotho','LS'],['231','Liberia','LR'],['218','Libya','LY'],['423','Liechtenstein','LI'],
+ ['370','Lithuania','LT'],['352','Luxembourg','LU'],['853','Macau','MO','Macao'],['261','Madagascar','MG'],['265','Malawi','MW'],
+ ['60','Malaysia','MY'],['960','Maldives','MV'],['223','Mali','ML'],['356','Malta','MT'],['222','Mauritania','MR'],
+ ['230','Mauritius','MU'],['52','Mexico','MX'],['373','Moldova','MD'],['377','Monaco','MC'],['976','Mongolia','MN'],
+ ['382','Montenegro','ME','Crna Gora'],['212','Morocco','MA'],['258','Mozambique','MZ'],['95','Myanmar','MM','Burma'],['264','Namibia'],
+ ['977','Nepal','NP'],['31','Netherlands','NL','Holland','The Netherlands'],['64','New Zealand','NZ'],['505','Nicaragua','NI'],['227','Niger','NE'],
+ ['234','Nigeria','NG'],['850','North Korea','KP'],['389','North Macedonia','MK','Macedonia','Republic of North Macedonia'],['47','Norway','NO'],['968','Oman','OM'],
+ ['92','Pakistan','PK'],['970','Palestine','PS'],['507','Panama','PA'],['675','Papua New Guinea','PG'],['595','Paraguay','PY'],
+ ['51','Peru','PE'],['63','Philippines','PH'],['48','Poland','PL','Polska'],['351','Portugal','PT'],['1','Puerto Rico','PR'],
+ ['974','Qatar','QA'],['40','Romania','RO'],['7','Russia','RU','Russian Federation'],['250','Rwanda','RW'],['378','San Marino','SM'],
+ ['966','Saudi Arabia','SA','KSA'],['221','Senegal','SN'],['381','Serbia','RS','Srbija'],['248','Seychelles','SC'],['232','Sierra Leone','SL'],
+ ['65','Singapore','SG'],['421','Slovakia','SK'],['386','Slovenia','SI'],['252','Somalia','SO'],['27','South Africa','ZA'],
+ ['82','South Korea','KR','Korea','Republic of Korea'],['211','South Sudan','SS'],['34','Spain','ES','España','Espana'],['94','Sri Lanka','LK'],['249','Sudan','SD'],
+ ['597','Suriname','SR'],['46','Sweden','SE'],['41','Switzerland','CH','Schweiz','Suisse'],['963','Syria','SY'],['886','Taiwan','TW'],
+ ['992','Tajikistan','TJ'],['255','Tanzania','TZ'],['66','Thailand','TH'],['228','Togo','TG'],['1','Trinidad and Tobago','TT'],
+ ['216','Tunisia','TN'],['90','Turkey','TR','Türkiye','Turkiye'],['993','Turkmenistan','TM'],['256','Uganda','UG'],['380','Ukraine','UA'],
+ ['971','United Arab Emirates','AE','UAE','Emirates'],['44','United Kingdom','GB','UK','Great Britain','Britain','England','Scotland','Wales','Northern Ireland'],
+ ['1','United States','US','USA','United States of America','America'],['598','Uruguay','UY'],['998','Uzbekistan','UZ'],
+ ['58','Venezuela','VE'],['84','Vietnam','VN','Viet Nam'],['967','Yemen','YE'],['260','Zambia','ZM'],['263','Zimbabwe','ZW'],
+];
+const normKey = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/^the /, '').trim();
+const COUNTRY_INDEX = new Map();
+for (const [code, ...names] of COUNTRIES) for (const n of names) if (!COUNTRY_INDEX.has(normKey(n))) COUNTRY_INDEX.set(normKey(n), code);
+const countryCode = c => {
+  if (!c) return '';
+  const raw = String(c).trim();
+  const m = raw.match(/^\+?(\d{1,4})$/);          // a country cell that is just "+359"
+  if (m) return m[1];
+  return COUNTRY_INDEX.get(normKey(raw)) || '';
+};
+
+/* ---------- Phone number cleaning ---------------------------------------- */
+// Returns { number: '+359884127730', warn: '' }
+function cleanNumber(raw, country) {
+  let s = String(raw || '').trim();
+  if (!s) return { number: '', warn: 'No number' };
+  s = s.split(/\s*(?:ext\.?|extension|x|#)\s*\d+\s*$/i)[0];   // drop extensions like "x12"
+  s = s.replace(/\(0\)/g, '');                                // "+44 (0)20..." -> "+44 20..."
+  const hadPlus = /^\s*\+/.test(s);
+  let d = s.replace(/\D/g, '');
+  if (!d) return { number: '', warn: 'No number' };
+  if (hadPlus) return check('+' + d);
+  if (d.startsWith('00')) return check('+' + d.slice(2));
+  const code = countryCode(country) || countryCode(S.settings.defaultCountry);
+  if (!code) return { number: d, warn: 'No country code' };
+  if (code === '36' && d.startsWith('06')) d = d.slice(2);                    // Hungary trunk 06
+  else if (code === '7' && d.length === 11 && d[0] === '8') d = d.slice(1);   // Russia / Kazakhstan trunk 8
+  else if (d.startsWith('0') && code !== '39' && code !== '378') d = d.replace(/^0+/, ''); // trunk 0 (Italy keeps it)
+  else if (d.startsWith(code) && d.length >= code.length + 8) return check('+' + d); // already has the code, just no "+"
+  return check('+' + code + d);
+  function check(n) {
+    const len = n.replace(/\D/g, '').length;
+    return { number: n, warn: len < 8 ? 'Number looks too short' : len > 15 ? 'Number looks too long' : '' };
+  }
+}
+
+/* ---------- Storage ------------------------------------------------------- */
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+function defaultState() {
+  const id = uid();
+  return {
+    v: 1,
+    settings: { protocol: 'tel', testMode: false, retryNoAnswer: true, maxAttempts: 2, extraStatuses: false,
+                dialDelay: 0, defaultCountry: '', skipDuplicates: true, setupDismissed: false },
+    campaigns: [{ id, name: 'My call list', leads: [], created: Date.now() }],
+    activeId: id,
+  };
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw);
+    const d = defaultState();
+    s.settings = Object.assign(d.settings, s.settings || {});
+    if (!Array.isArray(s.campaigns) || !s.campaigns.length) { s.campaigns = d.campaigns; s.activeId = d.activeId; }
+    if (!s.campaigns.some(c => c.id === s.activeId)) s.activeId = s.campaigns[0].id;
+    // A page reload ends any call in progress: put "Calling" leads back the way they were.
+    for (const c of s.campaigns) for (const l of c.leads) if (l.status === 'Calling') { l.status = l.prevStatus || 'Queued'; delete l.prevStatus; }
+    return s;
+  } catch (e) { return null; }
+}
+let storageWarned = false;
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); }
+  catch (e) { if (!storageWarned) { storageWarned = true; toast('Could not save in this browser. Export your list to keep results.', 6000); } }
+}
+let S = load() || defaultState();
+
+/* ---------- Session (not stored) ----------------------------------------- */
+const sess = {
+  running: false, paused: false,
+  currentId: null, dialed: false, callStart: 0,
+  countdown: null, // { left, timer }
+  sessionStart: 0, sessionCalls: 0,
+  undo: [],
+};
+
+const camp = () => S.campaigns.find(c => c.id === S.activeId);
+const leads = () => camp().leads;
+const cur = () => sess.currentId ? leads().find(l => l.id === sess.currentId) || null : null;
+const isOpen = l => l.status === 'Queued' || !!l.pendingRetry;      // still to be called
+const isDone = l => !isOpen(l) && l.status !== 'Calling';
+
+function makeLead(f) {
+  const { number, warn } = cleanNumber(f.mobile, f.country);
+  const st = ALL_STATUSES.find(s => s.k.toLowerCase() === String(f.status || '').trim().toLowerCase());
+  return {
+    id: uid(), name: (f.name || '').trim(), company: (f.company || '').trim(), title: (f.title || '').trim(),
+    country: (f.country || '').trim(), mobile: (f.mobile || '').trim(), number, warn,
+    status: st ? st.k : 'Queued', pendingRetry: /^(yes|true|1|y)$/i.test(String(f.retry || '').trim()),
+    attempts: parseInt(f.attempts, 10) || 0, notes: (f.notes || '').trim(), history: [], lastCalled: 0, totalSec: 0,
+    added: Date.now(),
+  };
+}
+function recalcNumbers() { for (const c of S.campaigns) for (const l of c.leads) Object.assign(l, cleanNumber(l.mobile, l.country)); }
+
+/* ---------- Dialing ------------------------------------------------------- */
+function fireDial(number) {
+  if (!number) { toast('This lead has no number.'); return; }
+  if (S.settings.testMode) { toast('Test mode: would dial ' + number); return; }
+  const a = document.createElement('a');
+  a.href = S.settings.protocol + ':' + number;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function pickNext(excludeId) {
+  const L = leads().filter(l => l.id !== excludeId);
+  return L.find(l => l.status === 'Queued') || L.find(l => l.pendingRetry) || null;
+}
+
+function clearCountdown() {
+  if (sess.countdown) { clearInterval(sess.countdown.timer); sess.countdown = null; }
+}
+
+function beginLead(lead, delay) {
+  clearCountdown();
+  sess.currentId = lead.id;
+  sess.dialed = false;
+  $('#notes').value = '';
+  if (delay > 0) {
+    sess.countdown = { left: delay, timer: setInterval(() => {
+      if (!sess.countdown) return;
+      sess.countdown.left--;
+      if (sess.countdown.left <= 0) { clearCountdown(); dialCurrent(); } else renderCurrent();
+    }, 1000) };
+    renderAll();
+    scrollToRow(lead.id);
+  } else dialCurrent();
+}
+
+function dialCurrent() {
+  const l = cur();
+  if (!l) return;
+  fireDial(l.number);
+  if (l.status !== 'Calling') { l.prevStatus = l.status; l.status = 'Calling'; }
+  sess.dialed = true;
+  sess.callStart = Date.now();
+  save();
+  renderAll();
+  scrollToRow(l.id);
+}
+
+function releaseCurrent() {
+  clearCountdown();
+  const l = cur();
+  if (l && l.status === 'Calling') { l.status = l.prevStatus || 'Queued'; delete l.prevStatus; }
+  sess.currentId = null;
+  sess.dialed = false;
+}
+
+function moveToEnd(l) {
+  const L = leads(), i = L.indexOf(l);
+  if (i > -1) { L.splice(i, 1); L.push(l); }
+}
+
+function goNext(excludeId) {
+  const n = pickNext(excludeId);
+  if (!n) {
+    sess.running = false; sess.paused = false;
+    renderAll();
+    if (leads().length) { toast('List complete.'); }
+    return;
+  }
+  beginLead(n, Number(S.settings.dialDelay) || 0);
+}
+
+/* ---------- Session controls --------------------------------------------- */
+function start() {
+  if (!leads().length) { toast('Add or paste some leads first.'); return; }
+  if (!sess.running) {
+    sess.running = true; sess.paused = false;
+    if (!sess.sessionStart) sess.sessionStart = Date.now();
+    if (cur()) { renderAll(); return; }   // a manual call is already in progress
+    if (!pickNext()) { sess.running = false; toast('Nothing left to call. Use List options to re-queue leads.'); renderAll(); return; }
+    goNext();
+  } else togglePause();
+}
+function togglePause() {
+  if (!sess.running) return;
+  sess.paused = !sess.paused;
+  if (sess.paused) {
+    if (sess.countdown) releaseCurrent();   // cancel the pending dial
+    toast('Paused. Auto-dial is off until you resume.');
+  } else {
+    toast('Resumed.');
+    if (!cur()) { goNext(); return; }
+  }
+  renderAll();
+}
+function stop() {
+  sess.running = false; sess.paused = false;
+  if (!sess.dialed) releaseCurrent();
+  save(); renderAll();
+}
+function skip() {
+  const l = cur();
+  if (!l) return;
+  releaseCurrent();
+  moveToEnd(l);
+  save();
+  toast((l.name || l.number) + ' skipped and moved to the end.');
+  if (sess.running && !sess.paused) goNext(l.id); else renderAll();
+}
+function redial() {
+  const l = cur();
+  if (!l) return;
+  if (sess.countdown) { clearCountdown(); dialCurrent(); return; }
+  fireDial(l.number);
+}
+function callLead(id) {
+  const l = leads().find(x => x.id === id);
+  if (!l) return;
+  const c = cur();
+  if (c && c.id === id) { redial(); return; }
+  if (c && sess.dialed && !confirm('The current call with ' + (c.name || c.number) + ' has no status yet. Leave it untagged and call ' + (l.name || l.number) + '?')) return;
+  releaseCurrent();
+  beginLead(l, 0);
+}
+
+function snapshot() {
+  return { campId: S.activeId, leads: JSON.parse(JSON.stringify(leads())), currentId: sess.currentId,
+           callStart: sess.callStart, notes: $('#notes').value, sessionCalls: sess.sessionCalls };
+}
+function tag(k) {
+  const l = cur();
+  if (!l || !sess.dialed) { if (!l) toast('No call in progress. Press Start or Call on a lead.'); return; }
+  sess.undo.push(snapshot());
+  if (sess.undo.length > 20) sess.undo.shift();
+  const now = Date.now(), dur = Math.max(0, Math.round((now - sess.callStart) / 1000));
+  const note = $('#notes').value.trim();
+  l.attempts = (l.attempts || 0) + 1;
+  l.history = l.history || [];
+  l.history.push({ at: now, status: k, dur, note });
+  l.status = k; l.lastCalled = now; l.totalSec = (l.totalSec || 0) + dur;
+  delete l.prevStatus;
+  if (note) l.notes = l.notes ? l.notes + ' | ' + note : note;
+  l.pendingRetry = false;
+  if (k === 'No Answer' && S.settings.retryNoAnswer && l.attempts < S.settings.maxAttempts) { l.pendingRetry = true; moveToEnd(l); }
+  $('#notes').value = '';
+  if (document.activeElement === $('#notes')) $('#notes').blur();   // so 1/2/3 work for the next call
+  sess.currentId = null; sess.dialed = false; sess.sessionCalls++;
+  save();
+  toast((l.name || l.number) + ': ' + k + (l.pendingRetry ? ' (will retry at the end)' : ''));
+  if (sess.running && !sess.paused) goNext(l.id); else renderAll();
+}
+function undo() {
+  const u = sess.undo.pop();
+  if (!u) { toast('Nothing to undo.'); return; }
+  clearCountdown();
+  const c = S.campaigns.find(x => x.id === u.campId);
+  if (!c) { toast('That list no longer exists.'); return; }
+  S.activeId = c.id;
+  c.leads = u.leads;
+  sess.currentId = u.currentId; sess.dialed = true; sess.callStart = u.callStart; sess.sessionCalls = u.sessionCalls;
+  $('#notes').value = u.notes;
+  if (sess.running) sess.paused = true;
+  save(); renderAll(); scrollToRow(u.currentId);
+  toast('Undone. Auto-dial is paused: tag this call again, then Resume.', 5000);
+}
+
+/* ---------- Rendering ----------------------------------------------------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDur = sec => { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+const ordinal = n => n + (['th','st','nd','rd'][(n % 100 - 20) % 10] || ['th','st','nd','rd'][n % 100] || 'th');
+const statusLabel = l => l.pendingRetry && l.status !== 'Calling' ? 'No Answer, retry queued' : l.status;
+const statusCls = l => l.status === 'Calling' ? 'call' : (STATUS_CLS[l.status] || 'q');
+
+function renderAll() { renderHeader(); renderCurrent(); renderButtons(); renderStats(); renderList(); }
+
+function renderHeader() {
+  const sel = $('#campSel');
+  sel.innerHTML = S.campaigns.map(c => `<option value="${c.id}"${c.id === S.activeId ? ' selected' : ''}>${esc(c.name)} (${c.leads.length})</option>`).join('');
+  $('#modeTag').hidden = !S.settings.testMode;
+  $('#setupBanner').hidden = !!S.settings.setupDismissed;
+  $('#listTitle').textContent = camp().name;
+  const f = $('#filter'), v = f.value || 'all';
+  const opts = [['all', 'All statuses'], ['open', 'To call'], ['done', 'Done'], ['Queued', 'Queued'], ['retry', 'Retry queued']]
+    .concat(activeStatuses().map(s => [s.k, s.k]));
+  f.innerHTML = opts.map(([val, lab]) => `<option value="${esc(val)}">${esc(lab)}</option>`).join('');
+  f.value = opts.some(o => o[0] === v) ? v : 'all';
+}
+
+function renderCurrent() {
+  const el = $('#currentCard'), l = cur();
+  if (!l) {
+    const L = leads(), next = pickNext(), done = L.filter(isDone).length;
+    if (!L.length) {
+      el.innerHTML = `<div class="idle"><div class="big">No leads yet</div><div class="muted">Paste a list from Excel or Google Sheets, import a CSV, or add leads one at a time.</div></div>`;
+    } else if (!next) {
+      el.innerHTML = `<div class="idle"><div class="big">List complete</div><div class="muted">All ${L.length} leads have a status. Export the results, or re-queue leads from List options.</div>
+        <div style="margin-top:12px;display:flex;gap:8px;justify-content:center"><button data-exp="xlsx">Export Excel</button><button data-exp="csv">Export CSV</button></div></div>`;
+    } else {
+      el.innerHTML = `<div class="idle"><div class="big">${sess.running && sess.paused ? 'Paused' : 'Ready to call'}</div>
+        <div class="muted">Next up: <b>${esc(next.name || next.number)}</b>${next.company ? ' at ' + esc(next.company) : ''}${next.pendingRetry ? ' (' + ordinal((next.attempts || 0) + 1) + ' attempt)' : ''}</div>
+        <div class="muted small" style="margin-top:6px">${done} of ${L.length} done. Press <b>${sess.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.</div></div>`;
+    }
+    return;
+  }
+  const attempt = (l.attempts || 0) + 1;
+  let state;
+  if (sess.countdown) state = `<span class="muted">Dialing in</span> <span class="countdown">${sess.countdown.left}</span>`;
+  else state = `<span><span class="pulse"></span><b style="color:var(--call)">Calling</b> <span class="muted small">${ordinal(attempt)} attempt</span></span><span class="timer" id="timer" title="Time since dialing (approximate)">${fmtDur((Date.now() - sess.callStart) / 1000)}</span>`;
+  const sub = [l.title, l.company].filter(Boolean).map(esc).join(' at ');
+  el.innerHTML = `<div class="state">${state}</div>
+    <h2>${esc(l.name || 'Unnamed lead')}</h2>
+    <div class="sub">${sub || '&nbsp;'}</div>
+    <dl>
+      <dt>Number</dt><dd><span class="number">${esc(l.number || 'none')}</span> <button class="ghost small" id="copyNum" title="Copy number">Copy</button>${l.warn ? `<span class="warn">${esc(l.warn)}</span>` : ''}</dd>
+      ${l.country ? `<dt>Country</dt><dd>${esc(l.country)}</dd>` : ''}
+      ${l.notes ? `<dt>Earlier notes</dt><dd class="small">${esc(l.notes)}</dd>` : ''}
+    </dl>`;
+}
+
+function renderButtons() {
+  const canTag = !!cur() && sess.dialed;
+  $('#statusBtns').innerHTML = activeStatuses().map((s, i) =>
+    `<button class="sbtn ${s.cls}${i > 2 ? ' extra' : ''}" data-status="${esc(s.k)}" ${canTag ? '' : 'disabled'}>${esc(s.k)} <kbd>${s.key}</kbd></button>`).join('');
+  const b = $('#btnStart');
+  b.textContent = !sess.running ? 'Start' : sess.paused ? 'Resume' : 'Pause';
+  b.title = (!sess.running ? 'Start dialing the list' : sess.paused ? 'Resume auto-dial' : 'Pause auto-dial (the current call can still be tagged)') + '. Key: P';
+  b.disabled = !leads().length;
+  $('#btnStop').hidden = !sess.running;
+  $('#btnSkip').disabled = !cur();
+  $('#btnRedial').disabled = !cur();
+  $('#btnUndo').disabled = !sess.undo.length;
+}
+
+function renderStats() {
+  const L = leads(), total = L.length;
+  const calls = L.reduce((a, l) => a + (l.history ? l.history.length : 0), 0);
+  const byStatus = {};
+  for (const l of L) for (const h of (l.history || [])) byStatus[h.status] = (byStatus[h.status] || 0) + 1;
+  const counters = [`<div class="counter"><b>${calls}</b><span>Calls made</span></div>`]
+    .concat(['Pitched', 'Voicemail', 'No Answer'].map(k => `<div class="counter ${STATUS_CLS[k]}"><b>${byStatus[k] || 0}</b><span>${k}</span></div>`));
+  if (S.settings.extraStatuses) for (const s of EXTRA_STATUSES) counters.push(`<div class="counter ${s.cls}"><b>${byStatus[s.k] || 0}</b><span>${s.k}</span></div>`);
+  // progress bar: final status of each lead
+  const seg = {};
+  let done = 0;
+  for (const l of L) { if (isDone(l)) { done++; seg[l.status] = (seg[l.status] || 0) + 1; } }
+  const order = ['Pitched', 'Voicemail', 'Callback', 'Not Interested', 'Wrong Number', 'No Answer'];
+  const bar = total ? order.filter(k => seg[k]).map(k => `<i class="${STATUS_CLS[k]}" style="width:${(seg[k] / total * 100).toFixed(2)}%" title="${k}: ${seg[k]}"></i>`).join('') : '';
+  const pct = total ? Math.round(done / total * 100) : 0;
+  const retry = L.filter(l => l.pendingRetry).length;
+  let rate = '';
+  if (sess.sessionStart && sess.sessionCalls) {
+    const hrs = (Date.now() - sess.sessionStart) / 3600000;
+    rate = `This session: ${sess.sessionCalls} call${sess.sessionCalls === 1 ? '' : 's'}` + (hrs > 0.05 ? `, about ${Math.round(sess.sessionCalls / hrs)} per hour` : '');
+  }
+  $('#stats').innerHTML = `<div class="counters">${counters.join('')}</div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="List progress">${bar}</div>
+    <div class="progressText"><span>${done} of ${total} leads done (${pct}%)${retry ? `, ${retry} to retry` : ''}</span><span>${esc(rate)}</span></div>`;
+}
+
+function renderList() {
+  const L = leads(), q = normKey($('#search').value), f = $('#filter').value || 'all';
+  const body = $('#leadBody'), empty = $('#emptyState');
+  if (!L.length) {
+    body.innerHTML = '';
+    empty.hidden = false;
+    empty.innerHTML = `<div class="big">This list is empty</div>
+      <div>Copy rows from Excel or Google Sheets (with or without a header row) and paste them in, or add a lead above.</div>
+      <div class="row"><button class="primary" data-cmd="paste">Paste list</button><button data-cmd="import">Import CSV</button><button data-cmd="sample">Try with sample leads</button></div>`;
+    return;
+  }
+  const rows = [];
+  L.forEach((l, i) => {
+    if (f === 'open' && !isOpen(l)) return;
+    if (f === 'done' && !isDone(l)) return;
+    if (f === 'retry' && !l.pendingRetry) return;
+    if (!['all', 'open', 'done', 'retry'].includes(f) && l.status !== f) return;
+    if (q && !normKey([l.name, l.company, l.title, l.country, l.mobile, l.number, l.notes].join(' ')).includes(q) &&
+        !l.number.replace(/\D/g, '').includes(q.replace(/\D/g, '') || '\u0000')) return;
+    const isCur = l.id === sess.currentId;
+    rows.push(`<tr data-id="${l.id}" class="${isCur ? 'isCurrent' : ''}">
+      <td class="num">${i + 1}</td>
+      <td><div class="nm">${esc(l.name) || '<span class="muted">No name</span>'}</div><div class="co">${esc([l.title, l.company].filter(Boolean).join(', '))}</div></td>
+      <td>${esc(l.country)}</td>
+      <td class="mob">${esc(l.number || l.mobile)}${l.warn ? `<span class="warn">${esc(l.warn)}</span>` : ''}</td>
+      <td><span class="pill ${isCur && sess.countdown ? 'call' : statusCls(l)}">${esc(isCur && sess.countdown ? 'Up next' : statusLabel(l))}</span></td>
+      <td>${l.attempts || ''}</td>
+      <td class="notes"><div title="${esc(l.notes)}">${esc(l.notes)}</div></td>
+      <td class="act"><button data-act="call" title="Call this lead now">Call</button> <button class="ghost" data-act="edit" title="Edit">Edit</button></td>
+    </tr>`);
+  });
+  body.innerHTML = rows.join('');
+  empty.hidden = rows.length > 0;
+  if (!rows.length) empty.innerHTML = `<div>No leads match this filter.</div>`;
+}
+
+function scrollToRow(id) {
+  const tr = document.querySelector(`tr[data-id="${id}"]`);
+  if (tr) tr.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+/* ---------- Toasts and modals -------------------------------------------- */
+function toast(msg, ms = 2600) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), ms);
+  while ($('#toasts').children.length > 3) $('#toasts').firstChild.remove();
+}
+let modalOnClose = null;
+function openModal(title, html, buttons, onClose) {
+  $('#modalTitle').textContent = title;
+  $('#modalBody').innerHTML = html;
+  const foot = $('#modalFoot');
+  foot.innerHTML = '';
+  for (const b of buttons || [{ label: 'Close' }]) {
+    const el = document.createElement('button');
+    el.textContent = b.label;
+    if (b.primary) el.className = 'primary';
+    if (b.danger) el.className = 'danger';
+    el.onclick = () => { if (b.action && b.action() === false) return; closeModal(); };
+    foot.appendChild(el);
+  }
+  modalOnClose = onClose || null;
+  $('#modalBack').hidden = false;
+  const first = $('#modalBody').querySelector('textarea,input,select');
+  setTimeout(() => (first || foot.lastChild).focus(), 30);
+}
+function closeModal() { $('#modalBack').hidden = true; if (modalOnClose) { const f = modalOnClose; modalOnClose = null; f(); } }
+
+/* ---------- Paste / import ------------------------------------------------ */
+const FIELDS = [
+  ['ignore', 'Ignore'], ['name', 'Name'], ['first', 'First name'], ['last', 'Last name'], ['company', 'Company'],
+  ['title', 'Job Title'], ['country', 'Country'], ['mobile', 'Mobile'], ['status', 'Status'], ['notes', 'Notes'],
+  ['attempts', 'Calls'], ['retry', 'Retry Pending'],
+];
+const FIELD_ALIASES = {
+  name: ['name', 'full name', 'fullname', 'contact', 'contact name', 'lead', 'lead name', 'person', 'ime', 'ime i prezime'],
+  first: ['first name', 'firstname', 'first', 'given name', 'forename'],
+  last: ['last name', 'lastname', 'surname', 'family name', 'last', 'prezime'],
+  company: ['company', 'company name', 'organisation', 'organization', 'account', 'account name', 'business', 'firm', 'employer'],
+  title: ['job title', 'title', 'position', 'role', 'designation', 'job', 'job position'],
+  country: ['country', 'country name', 'nation', 'country region', 'country code'],
+  mobile: ['mobile', 'mobile number', 'mobile phone', 'phone', 'phone number', 'cell', 'cell phone', 'cellphone', 'telephone', 'tel',
+           'number', 'contact number', 'whatsapp', 'mob', 'gsm', 'direct phone', 'phone mobile', 'mobile no', 'phone no'],
+  status: ['status', 'outcome', 'result', 'call status', 'call result'],
+  notes: ['notes', 'note', 'comments', 'comment', 'remarks'],
+  attempts: ['calls', 'attempts', 'attempt', 'call attempts'],
+  retry: ['retry pending', 'retry'],
+};
+const ALIAS_INDEX = new Map();
+for (const [f, list] of Object.entries(FIELD_ALIASES)) for (const a of list) ALIAS_INDEX.set(a, f);
+
+function parseDelimited(text) {
+  text = String(text || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const firstLine = text.split('\n').find(x => x.trim()) || '';
+  const count = ch => (firstLine.match(new RegExp('\\' + ch, 'g')) || []).length;
+  const delim = count('\t') ? '\t' : count(';') > count(',') ? ';' : count(',') ? ',' : '\t';
+  const rows = []; let row = [], cell = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else inQ = false; }
+      else cell += ch;
+    } else if (ch === '"' && cell === '') inQ = true;
+    else if (ch === delim) { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  row.push(cell); rows.push(row);
+  return rows.map(r => r.map(c => c.trim())).filter(r => r.some(c => c !== ''));
+}
+const looksPhone = v => { const d = String(v).replace(/\D/g, ''); return /^[+\d\s\-().\/]+$/.test(String(v).trim()) && d.length >= 6; };
+
+function guessMapping(rows) {
+  const first = rows[0] || [], ncol = Math.max(...rows.map(r => r.length));
+  const headerHits = first.map(c => ALIAS_INDEX.get(normKey(c)) || null);
+  const hasHeader = headerHits.filter(Boolean).length >= 1 && !first.some(looksPhone);
+  const map = new Array(ncol).fill('ignore');
+  if (hasHeader) {
+    headerHits.forEach((f, i) => { if (f && !map.includes(f)) map[i] = f; });
+    return { hasHeader, map };
+  }
+  // No header: guess from the values.
+  const sample = rows.slice(0, 30);
+  const share = (i, test) => { const v = sample.map(r => r[i]).filter(x => x); return v.length ? v.filter(test).length / v.length : 0; };
+  for (let i = 0; i < ncol; i++) {
+    if (!map.includes('mobile') && share(i, looksPhone) > 0.6) map[i] = 'mobile';
+    else if (!map.includes('country') && share(i, x => !!countryCode(x) && !looksPhone(x)) > 0.6) map[i] = 'country';
+    else if (!map.includes('status') && share(i, x => !!STATUS_CLS[x.trim()] ) > 0.6) map[i] = 'status';
+  }
+  const order = ['name', 'company', 'title', 'notes'];
+  for (let i = 0; i < ncol; i++) if (map[i] === 'ignore') { const f = order.find(o => !map.includes(o)); if (f) map[i] = f; }
+  return { hasHeader, map };
+}
+
+function openPaste(prefill, sourceName) {
+  openModal(sourceName ? 'Import ' + sourceName : 'Paste a list', `
+    <p class="muted" style="margin-top:0">Copy the rows in Excel or Google Sheets (Ctrl+C) and paste them here (Ctrl+V). A header row is optional. Check the column matching below before importing.</p>
+    <textarea class="paste" id="pasteText" placeholder="Name&#9;Company&#9;Job Title&#9;Country&#9;Mobile&#10;Elena Petrova&#9;Balkan Freight Group&#9;Head of Procurement&#9;Bulgaria&#9;+359 88 412 7730"></textarea>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px">
+      <label class="check"><input type="checkbox" id="pasteHeader"> First row is a header</label>
+      <label class="check"><input type="checkbox" id="pasteDup" ${S.settings.skipDuplicates ? 'checked' : ''}> Skip numbers already in this list</label>
+    </div>
+    <div id="pastePreview"></div>`,
+    [{ label: 'Cancel' }, { label: 'Import', primary: true, action: doImport }]);
+  const ta = $('#pasteText');
+  let parsed = [], mapping = [];
+  const refresh = (regess) => {
+    parsed = parseDelimited(ta.value);
+    if (regess) { const g = guessMapping(parsed); mapping = g.map; $('#pasteHeader').checked = g.hasHeader; }
+    const hdr = $('#pasteHeader').checked;
+    const data = hdr ? parsed.slice(1) : parsed;
+    if (!parsed.length) { $('#pastePreview').innerHTML = ''; return; }
+    const ncol = Math.max(...parsed.map(r => r.length));
+    while (mapping.length < ncol) mapping.push('ignore');
+    const head = mapping.slice(0, ncol).map((m, i) => `<th><select data-col="${i}">${FIELDS.map(([v, l]) => `<option value="${v}"${v === m ? ' selected' : ''}>${l}</option>`).join('')}</select>${hdr ? `<div class="small muted" style="font-weight:400;margin-top:2px">${esc(parsed[0][i] || '')}</div>` : ''}</th>`).join('');
+    const body = data.slice(0, 6).map(r => `<tr>${Array.from({ length: ncol }, (_, i) => `<td>${esc(r[i] || '')}</td>`).join('')}</tr>`).join('');
+    const noMobile = !mapping.includes('mobile');
+    $('#pastePreview').innerHTML = `<div class="small" style="margin-top:12px"><b>${data.length}</b> row${data.length === 1 ? '' : 's'} found${data.length > 6 ? ', first 6 shown' : ''}. ${noMobile ? '<span style="color:var(--danger)">Pick which column is the Mobile number.</span>' : ''}</div>
+      <div class="preview"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    $('#pastePreview').querySelectorAll('select').forEach(s => s.onchange = () => { mapping[+s.dataset.col] = s.value; refresh(false); });
+  };
+  ta.addEventListener('input', () => refresh(true));
+  $('#pasteHeader').addEventListener('change', () => refresh(false));
+  if (prefill) { ta.value = prefill; refresh(true); }
+
+  function doImport() {
+    const hdr = $('#pasteHeader').checked, data = hdr ? parsed.slice(1) : parsed;
+    if (!data.length) { toast('Nothing to import yet. Paste some rows first.'); return false; }
+    if (!mapping.includes('mobile')) { toast('Choose which column holds the Mobile number.'); return false; }
+    const skipDup = $('#pasteDup').checked;
+    S.settings.skipDuplicates = skipDup;
+    const existing = new Set(leads().map(l => l.number).filter(Boolean));
+    let added = 0, dup = 0, noNum = 0;
+    for (const r of data) {
+      const f = {};
+      mapping.forEach((m, i) => { if (m !== 'ignore' && r[i] != null && r[i] !== '') f[m] = f[m] ? f[m] + ' ' + r[i] : r[i]; });
+      if (!f.name && (f.first || f.last)) f.name = [f.first, f.last].filter(Boolean).join(' ');
+      if (!f.mobile) { noNum++; continue; }
+      const l = makeLead(f);
+      if (skipDup && l.number && existing.has(l.number)) { dup++; continue; }
+      existing.add(l.number);
+      leads().push(l); added++;
+    }
+    save(); renderAll();
+    toast(`Added ${added} lead${added === 1 ? '' : 's'}` + (dup ? `, skipped ${dup} duplicate${dup === 1 ? '' : 's'}` : '') + (noNum ? `, ${noNum} without a number` : '') + '.', 4500);
+  }
+}
+
+/* ---------- Edit lead ------------------------------------------------------ */
+function openEdit(id) {
+  const l = leads().find(x => x.id === id);
+  if (!l) return;
+  const statuses = ['Queued'].concat(ALL_STATUSES.map(s => s.k));
+  const hist = (l.history || []).map(h => `<li>${new Date(h.at).toLocaleString()} : <b>${esc(h.status)}</b> (${fmtDur(h.dur)})${h.note ? ', ' + esc(h.note) : ''}</li>`).join('');
+  openModal('Edit lead', `<div class="form">
+      <label for="e_name">Name</label><input id="e_name" value="${esc(l.name)}">
+      <label for="e_company">Company</label><input id="e_company" value="${esc(l.company)}">
+      <label for="e_title">Job title</label><input id="e_title" value="${esc(l.title)}">
+      <label for="e_country">Country</label><input id="e_country" list="countryList" value="${esc(l.country)}">
+      <label for="e_mobile">Mobile</label><div><input id="e_mobile" value="${esc(l.mobile)}" style="width:100%"><div class="small muted" id="e_clean" style="margin-top:3px"></div></div>
+      <label for="e_status">Status</label><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><select id="e_status" ${l.status === 'Calling' ? 'disabled' : ''}>${(l.status === 'Calling' ? ['Calling'] : statuses).map(s => `<option${s === l.status ? ' selected' : ''}>${s}</option>`).join('')}</select>
+        <label class="check small"><input type="checkbox" id="e_retry" ${l.pendingRetry ? 'checked' : ''}> Retry queued</label></div>
+      <label for="e_notes">Notes</label><textarea id="e_notes" rows="3">${esc(l.notes)}</textarea>
+      ${hist ? `<div class="full"><div class="muted small" style="margin-bottom:4px">Call history</div><ul class="small" style="margin:0;padding-left:18px">${hist}</ul></div>` : ''}
+    </div>`,
+    [{ label: 'Delete lead', danger: true, action: () => { if (!confirm('Delete ' + (l.name || l.number) + '?')) return false; if (l.id === sess.currentId) releaseCurrent(); camp().leads = leads().filter(x => x.id !== id); save(); renderAll(); } },
+     { label: 'Cancel' },
+     { label: 'Save', primary: true, action: () => {
+        l.name = $('#e_name').value.trim(); l.company = $('#e_company').value.trim(); l.title = $('#e_title').value.trim();
+        l.country = $('#e_country').value.trim(); l.mobile = $('#e_mobile').value.trim(); l.notes = $('#e_notes').value.trim();
+        if (l.status !== 'Calling') l.status = $('#e_status').value;
+        l.pendingRetry = $('#e_retry').checked;
+        Object.assign(l, cleanNumber(l.mobile, l.country));
+        save(); renderAll();
+      } }]);
+  const upd = () => { const c = cleanNumber($('#e_mobile').value, $('#e_country').value); $('#e_clean').textContent = c.number ? 'Will dial ' + c.number + (c.warn ? '. ' + c.warn : '') : c.warn; };
+  $('#e_mobile').oninput = upd; $('#e_country').oninput = upd; upd();
+}
+
+/* ---------- Settings and help --------------------------------------------- */
+function openSettings() {
+  const st = S.settings;
+  openModal('Settings', `<div class="form">
+    <label for="s_proto">Dial using</label>
+    <select id="s_proto">
+      <option value="tel" ${st.protocol === 'tel' ? 'selected' : ''}>tel: links (Linkus Desktop, recommended)</option>
+      <option value="callto" ${st.protocol === 'callto' ? 'selected' : ''}>callto: links</option>
+      <option value="sip" ${st.protocol === 'sip' ? 'selected' : ''}>sip: links</option>
+    </select>
+    <label>Test mode</label><label class="check"><input type="checkbox" id="s_test" ${st.testMode ? 'checked' : ''}> Do not really dial. Shows the number instead (for practice and training).</label>
+    <label>No Answer retry</label><div><label class="check"><input type="checkbox" id="s_retry" ${st.retryNoAnswer ? 'checked' : ''}> Move No Answer leads to the end of the list for another try</label>
+      <div style="margin-top:6px" class="small">Up to <select id="s_max">${[2, 3, 4, 5].map(n => `<option ${n === st.maxAttempts ? 'selected' : ''}>${n}</option>`).join('')}</select> calls per lead in total</div></div>
+    <label>Extra statuses</label><label class="check"><input type="checkbox" id="s_extra" ${st.extraStatuses ? 'checked' : ''}> Show Callback, Not Interested and Wrong Number (keys 4, 5, 6)</label>
+    <label for="s_delay">Pause before next dial</label><div><select id="s_delay">${[0, 1, 2, 3, 4, 5].map(n => `<option value="${n}" ${n === Number(st.dialDelay) ? 'selected' : ''}>${n ? n + ' second' + (n > 1 ? 's' : '') : 'None, dial at once'}</option>`).join('')}</select>
+      <div class="small muted" style="margin-top:3px">A short pause gives you time to cancel (press P) before the next number dials.</div></div>
+    <label for="s_country">Default country</label><div><input id="s_country" list="countryList" value="${esc(st.defaultCountry)}" placeholder="e.g. North Macedonia" style="width:100%">
+      <div class="small muted" style="margin-top:3px">Used to add the dialing code when a lead has no country and its number has no + code.</div></div>
+  </div>`,
+  [{ label: 'Cancel' }, { label: 'Save', primary: true, action: () => {
+    const before = st.defaultCountry;
+    st.protocol = $('#s_proto').value; st.testMode = $('#s_test').checked;
+    st.retryNoAnswer = $('#s_retry').checked; st.maxAttempts = +$('#s_max').value;
+    st.extraStatuses = $('#s_extra').checked; st.dialDelay = +$('#s_delay').value;
+    st.defaultCountry = $('#s_country').value.trim();
+    if (before !== st.defaultCountry) recalcNumbers();
+    save(); renderAll(); toast('Settings saved.');
+  } }]);
+}
+
+function openHelp() {
+  openModal('How to use the Auto-Next Dialer', `<div class="help">
+    <h4>One-time setup on each computer</h4>
+    <ol>
+      <li>Install and sign in to <b>Linkus Desktop Client</b>.</li>
+      <li>Windows: <b>Settings &gt; Apps &gt; Default apps</b>, search for <b>TEL</b> and pick <b>Linkus Desktop Client</b>.</li>
+      <li>Open this dialer in Chrome or Edge. On the first dial the browser asks to open Linkus: tick <b>Always allow</b> and click <b>Open</b>.</li>
+      <li>If the browser asks again on every call, start the dialer with <b>start-dialer.bat</b> instead of opening the file directly. It runs the page at http://localhost:8765, where "Always allow" sticks.</li>
+      <li>Not sure it works yet? Turn on <b>Test mode</b> in Settings to practice without dialing.</li>
+    </ol>
+    <h4>Calling session</h4>
+    <ol>
+      <li>Paste your lead list or import a CSV.</li>
+      <li>Press <b>Start</b>. The first number opens in Linkus and dials.</li>
+      <li>Have the call and type notes if needed.</li>
+      <li>Tap <b>No Answer</b>, <b>Pitched</b> or <b>Voicemail</b>. The status is saved and the next lead dials.</li>
+      <li><b>Pause</b> stops auto-dial at any time. <b>Export</b> downloads the results.</li>
+    </ol>
+    <h4>Keyboard shortcuts</h4>
+    <ul>
+      <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail (and <kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> for extra statuses)</li>
+      <li>While typing notes: <kbd>Alt</kbd>+number, or <kbd>Esc</kbd> to leave the notes box</li>
+      <li><kbd>P</kbd> start, pause or resume. <kbd>S</kbd> skip. <kbd>R</kbd> redial. <kbd>U</kbd> undo the last status.</li>
+    </ul>
+    <h4>Good to know</h4>
+    <ul>
+      <li>Numbers are cleaned automatically: spaces, dashes and brackets are removed, 00 becomes +, and the country's dialing code is added when it is missing.</li>
+      <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing.</li>
+      <li>Your lists are saved in this browser on this computer only. Export to share results or move them to another computer.</li>
+      <li>An exported file can be pasted or imported back in later. Statuses, calls and notes come with it.</li>
+    </ul>
+  </div>`);
+}
+
+/* ---------- Export --------------------------------------------------------- */
+const EXPORT_COLS = ['Name', 'Company', 'Job Title', 'Country', 'Mobile', 'Dialed Number', 'Status', 'Retry Pending', 'Calls', 'Notes', 'Last Called', 'Time on Calls (min)', 'Call Log'];
+const fmtStamp = t => { if (!t) return ''; const d = new Date(t), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+function exportRows() {
+  return leads().map(l => [
+    l.name, l.company, l.title, l.country, l.mobile, l.number,
+    l.status === 'Calling' ? (l.prevStatus || 'Queued') : l.status,
+    l.pendingRetry ? 'Yes' : 'No',
+    l.attempts || 0, l.notes, fmtStamp(l.lastCalled),
+    Math.round((l.totalSec || 0) / 6) / 10,
+    (l.history || []).map(h => `${fmtStamp(h.at)} ${h.status}${h.note ? ' (' + h.note + ')' : ''}`).join('; '),
+  ]);
+}
+function fileBase() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return (camp().name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'call-list') + ` results ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function exportCSV() {
+  const cell = v => {
+    let s = String(v == null ? '' : v);
+    if (/^[=@]/.test(s)) s = "'" + s;            // stop spreadsheet formulas
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const csv = [EXPORT_COLS].concat(exportRows()).map(r => r.map(cell).join(',')).join('\r\n');
+  download(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), fileBase() + '.csv');
+}
+
+// Minimal .xlsx writer (no libraries, works offline)
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStore(files, mime) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = typeof f.data === 'string' ? enc.encode(f.data) : f.data, crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, time, true); h.setUint16(12, date, true); h.setUint32(14, crc, true);
+    h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    parts.push(new Uint8Array(h.buffer), name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+    c.setUint16(12, time, true); c.setUint16(14, date, true); c.setUint32(16, crc, true);
+    c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true);
+    c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const cdSize = central.reduce((a, b) => a + b.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, cdSize, true); e.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: mime });
+}
+function exportXLSX() {
+  const xml = s => String(s == null ? '' : s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const col = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+  const rows = [EXPORT_COLS].concat(exportRows());
+  const sheetRows = rows.map((r, ri) => `<row r="${ri + 1}">` + r.map((v, ci) => {
+    const ref = col(ci) + (ri + 1);
+    if (ri > 0 && typeof v === 'number') return `<c r="${ref}"><v>${v}</v></c>`;
+    return `<c r="${ref}" t="inlineStr"${ri === 0 ? ' s="1"' : ''}><is><t xml:space="preserve">${xml(v)}</t></is></c>`;
+  }).join('') + '</row>').join('');
+  const widths = [22, 26, 24, 16, 20, 18, 16, 13, 8, 40, 17, 18, 60];
+  const lastRef = col(EXPORT_COLS.length - 1) + rows.length;
+  const sheetName = xml((camp().name.replace(/[\[\]:*?\/\\]/g, ' ').trim() || 'Calls').slice(0, 31));
+  const files = [
+    { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>' },
+    { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+    { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${sheetName}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${sheetName.replace(/'/g, "''")}'!$A$1:$${col(EXPORT_COLS.length - 1)}$${rows.length}</definedName></definedNames></workbook>` },
+    { name: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
+    { name: 'xl/styles.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' },
+    { name: 'xl/worksheets/sheet1.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${lastRef}"/></worksheet>` },
+  ];
+  download(zipStore(files, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), fileBase() + '.xlsx');
+}
+function doExport(kind) {
+  if (!leads().length) { toast('This list is empty.'); return; }
+  kind === 'csv' ? exportCSV() : exportXLSX();
+}
+
+/* ---------- Lists (campaigns) --------------------------------------------- */
+function listCmd(cmd) {
+  const c = camp();
+  if (cmd === 'newList') {
+    const name = prompt('Name for the new list (for example a campaign or event):', 'New call list');
+    if (!name) return;
+    stopForSwitch();
+    const id = uid(); S.campaigns.push({ id, name: name.trim(), leads: [], created: Date.now() }); S.activeId = id;
+  } else if (cmd === 'renameList') {
+    const name = prompt('Rename list:', c.name);
+    if (!name) return;
+    c.name = name.trim();
+  } else if (cmd === 'duplicateList') {
+    stopForSwitch();
+    const id = uid();
+    S.campaigns.push({ id, name: c.name + ' (copy)', created: Date.now(),
+      leads: c.leads.map(l => Object.assign(makeLead({}), { name: l.name, company: l.company, title: l.title, country: l.country, mobile: l.mobile, number: l.number, warn: l.warn })) });
+    S.activeId = id;
+  } else if (cmd === 'requeueNA') {
+    let n = 0;
+    for (const l of c.leads) if (l.status === 'No Answer' && !l.pendingRetry && l.id !== sess.currentId) { l.status = 'Queued'; n++; }
+    toast(`Re-queued ${n} lead${n === 1 ? '' : 's'}.`);
+  } else if (cmd === 'resetStatuses') {
+    if (!confirm('Set every lead in "' + c.name + '" back to Queued? Notes are kept, call counts and history are cleared.')) return;
+    stopForSwitch(); sess.undo = [];
+    for (const l of c.leads) { l.status = 'Queued'; l.pendingRetry = false; l.attempts = 0; l.history = []; l.lastCalled = 0; l.totalSec = 0; }
+  } else if (cmd === 'clearLeads') {
+    if (!confirm('Remove all ' + c.leads.length + ' leads from "' + c.name + '"? Export first if you need the results.')) return;
+    stopForSwitch(); sess.undo = []; c.leads = [];
+  } else if (cmd === 'deleteList') {
+    if (!confirm('Delete the list "' + c.name + '" and all its results? Export first if you need them.')) return;
+    stopForSwitch(); sess.undo = [];
+    S.campaigns = S.campaigns.filter(x => x.id !== c.id);
+    if (!S.campaigns.length) S.campaigns.push({ id: uid(), name: 'My call list', leads: [], created: Date.now() });
+    S.activeId = S.campaigns[0].id;
+  }
+  save(); renderAll();
+}
+function stopForSwitch() { releaseCurrent(); sess.running = false; sess.paused = false; $('#notes').value = ''; }
+
+function loadSample() {
+  const rows = [
+    ['Elena Petrova', 'Balkan Freight Group', 'Head of Procurement', 'Bulgaria', '+359 88 412 7730'],
+    ['Marko Jovanovski', 'Vardar Logistics', 'Operations Director', 'North Macedonia', '070 123 456'],
+    ['Ana Kovač', 'Adria Cargo d.o.o.', 'Purchasing Manager', 'Croatia', '091 555 0101'],
+    ['Stefan Nikolić', 'Danube Trade', 'CEO', 'Serbia', '(064) 555-0199'],
+    ['Ioana Popescu', 'Carpathia Supply', 'Supply Chain Lead', 'Romania', '0040 722 555 010'],
+    ['Nikos Papadakis', 'Aegean Shipping', 'Fleet Manager', 'Greece', '69 4555 0123'],
+  ];
+  for (const r of rows) leads().push(makeLead({ name: r[0], company: r[1], title: r[2], country: r[3], mobile: r[4] }));
+  S.settings.testMode = true;
+  save(); renderAll();
+  toast('Sample leads added and Test mode turned on, so nothing really dials. Turn it off in Settings.', 6000);
+}
+
+/* ---------- Wiring --------------------------------------------------------- */
+function init() {
+  $('#countryList').innerHTML = COUNTRIES.map(c => `<option value="${esc(c[1])}">`).join('');
+  $('#btnStart').onclick = start;
+  $('#btnStop').onclick = stop;
+  $('#btnSkip').onclick = skip;
+  $('#btnRedial').onclick = redial;
+  $('#btnUndo').onclick = undo;
+  $('#btnSettings').onclick = openSettings;
+  $('#btnHelp').onclick = openHelp;
+  $('#setupMore').onclick = openHelp;
+  $('#setupClose').onclick = () => { S.settings.setupDismissed = true; save(); renderHeader(); };
+  $('#btnPaste').onclick = () => openPaste();
+  $('#btnImport').onclick = () => $('#fileIn').click();
+  $('#fileIn').onchange = e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    if (/\.xlsx?$/i.test(f.name)) { toast('For Excel files, select the rows in Excel, copy, and use Paste list.', 5000); return; }
+    const r = new FileReader();
+    r.onload = () => openPaste(String(r.result), f.name);
+    r.readAsText(f);
+  };
+  $('#campSel').onchange = e => { stopForSwitch(); S.activeId = e.target.value; save(); renderAll(); };
+  $('#search').oninput = renderList;
+  $('#filter').onchange = renderList;
+  $('#modalX').onclick = closeModal;
+  $('#modalBack').addEventListener('mousedown', e => { if (e.target.id === 'modalBack') closeModal(); });
+
+  // dropdown menus
+  const menus = [['#campMenuBtn', '#campMenu'], ['#btnExport', '#exportMenu']];
+  for (const [b, m] of menus) $(b).onclick = e => { e.stopPropagation(); const open = $(m).classList.contains('open'); document.querySelectorAll('.menu').forEach(x => x.classList.remove('open')); if (!open) $(m).classList.add('open'); };
+  document.addEventListener('click', () => document.querySelectorAll('.menu.open').forEach(x => x.classList.remove('open')));
+  $('#campMenu').onclick = e => { const c = e.target.closest('[data-cmd]'); if (c) listCmd(c.dataset.cmd); };
+
+  // delegated clicks
+  document.addEventListener('click', e => {
+    const exp = e.target.closest('[data-exp]'); if (exp) { doExport(exp.dataset.exp); return; }
+    const st = e.target.closest('[data-status]'); if (st) { tag(st.dataset.status); return; }
+    const cmd = e.target.closest('.empty [data-cmd]');
+    if (cmd) { const c = cmd.dataset.cmd; if (c === 'paste') openPaste(); else if (c === 'import') $('#fileIn').click(); else if (c === 'sample') loadSample(); return; }
+    const act = e.target.closest('[data-act]');
+    if (act) { const id = act.closest('tr').dataset.id; if (act.dataset.act === 'call') callLead(id); else openEdit(id); return; }
+    if (e.target.id === 'copyNum') { const l = cur(); if (l && navigator.clipboard) navigator.clipboard.writeText(l.number).then(() => toast('Number copied.'), () => {}); }
+  });
+  $('#leadBody').addEventListener('dblclick', e => { const tr = e.target.closest('tr[data-id]'); if (tr && !e.target.closest('button')) openEdit(tr.dataset.id); });
+
+  $('#addForm').onsubmit = e => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    if (!fd.mobile.trim()) { toast('Enter a mobile number.'); e.target.mobile.focus(); return; }
+    const l = makeLead(fd);
+    if (S.settings.skipDuplicates && l.number && leads().some(x => x.number === l.number) && !confirm(l.number + ' is already in this list. Add it anyway?')) return;
+    leads().push(l); save(); renderAll();
+    e.target.reset(); e.target.name.focus();
+    toast('Added ' + (l.name || l.number) + (l.warn ? '. Check the number: ' + l.warn.toLowerCase() : '') + '.');
+  };
+
+  document.addEventListener('keydown', e => {
+    if (!$('#modalBack').hidden) { if (e.key === 'Escape') closeModal(); return; }
+    const typing = e.target.matches('input, textarea, select');
+    if (e.altKey && !e.ctrlKey && /^(Digit|Numpad)[1-6]$/.test(e.code)) {
+      const s = activeStatuses().find(x => e.code.endsWith(x.key));
+      if (s) { e.preventDefault(); tag(s.k); }
+      return;
+    }
+    if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const s = activeStatuses().find(x => x.key === e.key);
+    if (s) { e.preventDefault(); tag(s.k); return; }
+    const k = e.key.toLowerCase();
+    if (k === 'p') { e.preventDefault(); start(); }
+    else if (k === 's') { e.preventDefault(); skip(); }
+    else if (k === 'r') { e.preventDefault(); redial(); }
+    else if (k === 'u') { e.preventDefault(); undo(); }
+  });
+
+  window.addEventListener('beforeunload', e => { if (cur() && sess.dialed) { e.preventDefault(); e.returnValue = ''; } });
+  setInterval(() => { const t = $('#timer'); if (t && sess.dialed) t.textContent = fmtDur((Date.now() - sess.callStart) / 1000); }, 1000);
+  setInterval(() => { if (sess.sessionStart) renderStats(); }, 30000);
+  renderAll();
+}
+init();
+</script>
+</body>
+</html>
