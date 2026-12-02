@@ -345,7 +345,7 @@ function EditLeadModal({ leadId }: { leadId: string }) {
   const [f, setF] = useState(() => ({
     name: lead?.name || '', company: lead?.company || '', title: lead?.title || '', country: lead?.country || '',
     timezone: lead?.timezone || '', industry: lead?.industry || '',
-    mobileRaw: lead?.mobileRaw || '', workRaw: lead?.workRaw || '', email: lead?.email || '',
+    mobileRaw: lead?.mobileRaw || '', workRaw: lead?.workRaw || '', email: lead?.email || '', linkedin: lead?.linkedin || '',
     cbDate: lead?.callbackAt ? dateValue(new Date(lead.callbackAt)) : '', cbTime: lead?.callbackAt ? timeValue(new Date(lead.callbackAt)) : '', notes: lead?.notes || '', status: (lead?.status || 'Queued') as StatusKey, pendingRetry: !!lead?.pendingRetry,
   }));
   if (!lead) return null;
@@ -395,6 +395,7 @@ function EditLeadModal({ leadId }: { leadId: string }) {
           </div>
         </div>
         <label htmlFor="e_email">Email</label><input id="e_email" {...field('email')} />
+        <label htmlFor="e_linkedin">LinkedIn</label><input id="e_linkedin" {...field('linkedin')} />
         <label htmlFor="e_status">Status</label>
         <div className="row">
           <select id="e_status" data-testid="edit-status" disabled={calling} value={calling ? 'Calling' : f.status} onChange={(e) => setF((p) => ({ ...p, status: e.target.value as StatusKey }))}>
@@ -598,7 +599,7 @@ function HelpModal() {
         <ul>
           <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail, <kbd>4</kbd> Not Interested, <kbd>5</kbd> Callback, <kbd>6</kbd> Wrong Number</li>
           <li>While typing notes: <kbd>Alt</kbd>+number, or <kbd>Esc</kbd> to leave the notes box</li>
-          <li><kbd>P</kbd> start, pause or resume. <kbd>S</kbd> skip. <kbd>R</kbd> redial. <kbd>U</kbd> undo the last status. <kbd>H</kbd> end the call.</li>
+          <li><kbd>P</kbd> start, pause or resume. <kbd>S</kbd> skip. <kbd>R</kbd> redial. <kbd>U</kbd> undo the last status. <kbd>H</kbd> end the call. <kbd>T</kbd> show or hide the pitch.</li>
           <li>Shortcuts only work while this window is in front.</li>
         </ul>
         <h4>Good to know</h4>
@@ -613,6 +614,8 @@ function HelpModal() {
           <li><b>Callback</b> is for a lead who is not fully pitched yet and asks to be called later, for example in 2 hours. It asks when to call back. When that time comes the lead goes to the front of the queue and you get a reminder, also as a Windows notification. Choose &quot;No set time&quot; to just mark the lead: then it is not called again by the dialer.</li>
           <li><b>End call</b> (key H) hangs up in Linkus by pressing its hang-up hotkey for you (Ctrl+Shift+F unless you changed it in Settings). The lead still needs a result. In Settings you can also have the app hang up by itself whenever you tap a result.</li>
           <li><b>Calling hours</b> (Settings): when on, the dialer only calls a lead while it is inside calling hours in the lead's own time, worked out from the Timezone vs Skopje column. Leads outside their hours are skipped for now and the list shows their local time. Pressing Call on a row still works after a warning.</li>
+          <li><b>Pitch</b> (button at the top, or key T) opens a panel with your pitch script next to the list. Write it there or load it from a Word or text file. You can keep several pitches and switch between them. Write {'{first name}'} or {'{company}'} in the script and the app fills in the lead you are calling.</li>
+          <li><b>Export &gt; CRM sheet layout</b> gives the list in the same columns as the team's Google Sheet, with Status / comment, Next Call and the dates of the last five calls in Call 1 to Call 5. &quot;Copy&quot; puts it on the clipboard to paste straight into the sheet.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>

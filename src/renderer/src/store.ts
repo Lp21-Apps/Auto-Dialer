@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import type { BootData, UpdateStatus } from '../../shared/api';
 import type { Dialer } from '../../shared/dialer';
-import { callLogSheet, exportRows, EXPORT_COLS, fileBase, resultsSheet, toCsv, CALL_LOG_COLS, callLogRows } from '../../shared/exporter';
+import {
+  callLogSheet, exportRows, EXPORT_COLS, fileBase, resultsSheet, toCsv, CALL_LOG_COLS, callLogRows, CRM_COLS, crmRows, crmSheet, toTsv,
+} from '../../shared/exporter';
 import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type LeadFields } from '../../shared/importer';
 import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
@@ -208,6 +210,17 @@ export async function init(): Promise<void> {
 
 /* ---------- Session actions (buttons and hotkeys) --------------------------------- */
 
+export const togglePitch = () => void saveSettings({ ...get().settings, pitchOpen: !get().settings.pitchOpen }, true);
+
+/** Open the lead's LinkedIn profile, or a new email to the lead. */
+export async function openLink(kind: 'linkedin' | 'email', value: string): Promise<void> {
+  try {
+    await window.api.openLink(kind, value);
+  } catch (e) {
+    toast(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : String(e), 5000);
+  }
+}
+
 export const startOrPause = () => engine.start();
 export const stop = () => engine.stop();
 export const skip = () => engine.skip();
@@ -337,7 +350,7 @@ export async function duplicateList(): Promise<void> {
   const copy = { id: uid(), name: list.name + ' (copy)', createdAt: Date.now(), archived: false };
   const leads = engine.leads.map((l, i) => ({
     ...makeLead({}, copy.id, i + 1),
-    name: l.name, company: l.company, title: l.title, country: l.country, timezone: l.timezone, industry: l.industry, mobileRaw: l.mobileRaw, workRaw: l.workRaw, email: l.email, number: l.number, numberWarning: l.numberWarning,
+    name: l.name, company: l.company, title: l.title, country: l.country, timezone: l.timezone, industry: l.industry, mobileRaw: l.mobileRaw, workRaw: l.workRaw, email: l.email, linkedin: l.linkedin, number: l.number, numberWarning: l.numberWarning,
   }));
   await saved(window.api.saveList(copy));
   await saved(window.api.saveLeads(leads));
@@ -514,10 +527,26 @@ export async function testDial(): Promise<void> {
 
 /* ---------- Export, backup ------------------------------------------------------------------- */
 
-export async function exportList(kind: 'xlsx' | 'csv' | 'log-xlsx' | 'log-csv'): Promise<void> {
+export async function exportList(kind: 'xlsx' | 'csv' | 'log-xlsx' | 'log-csv' | 'crm-xlsx' | 'crm-copy'): Promise<void> {
   const list = activeList();
   if (!list || !engine.leads.length) {
     toast('This list is empty.');
+    return;
+  }
+  if (kind === 'crm-copy') {
+    // Tab-separated rows on the clipboard paste straight into Google Sheets, one cell per value.
+    try {
+      await navigator.clipboard.writeText(toTsv(CRM_COLS, crmRows(engine.leads, engine.records)));
+      toast(`Copied ${engine.leads.length} leads in the CRM layout. Paste them into your sheet with Ctrl+V.`, 6000);
+    } catch {
+      toast('Could not copy. Use the Excel file in CRM layout instead.', 6000);
+    }
+    return;
+  }
+  if (kind === 'crm-xlsx') {
+    const r = await window.api.exportFile({ kind: 'xlsx', defaultName: fileBase(list.name, 'CRM'), sheet: crmSheet(list.name, engine.leads, engine.records) });
+    if (r.ok) toast('Saved ' + (r.path || 'the file') + '.', 4500);
+    else if (r.error) toast(r.error, 6000);
     return;
   }
   const log = kind.startsWith('log');

@@ -48,15 +48,17 @@ describe('database', () => {
     const { leads, records } = store.loadList('L1');
     expect(leads[0]).toMatchObject({
       name: 'Elena Petrova', company: 'Balkan Freight', number: '+359884127730', status: 'Pitched', attempts: 2, notes: 'Wants agenda',
-      lastCalledAt: 5000, totalCallSeconds: 95, timezone: '', industry: '', workRaw: '', email: '', holdUntil: null, callbackAt: null,
+      lastCalledAt: 5000, totalCallSeconds: 95, timezone: '', industry: '', workRaw: '', email: '', holdUntil: null, callbackAt: null, linkedin: '', priorCalls: [],
     });
     // A lead that was mid-call when the app closed goes back to its previous status.
     expect(leads[1]).toMatchObject({ name: 'Marko', status: 'No Answer', prevStatus: null, pendingRetry: true });
     expect(records).toMatchObject([{ id: 'r1', leadId: 'a', status: 'Pitched', durationSec: 75, userName: 'Filip' }]);
 
     // The new fields can be saved and read back.
-    store.saveLeads([{ ...leads[0], timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', holdUntil: 9000, callbackAt: 12000 }]);
-    expect(store.loadList('L1').leads[0]).toMatchObject({ timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', holdUntil: 9000, callbackAt: 12000 });
+    store.saveLeads([{ ...leads[0], timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', holdUntil: 9000, callbackAt: 12000, linkedin: 'linkedin.com/in/e', priorCalls: [1000, 2000] }]);
+    expect(store.loadList('L1').leads[0]).toMatchObject({ timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', holdUntil: 9000, callbackAt: 12000, linkedin: 'linkedin.com/in/e', priorCalls: [1000, 2000] });
+    store.setJson('pitch', { scripts: [{ id: 'p', name: 'Main', text: 'Hi {first name}' }], activeId: 'p' });
+    expect(store.getJson('pitch')).toEqual({ scripts: [{ id: 'p', name: 'Main', text: 'Hi {first name}' }], activeId: 'p' });
     store.close();
 
     // Opening it again does not run the upgrade twice.

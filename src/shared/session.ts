@@ -62,6 +62,7 @@ export interface LeadEdit {
   mobileRaw: string;
   workRaw: string;
   email: string;
+  linkedin?: string;
   notes: string;
   status: StatusKey;
   pendingRetry: boolean;
@@ -661,6 +662,7 @@ export class SessionEngine {
       mobileRaw: edit.mobileRaw.trim(),
       workRaw: edit.workRaw.trim(),
       email: edit.email.trim(),
+      linkedin: edit.linkedin === undefined ? l.linkedin : edit.linkedin.trim(),
       notes: edit.notes.trim(),
       number,
       numberWarning: warning,
@@ -714,7 +716,7 @@ export class SessionEngine {
     this.undoStack = [];
     this.state.undoDepth = 0;
     this.leads = this.leads.map((l) => ({
-      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, lastCalledAt: null, holdUntil: null, callbackAt: null, totalCallSeconds: 0,
+      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, priorCalls: [], lastCalledAt: null, holdUntil: null, callbackAt: null, totalCallSeconds: 0,
     }));
     this.records = [];
     this.host.saveLeads(this.leads);

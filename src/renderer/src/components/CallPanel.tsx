@@ -5,7 +5,8 @@ import { outsideHoursText } from '../../../shared/session';
 import { dialsWorkNumber } from '../../../shared/phone';
 import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isCallbackDue, isDone, statusToken } from '../../../shared/statuses';
-import { copyNumber, endCall, engine, exportList, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { linkedinUrl } from '../../../shared/pitch';
+import { copyNumber, endCall, engine, exportList, openLink, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -120,7 +121,8 @@ function CurrentCard() {
           {l.numberWarning && <span className="warn">{l.numberWarning}</span>}
         </dd>
         {l.workRaw && !dialsWorkNumber(l) && (<><dt>Work number</dt><dd className="muted">{l.workRaw}</dd></>)}
-        {l.email && (<><dt>Email</dt><dd data-testid="current-email">{l.email}</dd></>)}
+        {l.email && (<><dt>Email</dt><dd data-testid="current-email"><button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button></dd></>)}
+        {linkedinUrl(l.linkedin) && (<><dt>LinkedIn</dt><dd><button className="linkBtn" data-testid="current-linkedin" title={linkedinUrl(l.linkedin)} onClick={() => void openLink('linkedin', l.linkedin)}>Open profile</button></dd></>)}
         {l.country && (<><dt>Country</dt><dd>{l.country}</dd></>)}
         {l.timezone && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje, {leadTime(l.timezone)} there now</span></dd></>)}
         {l.industry && (<><dt>Industry</dt><dd data-testid="current-industry">{l.industry}</dd></>)}

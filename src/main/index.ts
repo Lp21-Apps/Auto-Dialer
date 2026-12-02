@@ -3,7 +3,9 @@ import { execFile } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import type { BootData, ExportRequest, FileResult, ImportedFile, UpdateStatus } from '../shared/api';
+import JSZip from 'jszip';
+import type { BootData, ExportRequest, FileResult, ImportedFile, ImportedText, UpdateStatus } from '../shared/api';
+import { docxXmlToText, isEmail, linkedinUrl, normalizePitch, type PitchData } from '../shared/pitch';
 import { parseDelimited } from '../shared/importer';
 import { isSafeSendKeys } from '../shared/hotkey';
 import { isValidDialUri } from '../shared/phone';
@@ -213,6 +215,47 @@ function registerIpc(): void {
   handle('hangup', async (keys: string, focusLinkus: boolean) => {
     if (!isSafeSendKeys(keys)) throw new Error('that shortcut is not valid');
     await pressHotkey(keys, !!focusLinkus);
+  });
+  handle('openLink', async (kind: string, value: string) => {
+    // Only a LinkedIn address or a new email to a plain address ever leaves the app.
+    if (kind === 'linkedin') {
+      const url = linkedinUrl(value);
+      if (!url) throw new Error('That is not a LinkedIn address.');
+      await shell.openExternal(url);
+    } else if (kind === 'email') {
+      if (!isEmail(value)) throw new Error('That is not an email address.');
+      await shell.openExternal('mailto:' + value.trim());
+    } else throw new Error('Blocked.');
+  });
+  handle('getPitch', (): PitchData => normalizePitch(store.getJson('pitch')));
+  handle('savePitch', (data: PitchData) => store.setJson('pitch', normalizePitch(data)));
+  handle('importPitchFile', async (): Promise<ImportedText | null> => {
+    if (!win) return null;
+    const pick = await dialog.showOpenDialog(win, {
+      title: 'Load a pitch from a document',
+      properties: ['openFile'],
+      filters: [{ name: 'Documents', extensions: ['docx', 'txt', 'md'] }, { name: 'All files', extensions: ['*'] }],
+    });
+    if (pick.canceled || !pick.filePaths[0]) return null;
+    const file = pick.filePaths[0];
+    const name = basename(file, extname(file));
+    try {
+      const ext = extname(file).toLowerCase();
+      const data = await readFile(file);
+      if (ext === '.docx') {
+        const zip = await JSZip.loadAsync(data);
+        const xml = await zip.file('word/document.xml')?.async('string');
+        if (!xml) throw new Error('it is not a Word document');
+        return { name, text: docxXmlToText(xml) };
+      }
+      if (ext === '.pdf' || ext === '.doc') {
+        return { name, text: '', error: `${ext.slice(1).toUpperCase()} files cannot be read. Save the pitch as a Word (.docx) or text file, or copy and paste it in.` };
+      }
+      if (data.includes(0)) return { name, text: '', error: 'That file is not text. Use a Word (.docx) or text file, or copy and paste the pitch in.' };
+      return { name, text: data.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') };
+    } catch (e) {
+      return { name, text: '', error: `Could not read ${basename(file)}: ${errorText(e)}` };
+    }
   });
   handle('openDefaultApps', async () => {
     if (process.platform === 'win32') await shell.openExternal('ms-settings:defaultapps');

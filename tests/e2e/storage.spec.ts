@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import ExcelJS from 'exceljs';
-import { existsSync, readFileSync } from 'node:fs';
+import JSZip from 'jszip';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { currentName, key, launch, NUMBERS, newProfile, pasteList, rowNames, rows, toastText } from './harness';
 
@@ -215,5 +216,100 @@ test('a full 9,999 lead list: quick paste, the size limit, and a fast session', 
   await page.getByTestId('search').fill('Lead 9500');
   expect(await rowNames(page)).toContain('Lead 9500'); // other leads match too, by the digits in their numbers
   expect(await rows(page).count()).toBeLessThan(40);
+  await a.close();
+});
+
+test('CRM sheet layout: copy for Google Sheets and the Excel file, with call dates only', async () => {
+  const a = await launch();
+  const { page } = a;
+  await pasteList(page, [
+    'Timezone vs Skopje\tIndustry\tCountry\tCompany\tJob Title\tName\tMobile\tWork Number\tEmail\tLinkedIn\tNotes\tStatus / comment\tNext Call\tCall 1\tCall 2\tCall 3\tCall 4\tCall 5',
+    '+1\tLogistics\tBulgaria\tBalkan Freight\tBuyer\tElena Petrova\t0884 127 730\t02 555 0100\telena@example.com\tlinkedin.com/in/elena\tMet at the expo\tWarm lead\t\t11/30/2026\t12/1/2026\t\t\t',
+    '0\tRetail\tBulgaria\tShop Ltd\tOwner\tIvan Ivanov\t0884127731\t\t\t\t\t\t\t\t\t\t\t',
+  ].join('\n'));
+  // The two calls from the sheet are counted.
+  await expect(page.getByTestId('lead-calls')).toHaveText(['2', '']);
+
+  await key(page, 'p'); // Elena: third call
+  await expect(page.getByTestId('attempt')).toHaveText('3rd attempt');
+  // LinkedIn and email open from the call card, and nothing else can be opened this way.
+  await page.getByTestId('current-linkedin').click();
+  await page.getByTestId('current-email').getByRole('button').click();
+  await expect.poll(() => a.dialed()).toEqual(['tel:+359884127730', 'https://linkedin.com/in/elena', 'mailto:elena@example.com']);
+  const blocked = await page.evaluate(() => window.api.openLink('linkedin', 'https://evil.example/x').then(() => '', (e) => String(e)));
+  expect(blocked).toContain('not a LinkedIn address');
+
+  await key(page, '5'); // Callback tomorrow 10:00
+  await page.getByTestId('cb-tomorrow').click();
+  await page.getByTestId('cb-save').click();
+  await page.getByTestId('btn-stop').click();
+
+  const today = await page.evaluate(() => { const d = new Date(); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; });
+  const tomorrow = await page.evaluate(() => { const d = new Date(Date.now() + 86400000); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; });
+
+  await page.getByTestId('btn-export').click();
+  await page.getByTestId('export-crm-copy').click();
+  await expect(toastText(page)).toContainText('Copied 2 leads in the CRM layout');
+  const lines = (await a.app.evaluate(({ clipboard }) => clipboard.readText())).split('\n').map((l) => l.split('\t'));
+  expect(lines[0]).toEqual(['Timezone vs Skopje', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'LinkedIn', 'Notes', 'Status / comment', 'Next Call', 'Call 1', 'Call 2', 'Call 3', 'Call 4', 'Call 5']);
+  expect(lines[1]).toEqual(['+1', 'Logistics', 'Bulgaria', 'Balkan Freight', 'Buyer', 'Elena Petrova', '0884 127 730', '02 555 0100', 'elena@example.com', 'linkedin.com/in/elena', 'Met at the expo', 'Callback', `${tomorrow} 10:00`, '11/30/2026', '12/1/2026', today, '', '']);
+  expect(lines[2].slice(5, 7)).toEqual(['Ivan Ivanov', '0884127731']);
+  expect(lines[2].slice(11)).toEqual(['Queued', '', '', '', '', '', '']);
+
+  const file = join(a.userData, 'crm.xlsx');
+  await a.saveTo(file);
+  await page.getByTestId('btn-export').click();
+  await page.getByTestId('export-crm-xlsx').click();
+  await expect(toastText(page)).toContainText('crm.xlsx');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.readFile(file);
+  const ws = wb.worksheets[0];
+  expect((ws.getRow(1).values as unknown[]).slice(1, 4)).toEqual(['Timezone vs Skopje', 'Industry', 'Country']);
+  expect([ws.getRow(2).getCell(12).value, ws.getRow(2).getCell(14).value, ws.getRow(2).getCell(16).value]).toEqual(['Callback', '11/30/2026', today]);
+  await a.close();
+});
+
+test('pitch panel: write a pitch, see the lead filled in, load a Word document, and keep it after a restart', async () => {
+  const profile = newProfile();
+  let a = await launch(profile);
+  let { page } = a;
+  await pasteList(page, 'Industry\tCountry\tCompany\tName\tMobile\nLogistics\tBulgaria\tBalkan Freight\tElena Petrova\t0884127730');
+  await expect(page.getByTestId('pitch-panel')).toHaveCount(0);
+  await key(page, 't');
+  await expect(page.getByTestId('pitch-panel')).toBeVisible();
+  await page.getByTestId('pitch-text').fill('Hi {first name}, this is {my name}.\nI am calling {company} about {industry}.');
+  // Typing in the pitch does not trigger the call shortcuts.
+  await page.getByTestId('pitch-text').press('p');
+  await expect(page.getByTestId('btn-start')).toHaveText('Start');
+  await page.getByTestId('pitch-text').press('Backspace');
+  await page.getByTestId('pitch-edit').click(); // Done
+  await expect(page.getByTestId('pitch-read')).toHaveText('Hi {first name}, this is {my name}.\nI am calling {company} about {industry}.');
+
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await key(page, 'p'); // on a call: the lead's details are filled in
+  await expect(page.getByTestId('pitch-read')).toHaveText('Hi Elena, this is {my name}.\nI am calling Balkan Freight about Logistics.');
+
+  // Load a second pitch from a Word document.
+  const zip = new JSZip();
+  zip.file('word/document.xml', '<w:document><w:body><w:p><w:r><w:t>Second pitch for {company}.</w:t></w:r></w:p><w:p><w:r><w:t>Ask about volumes &amp; routes.</w:t></w:r></w:p></w:body></w:document>');
+  const docx = join(profile, 'Freight pitch.docx');
+  writeFileSync(docx, await zip.generateAsync({ type: 'nodebuffer' }));
+  await a.openFrom(docx);
+  await page.getByTestId('pitch-load').click();
+  await expect(toastText(page)).toContainText('Pitch loaded from Freight pitch.');
+  await expect(page.getByTestId('pitch-read')).toHaveText('Second pitch for Balkan Freight.\nAsk about volumes & routes.');
+  await expect(page.getByTestId('pitch-select').locator('option')).toHaveText(['My pitch', 'Freight pitch']);
+  await page.waitForTimeout(800); // let the save finish
+  await a.close();
+
+  a = await launch(profile);
+  page = a.page;
+  await expect(page.getByTestId('pitch-panel')).toBeVisible(); // still open
+  await expect(page.getByTestId('pitch-select')).toHaveValue(/.+/);
+  await expect(page.getByTestId('pitch-read')).toContainText('Second pitch for {company}.');
+  await page.getByTestId('pitch-select').selectOption({ label: 'My pitch' });
+  await expect(page.getByTestId('pitch-read')).toContainText('Hi {first name}, this is {my name}.');
+  await page.getByTestId('btn-pitch').click();
+  await expect(page.getByTestId('pitch-panel')).toHaveCount(0);
   await a.close();
 });

@@ -16,6 +16,8 @@ export type FieldKey =
   | 'mobile'
   | 'work'
   | 'email'
+  | 'linkedin'
+  | 'callDate'
   | 'dialed'
   | 'status'
   | 'notes'
@@ -39,6 +41,8 @@ export const FIELDS: [FieldKey, string][] = [
   ['mobile', 'Mobile'],
   ['work', 'Work Number'],
   ['email', 'Email'],
+  ['linkedin', 'LinkedIn'],
+  ['callDate', 'Call date (Call 1 to 5)'],
   ['dialed', 'Dialed Number'],
   ['status', 'Status'],
   ['notes', 'Notes'],
@@ -65,8 +69,10 @@ const FIELD_ALIASES: Record<Exclude<FieldKey, 'ignore'>, string[]> = {
   ],
   work: ['work number', 'work phone', 'work', 'office phone', 'office number', 'office', 'landline', 'direct line', 'company phone', 'work no'],
   email: ['email', 'e mail', 'email address', 'mail', 'work email'],
+  linkedin: ['linkedin', 'linked in', 'linkedin url', 'linkedin profile', 'linkedin link'],
+  callDate: ['call date', 'call dates'],
   dialed: ['dialed number', 'dialled number'],
-  status: ['status', 'outcome', 'result', 'call status', 'call result'],
+  status: ['status', 'outcome', 'result', 'call status', 'call result', 'status comment'],
   notes: ['notes', 'note', 'comments', 'comment', 'remarks'],
   attempts: ['calls', 'attempts', 'attempt', 'call attempts'],
   retry: ['retry pending', 'retry'],
@@ -118,11 +124,12 @@ export interface MappingGuess {
 export function guessMapping(rows: string[][]): MappingGuess {
   const first = rows[0] || [];
   const ncol = rows.reduce((m, r) => Math.max(m, r.length), 0);
-  const headerHits = first.map((c) => ALIAS_INDEX.get(normKey(c)) || null);
+  // "Call 1", "Call 2"... are all call dates: several columns may hold that field.
+  const headerHits = first.map((c) => ALIAS_INDEX.get(normKey(c)) || (/^call \d+$/.test(normKey(c)) ? ('callDate' as FieldKey) : null));
   const hasHeader = headerHits.some(Boolean) && !first.some(looksPhone);
   const map: FieldKey[] = new Array(ncol).fill('ignore');
   if (hasHeader) {
-    headerHits.forEach((f, i) => { if (f && !map.includes(f)) map[i] = f; });
+    headerHits.forEach((f, i) => { if (f && (f === 'callDate' || !map.includes(f))) map[i] = f; });
     return { hasHeader, map };
   }
   // No header: guess from the values (first 30 rows).
@@ -135,6 +142,7 @@ export function guessMapping(rows: string[][]): MappingGuess {
     if (!map.includes('mobile') && share(i, looksPhone) > 0.6) map[i] = 'mobile';
     else if (!map.includes('work') && share(i, looksPhone) > 0.6) map[i] = 'work'; // a second phone column
     else if (!map.includes('email') && share(i, (x) => /^\S+@\S+\.\S+$/.test(x)) > 0.6) map[i] = 'email';
+    else if (!map.includes('linkedin') && share(i, (x) => /linkedin\.com/i.test(x)) > 0.6) map[i] = 'linkedin';
     else if (!map.includes('country') && share(i, (x) => !!countryCode(x) && !looksPhone(x)) > 0.6) map[i] = 'country';
     else if (!map.includes('status') && share(i, (x) => !!parseStatus(x)) > 0.6) map[i] = 'status';
   }
@@ -157,6 +165,9 @@ export interface LeadFields {
   mobile?: string;
   work?: string;
   email?: string;
+  linkedin?: string;
+  /** One or more call dates, separated by spaces (the CRM's Call 1 to Call 5 cells). */
+  callDate?: string;
   /** The cleaned number from an earlier export. Used when the raw number alone has no country code. */
   dialed?: string;
   status?: string;
@@ -169,11 +180,25 @@ export interface LeadFields {
   minutes?: string;
 }
 
-function parseStamp(text: string | undefined): number | null {
-  const m = String(text || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
-  if (!m) return null;
-  const t = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)).getTime();
+/** Reads "2026-12-02 14:30" and the CRM's "12/2/2026" (month/day/year), with or without a time. */
+export function parseStamp(text: string | undefined): number | null {
+  const s = String(text || '').trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  const us = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ ,]+(\d{1,2}):(\d{2}))?/);
+  const [y, mo, d, h, mi] = iso ? [+iso[1], +iso[2], +iso[3], +(iso[4] || 0), +(iso[5] || 0)] : us ? [+us[3], +us[1], +us[2], +(us[4] || 0), +(us[5] || 0)] : [0, 0, 0, 0, 0];
+  if (!y || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const t = new Date(y, mo - 1, d, h, mi).getTime();
   return Number.isFinite(t) ? t : null;
+}
+
+/** Every date in a run of text such as "12/1/2026 12/2/2026", oldest first. */
+function parseCallDates(text: string | undefined): number[] {
+  const out: number[] = [];
+  for (const m of String(text || '').matchAll(/\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4}/g)) {
+    const t = parseStamp(m[0]);
+    if (t != null) out.push(t);
+  }
+  return out.sort((a, b) => a - b);
 }
 
 /** Build a lead from loose text fields (import, paste, Add lead row). */
@@ -183,6 +208,7 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
   const status = parseStatus(f.status) || 'Queued';
   const wantsRetry = /^(yes|true|1|y)$/i.test(String(f.retry || '').trim());
   const minutes = parseFloat(String(f.minutes || '').replace(',', '.'));
+  const priorCalls = parseCallDates(f.callDate);
   return {
     id: uid(),
     listId,
@@ -196,15 +222,18 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
     mobileRaw: (f.mobile || '').trim(),
     workRaw: (f.work || '').trim(),
     email: (f.email || '').trim(),
+    linkedin: (f.linkedin || '').trim(),
+    priorCalls,
     number,
     numberWarning: warning,
     status,
     prevStatus: null,
     // Only a retryable status (No Answer) can be waiting for a retry.
     pendingRetry: wantsRetry && !!statusDef(status)?.retryable,
-    attempts: Math.max(0, parseInt(String(f.attempts || ''), 10) || 0),
+    // The number of calls: the Calls column when there is one, otherwise the number of call dates.
+    attempts: Math.max(0, parseInt(String(f.attempts || ''), 10) || 0) || priorCalls.length,
     notes: (f.notes || '').trim(),
-    lastCalledAt: parseStamp(f.lastCalled),
+    lastCalledAt: parseStamp(f.lastCalled) ?? priorCalls.at(-1) ?? null,
     holdUntil: status === 'Queued' ? null : parseStamp(f.holdUntil),
     callbackAt: statusDef(status)?.schedules ? parseStamp(f.nextCall) : null,
     totalCallSeconds: Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes * 60) : 0,
@@ -245,7 +274,7 @@ export interface BuildResult {
   unchanged: number;
 }
 
-const DETAIL_KEYS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'email', 'mobileRaw', 'workRaw'] as const;
+const DETAIL_KEYS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'email', 'linkedin', 'mobileRaw', 'workRaw'] as const;
 
 /**
  * Bring a lead that is already in the list up to date with a row from a new import.

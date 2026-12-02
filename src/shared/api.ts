@@ -1,4 +1,5 @@
 import type { SheetSpec } from './exporter';
+import type { PitchData } from './pitch';
 import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
 
 export interface BootData {
@@ -33,6 +34,12 @@ export interface ImportedFile {
   error?: string;
 }
 
+export interface ImportedText {
+  name: string;
+  text: string;
+  error?: string;
+}
+
 export type UpdateStatus =
   | { state: 'idle' | 'checking' | 'none' | 'unsupported' }
   | { state: 'available' | 'downloading' | 'ready'; version: string; percent?: number }
@@ -60,6 +67,12 @@ export interface Api {
   /** Tell the main process whether a dialed call has no status yet (it warns before closing). */
   setCallInProgress(inProgress: boolean): void;
   openDefaultApps(): Promise<void>;
+  /** Open the lead's LinkedIn profile in the browser, or a new email to the lead. Anything else is rejected. */
+  openLink(kind: 'linkedin' | 'email', value: string): Promise<void>;
+  getPitch(): Promise<PitchData>;
+  savePitch(data: PitchData): Promise<void>;
+  /** Read a pitch from a .txt, .md or .docx file. */
+  importPitchFile(): Promise<ImportedText | null>;
   /** Show a Windows notification (a callback is due). */
   notify(title: string, body: string): void;
   /** Press the Linkus hang-up shortcut (Windows SendKeys notation, e.g. "^+f"). */
