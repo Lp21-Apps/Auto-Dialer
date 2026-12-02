@@ -14,7 +14,7 @@ import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type List
 export type ModalState =
   | { type: 'import'; sourceName?: string; rows?: string[][] }
   | { type: 'edit'; leadId: string }
-  | { type: 'callback'; status: StatusKey }
+  | { type: 'callback'; status: StatusKey; /** The lead stays this (Pitched) and only gets a new follow-up time. */ keeps?: StatusKey }
   | { type: 'settings' }
   | { type: 'help' }
   | null;
@@ -219,7 +219,11 @@ export const endCall = () => {
 };
 export const tag = (status: StatusKey) => {
   // Callback asks when to call again before the result is saved.
-  if (statusDef(status)?.schedules && engine.callInProgress) openModal({ type: 'callback', status });
+  const prev = engine.current?.prevStatus;
+  if (!engine.callInProgress) engine.tag(status);
+  else if (statusDef(status)?.schedules) openModal({ type: 'callback', status });
+  // A pitched lead did not answer: it stays Pitched, so ask for the new follow-up time.
+  else if (statusDef(status)?.retryable && prev && statusDef(prev)?.sticky) openModal({ type: 'callback', status, keeps: prev });
   else engine.tag(status);
 };
 

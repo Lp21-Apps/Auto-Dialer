@@ -620,17 +620,37 @@ test('Pitched asks for a follow-up time; a pitched lead that does not answer sta
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Pitched, follow-up due now');
   await expect(page.getByTestId('due-chip')).toHaveText('1 due now');
 
-  // Resume: the follow-up is dialed first. No answer: the lead stays Pitched and the follow-up moves to tomorrow.
+  // Resume: the follow-up is dialed first. No answer: the lead stays Pitched and the app asks for a new time.
   await key(page, 'p');
   await expect(currentName(page)).toHaveText('Elena Petrova');
   await expect(page.getByTestId('cb-tag')).toHaveText('Scheduled follow-up');
   await key(page, '1');
+  await expect(page.getByTestId('callback-modal')).toContainText('No Answer. Follow up with Elena Petrova again when?');
+  await expect(page.getByTestId('callback-modal')).toContainText('The lead stays Pitched');
+  await page.getByTestId('cb-3days').click();
+  await page.getByTestId('cb-save').click();
   await expect(toastText(page)).toContainText('Elena Petrova: No Answer (still Pitched, follow-up moved to 20');
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
   await expect(rows(page).nth(0).locator('.nm')).toHaveText('Elena Petrova'); // not moved to the end
-  await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText(/^Pitched, follow-up 20\d\d-\d\d-\d\d \d\d:\d\d$/);
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText(/^Pitched, follow-up 20\d\d-\d\d-\d\d 10:00$/);
   await expect(rows(page).nth(0).getByTestId('lead-calls')).toHaveText('2');
   await expect(page.getByTestId('due-chip')).toHaveCount(0);
   await expect(page.getByTestId('counter-pitched').locator('b')).toHaveText('1');
   await expect(page.getByTestId('counter-no-answer').locator('b')).toHaveText('1');
+
+  // Voicemail on a pitched lead asks too. "No follow-up" keeps it Pitched without a new time.
+  await page.getByTestId('btn-stop').click();
+  await page.getByTestId('status-pi').click(); // Marko: Pitched
+  await page.getByTestId('cb-none').click();
+  await rows(page).nth(1).getByTestId('row-call').click();
+  await key(page, '3');
+  await expect(page.getByTestId('callback-modal')).toContainText('Voicemail. Follow up with Marko Jovanovski again when?');
+  await page.getByTestId('cb-none').click();
+  await expect(toastText(page)).toContainText('Marko Jovanovski: Voicemail (still Pitched, no follow-up set)');
+  await expect(rows(page).nth(1).getByTestId('lead-status')).toHaveText('Pitched');
+  // An ordinary lead is not asked: Voicemail just goes to the end for another call.
+  await rows(page).nth(2).getByTestId('row-call').click();
+  await key(page, '3');
+  await expect(page.getByTestId('callback-modal')).toHaveCount(0);
+  await expect(toastText(page)).toContainText('Ana Kovač: Voicemail (will retry at the end)');
 });

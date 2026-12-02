@@ -454,7 +454,16 @@ export class SessionEngine {
     const kept = def.retryable ? statusDef(l.prevStatus || '') : undefined;
     const sticky = !!kept?.sticky;
     const finalStatus: StatusKey = sticky ? l.prevStatus! : status;
-    const nextCallAt = sticky ? (l.callbackAt != null ? now + DAY_MS : null) : def.schedules ? opts.callbackAt ?? null : null;
+    // The rep is asked for the new follow-up time. Without an answer, a scheduled follow-up moves on by a day.
+    const nextCallAt = sticky
+      ? opts.callbackAt !== undefined
+        ? opts.callbackAt
+        : l.callbackAt != null
+          ? now + DAY_MS
+          : null
+      : def.schedules
+        ? opts.callbackAt ?? null
+        : null;
     const tagged = this.patch(l.id, {
       attempts,
       status: finalStatus,
@@ -481,7 +490,7 @@ export class SessionEngine {
     this.host.tagged?.();
     const word = statusDef(finalStatus)?.scheduleWord || 'callback';
     const detail = sticky
-      ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${word} moved to ${fmtWhen(tagged.callbackAt)}` : ''})`
+      ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${word} moved to ${fmtWhen(tagged.callbackAt)}` : `, no ${word} set`})`
       : retry
         ? ' (will retry at the end)'
         : hold

@@ -223,13 +223,13 @@ function toStamp(date: string, time: string): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-function CallbackModal({ status }: { status: StatusKey }) {
+function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey }) {
   const lead = engine.current;
-  const followUp = status === 'Pitched';
+  const followUp = status === 'Pitched' || !!keeps;
   // A callback is usually soon ("call me back in two hours"). A follow-up after a pitch is usually days away.
   const [when, setWhen] = useState(() => {
     const d = new Date();
-    if (status === 'Pitched') {
+    if (status === 'Pitched' || keeps) {
       d.setDate(d.getDate() + 1);
       d.setHours(10, 0, 0, 0);
     } else {
@@ -262,13 +262,19 @@ function CallbackModal({ status }: { status: StatusKey }) {
   const save = () => stamp != null && tagCallback(status, stamp);
   return (
     <Modal
-      title={followUp ? `Pitched. Follow up with ${lead.name || lead.number} when?` : `Call ${lead.name || lead.number} back when?`}
+      title={
+        keeps
+          ? `${status}. Follow up with ${lead.name || lead.number} again when?`
+          : followUp
+            ? `Pitched. Follow up with ${lead.name || lead.number} when?`
+            : `Call ${lead.name || lead.number} back when?`
+      }
       size="narrow"
       testId="callback-modal"
       onClose={closeModal}
       footer={
         <>
-          <button className="left" data-testid="cb-none" title={`Mark as ${status} without a time. The dialer will not call this lead again by itself.`} onClick={() => tagCallback(status, null)}>
+          <button className="left" data-testid="cb-none" title={keeps ? `Keep the lead as ${keeps} without a new follow-up. The dialer will not call it again by itself.` : `Mark as ${status} without a time. The dialer will not call this lead again by itself.`} onClick={() => tagCallback(status, null)}>
             {followUp ? 'No follow-up' : 'No set time'}
           </button>
           <button onClick={closeModal}>Cancel</button>
@@ -300,6 +306,7 @@ function CallbackModal({ status }: { status: StatusKey }) {
         <input type="time" data-testid="cb-time" value={when.time} onChange={(e) => setWhen((w) => ({ ...w, time: e.target.value }))} />
         <span className="small muted">your time</span>
       </div>
+      {keeps && <p className="small" style={{ marginTop: 10 }}>The lead stays <b>{keeps}</b>. The call is logged as {status}.</p>}
       {lead.timezone && <p className="small muted" style={{ marginTop: 10 }}>This lead's timezone vs Skopje: <b>{lead.timezone}</b></p>}
       <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
         When the time comes the lead moves to the front of the queue and you get a reminder. The call is not marked until you save or
@@ -561,7 +568,7 @@ function HelpModal() {
           <li>A lead with a mobile is always called on the mobile. If it only has a work number, that is called instead.</li>
           <li>After <b>5 calls</b> without a pitch, a lead goes <b>on hold for 2 weeks</b> from the last call. It leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the filter &quot;On hold&quot;. A lead marked <b>Pitched</b> or <b>Callback</b> is never put on hold or removed.</li>
           <li>The list has many columns. Use the slider under the list (or Shift + mouse wheel) to move left and right. Status, Calls and the Call, Note and Edit buttons always stay in view on the right.</li>
-          <li><b>Pitched</b> asks when to follow up. The lead stays in the list as Pitched and comes to the front of the queue at that time. Choose &quot;No follow-up&quot; to just mark it. A pitched lead that does not answer a later call stays Pitched, and its follow-up moves to the next day.</li>
+          <li><b>Pitched</b> asks when to follow up. The lead stays in the list as Pitched and comes to the front of the queue at that time. Choose &quot;No follow-up&quot; to just mark it. A pitched lead that does not answer a later call (No Answer or Voicemail) stays Pitched, and the app asks for a new follow-up time.</li>
           <li><b>Callback</b> is for a lead who is not fully pitched yet and asks to be called later, for example in 2 hours. It asks when to call back. When that time comes the lead goes to the front of the queue and you get a reminder, also as a Windows notification. Choose &quot;No set time&quot; to just mark the lead: then it is not called again by the dialer.</li>
           <li><b>End call</b> (key H) hangs up in Linkus by pressing its hang-up hotkey for you (Ctrl+Shift+F unless you changed it in Settings). The lead still needs a result. In Settings you can also have the app hang up by itself whenever you tap a result.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
@@ -582,7 +589,7 @@ export function Modals() {
   if (!modal) return null;
   if (modal.type === 'import') return <ImportModal sourceName={modal.sourceName} rows={modal.rows} />;
   if (modal.type === 'edit') return <EditLeadModal leadId={modal.leadId} />;
-  if (modal.type === 'callback') return <CallbackModal status={modal.status} />;
+  if (modal.type === 'callback') return <CallbackModal status={modal.status} keeps={modal.keeps} />;
   if (modal.type === 'settings') return <SettingsModal />;
   return <HelpModal />;
 }

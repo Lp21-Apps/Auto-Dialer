@@ -819,3 +819,21 @@ describe('Pitched with a follow-up time', () => {
     expect(e.leads[0]).toMatchObject({ status: 'Not Interested', callbackAt: null });
   });
 });
+
+describe('a pitched lead does not answer: new follow-up time', () => {
+  it('uses the time the rep picked, or none', () => {
+    const r = rig(1);
+    const e = r.engine;
+    e.start();
+    e.tag('Pitched', { callbackAt: Date.now() - 1000 });
+    e.start();
+    const picked = Date.now() + 3 * 24 * 3600_000;
+    e.tag('Voicemail', { callbackAt: picked });
+    expect(e.leads[0]).toMatchObject({ status: 'Pitched', callbackAt: picked, pendingRetry: false, holdUntil: null });
+    expect(r.toasts.some((t) => t === 'Elena: Voicemail (still Pitched, follow-up moved to 2026-12-05 10:00)')).toBe(true);
+    e.callLead(e.leads[0].id);
+    e.tag('No Answer', { callbackAt: null });
+    expect(e.leads[0]).toMatchObject({ status: 'Pitched', callbackAt: null, attempts: 3 });
+    expect(r.toasts.at(-1)).toBe('Elena: No Answer (still Pitched, no follow-up set)');
+  });
+});

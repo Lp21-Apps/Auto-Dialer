@@ -71,8 +71,8 @@ Shortcuts only work while the app window is in front.
   whenever you tap a result.
 - **Callbacks and follow-ups.** Tapping Callback asks when to call back, and tapping Pitched asks when to follow up: pick a quick option or a date and time (in your own time).
   When the time comes the lead moves to the front of the queue, its status shows "Callback due now", and you get a
-  reminder in the app and as a Windows notification. "No set time" (or "No follow-up") just marks the lead. A pitched lead that does not answer a later call stays Pitched and
-  its follow-up moves to the next day. The export has the time in a
+  reminder in the app and as a Windows notification. "No set time" (or "No follow-up") just marks the lead. A pitched lead that does not answer a later call (No Answer or
+  Voicemail) stays Pitched, and the app asks for a new follow-up time. The export has the time in a
   **Next Call** column.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang
