@@ -75,7 +75,7 @@ describe('full session (handoff section 13)', () => {
     expect(r.toasts.at(-1)).toBe('Marko: No Answer (will retry at the end)');
     expect(e.current?.name).toBe('Ana');
 
-    e.tag('Voicemail'); // Ana
+    e.tag('Callback'); // Ana
     expect(e.current?.name).toBe('Stefan');
     e.tag('Pitched'); // Stefan, then the retry comes up
     expect(e.current?.name).toBe('Marko');
@@ -107,10 +107,10 @@ describe('full session (handoff section 13)', () => {
     // Exactly the expected numbers, in order.
     expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[1], NUMBERS[2], NUMBERS[3], NUMBERS[1], NUMBERS[1]]);
     // 5 calls: 2 Pitched, 1 Voicemail, 2 No Answer
-    expect(e.records.map((x) => x.status).sort()).toEqual(['No Answer', 'No Answer', 'Pitched', 'Pitched', 'Voicemail']);
+    expect(e.records.map((x) => x.status).sort()).toEqual(['Callback', 'No Answer', 'No Answer', 'Pitched', 'Pitched']);
     expect(e.state.sessionCalls).toBe(5);
     // Storage saw every change.
-    expect([...r.db.values()].map((l) => [l.name, l.status]).sort()).toEqual([['Ana', 'Voicemail'], ['Elena', 'Pitched'], ['Marko', 'No Answer'], ['Stefan', 'Pitched']]);
+    expect([...r.db.values()].map((l) => [l.name, l.status]).sort()).toEqual([['Ana', 'Callback'], ['Elena', 'Pitched'], ['Marko', 'No Answer'], ['Stefan', 'Pitched']]);
     expect(r.dbRecords.size).toBe(5);
     expect([...r.db.values()].every((l) => l.prevStatus === null)).toBe(true);
   });
@@ -166,8 +166,11 @@ describe('retry rules', () => {
   it('only retries retryable statuses', () => {
     const r = rig(2);
     r.engine.start();
-    r.engine.tag('Voicemail');
-    expect(byName(r.engine, 'Elena').pendingRetry).toBe(false);
+    r.engine.tag('Callback');
+    expect(byName(r.engine, 'Elena')).toMatchObject({ status: 'Callback', pendingRetry: false, position: 1 });
+    r.engine.tag('Voicemail'); // Voicemail is called again, like No Answer
+    expect(byName(r.engine, 'Marko')).toMatchObject({ status: 'Voicemail', pendingRetry: true });
+    expect(r.toasts.at(-2) ?? '').toContain('Marko: Voicemail (will retry at the end)');
   });
   it('re-queues finished No Answer leads on request', () => {
     const r = rig(2, { retryNoAnswer: false });
@@ -597,5 +600,34 @@ describe('Wrong Number', () => {
     vi.advanceTimersByTime(30 * 24 * 60 * 60 * 1000);
     expect(e.releaseExpiredHolds()).toBe(0);
     expect(e.pickNext()).toBeNull();
+  });
+});
+
+describe('what each result does to the lead', () => {
+  it('No Answer and Voicemail call again; Pitched and Callback stay without calls; the rest are removed', async () => {
+    const { STATUSES, isRemoved, isOpen } = await import('../../src/shared/statuses');
+    expect(STATUSES.filter((s) => s.retryable).map((s) => s.key)).toEqual(['No Answer', 'Voicemail']);
+    expect(STATUSES.filter((s) => s.removes).map((s) => s.key)).toEqual(['Not Interested', 'Wrong Number']);
+    expect(STATUSES.filter((s) => s.noHold).map((s) => s.key)).toEqual(['Pitched', 'Callback']);
+    expect(STATUSES.every((s) => s.core)).toBe(true);
+
+    const r = rig(4, { maxAttempts: 5 });
+    const e = r.engine;
+    e.start();
+    e.tag('Voicemail'); // Elena
+    e.tag('Callback'); // Marko
+    e.tag('Pitched'); // Ana
+    e.tag('Wrong Number'); // Stefan, then Elena comes up again
+    expect(e.current?.name).toBe('Elena');
+    expect(names(e)).toEqual(['Marko', 'Ana', 'Stefan', 'Elena']);
+    expect([isOpen(byName(e, 'Marko')), isOpen(byName(e, 'Ana')), isRemoved(byName(e, 'Stefan'))]).toEqual([false, false, true]);
+    e.tag('Pitched');
+    expect(e.pickNext()).toBeNull(); // Callback and Pitched leads are never dialed by the session
+  });
+  it('a Callback lead is not put on hold after 5 calls', () => {
+    const r = rig(1, { maxAttempts: 5 });
+    const e = r.engine;
+    for (let i = 0; i < 5; i++) { e.callLead(e.leads[0].id); e.tag(i < 4 ? 'No Answer' : 'Callback'); }
+    expect(e.leads[0]).toMatchObject({ attempts: 5, status: 'Callback', holdUntil: null, pendingRetry: false });
   });
 });

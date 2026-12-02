@@ -336,11 +336,11 @@ function SettingsModal() {
           <input type="checkbox" data-testid="set-test" checked={st.testMode} onChange={(e) => up({ testMode: e.target.checked })} /> Do not really dial.
           Shows the number instead (for practice and training).
         </label>
-        <label>No Answer retry</label>
+        <label>Call again</label>
         <div>
           <label className="check">
             <input type="checkbox" data-testid="set-retry" checked={st.retryNoAnswer} onChange={(e) => up({ retryNoAnswer: e.target.checked })} /> Move No
-            Answer leads to the end of the list for another try
+            Answer and Voicemail leads to the end of the list for another try
           </label>
           <div style={{ marginTop: 6 }} className="small">
             Up to{' '}
@@ -350,11 +350,6 @@ function SettingsModal() {
             calls per lead in total
           </div>
         </div>
-        <label>Extra statuses</label>
-        <label className="check">
-          <input type="checkbox" data-testid="set-extra" checked={st.extraStatuses} onChange={(e) => up({ extraStatuses: e.target.checked })} /> Show
-          Callback and Wrong Number (keys 5, 6)
-        </label>
         <label htmlFor="s_delay">Pause before next dial</label>
         <div>
           <select id="s_delay" data-testid="set-delay" value={st.dialDelaySec} onChange={(e) => up({ dialDelaySec: +e.target.value })}>
@@ -421,12 +416,12 @@ function HelpModal() {
           <li>Paste your lead list, or import an Excel or CSV file.</li>
           <li>Press <b>Start</b>. The first number opens in Linkus and dials.</li>
           <li>Have the call and type notes if needed.</li>
-          <li>Tap <b>No Answer</b>, <b>Pitched</b>, <b>Voicemail</b> or <b>Not Interested</b>. The status is saved and the next lead dials.</li>
+          <li>Tap the result of the call. The status is saved and the next lead dials.</li>
           <li><b>Pause</b> stops auto-dial at any time. <b>Export</b> saves the results as Excel or CSV.</li>
         </ol>
         <h4>Keyboard shortcuts</h4>
         <ul>
-          <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail, <kbd>4</kbd> Not Interested (and <kbd>5</kbd> <kbd>6</kbd> for extra statuses)</li>
+          <li><kbd>1</kbd> No Answer, <kbd>2</kbd> Pitched, <kbd>3</kbd> Voicemail, <kbd>4</kbd> Not Interested, <kbd>5</kbd> Callback, <kbd>6</kbd> Wrong Number</li>
           <li>While typing notes: <kbd>Alt</kbd>+number, or <kbd>Esc</kbd> to leave the notes box</li>
           <li><kbd>P</kbd> start, pause or resume. <kbd>S</kbd> skip. <kbd>R</kbd> redial. <kbd>U</kbd> undo the last status.</li>
           <li>Shortcuts only work while this window is in front.</li>
@@ -437,9 +432,10 @@ function HelpModal() {
           <li><b>Not Interested</b> and <b>Wrong Number</b> take the lead out of the list and it is never called again. It stays in your exports, and you can see it again with the status filters &quot;Not Interested (removed)&quot; and &quot;Wrong Number (removed)&quot;. To bring it back, press Edit there and set the status to Queued.</li>
           <li>Notes: type in the notes box during a call. They are saved with the status you tap, or right away with <b>Save note</b>. The <b>Note</b> button on a row adds a note to any lead.</li>
           <li>A lead with a mobile is always called on the mobile. If it only has a work number, that is called instead.</li>
-          <li>After <b>5 calls</b> without a pitch, a lead goes <b>on hold for 2 weeks</b> from the last call. It leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the filter &quot;On hold&quot;. A lead marked <b>Pitched</b> is never put on hold or removed.</li>
+          <li>After <b>5 calls</b> without a pitch, a lead goes <b>on hold for 2 weeks</b> from the last call. It leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the filter &quot;On hold&quot;. A lead marked <b>Pitched</b> or <b>Callback</b> is never put on hold or removed.</li>
           <li>The list has many columns. Use the slider under the list (or Shift + mouse wheel) to move left and right. Status, Calls and the Call, Note and Edit buttons always stay in view on the right.</li>
-          <li>No Answer leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
+          <li><b>Pitched</b> and <b>Callback</b> mark the lead and keep it in the list, but it is not called again.</li>
+          <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
           <li>Your lists are saved on this computer. Use Export to share results, and Settings &gt; Backup to copy everything to another computer.</li>

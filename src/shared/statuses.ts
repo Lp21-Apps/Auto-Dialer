@@ -9,7 +9,7 @@ export interface StatusDef {
   core: boolean;
   /** A retryable status puts the lead back at the end of the list until max attempts. */
   retryable?: boolean;
-  /** A lead with this status is never put on hold, however many calls it took (Pitched). */
+  /** A lead with this status is never put on hold, however many calls it took (Pitched, Callback). */
   noHold?: boolean;
   /** Tagging this status takes the lead out of the dialer list. It is kept for exports and can be restored. */
   removes?: boolean;
@@ -20,10 +20,12 @@ export interface StatusDef {
 export const STATUSES: StatusDef[] = [
   { key: 'No Answer', hotkey: '1', colorToken: 'na', core: true, retryable: true },
   { key: 'Pitched', hotkey: '2', colorToken: 'pi', core: true, noHold: true },
-  { key: 'Voicemail', hotkey: '3', colorToken: 'vm', core: true },
+  // No Answer and Voicemail: the lead is called again. Pitched and Callback: marked, kept in the list, not called again.
+  // Not Interested and Wrong Number: the lead is removed from the list.
+  { key: 'Voicemail', hotkey: '3', colorToken: 'vm', core: true, retryable: true },
   { key: 'Not Interested', hotkey: '4', colorToken: 'ni', core: true, removes: true },
-  { key: 'Callback', hotkey: '5', colorToken: 'cb', core: false },
-  { key: 'Wrong Number', hotkey: '6', colorToken: 'wn', core: false, removes: true },
+  { key: 'Callback', hotkey: '5', colorToken: 'cb', core: true, noHold: true },
+  { key: 'Wrong Number', hotkey: '6', colorToken: 'wn', core: true, removes: true },
 ];
 
 export const CORE_STATUSES = STATUSES.filter((s) => s.core);

@@ -14,13 +14,13 @@ test('data survives closing and reopening the app', async () => {
   await key(a.page, '1'); // Marko: No Answer, retry queued, moved to the end
   await expect(currentName(a.page)).toHaveText('Ana Kovač');
   await a.page.getByTestId('btn-stop').click();
-  await a.page.getByTestId('status-vm').click();
+  await a.page.getByTestId('status-cb').click();
   await a.page.getByTestId('setup-dismiss').click();
   await a.close();
 
   a = await launch(profile);
   expect(await rowNames(a.page)).toEqual(['Elena Petrova', 'Ana Kovač', 'Stefan Nikolić', 'Marko Jovanovski']);
-  await expect(a.page.getByTestId('lead-status')).toHaveText(['Pitched', 'Voicemail', 'Queued', 'No Answer, retry queued']);
+  await expect(a.page.getByTestId('lead-status')).toHaveText(['Pitched', 'Callback', 'Queued', 'No Answer, retry queued']);
   await expect(rows(a.page).nth(0).locator('td.notes')).toHaveText('Call back in May');
   await expect(a.page.getByTestId('counter-calls-made').locator('b')).toHaveText('3');
   await expect(a.page.getByTestId('setup-banner')).toHaveCount(0);
@@ -68,7 +68,7 @@ test('export to Excel and CSV, then import the Excel file back with its progress
   await page.getByTestId('notes').fill('Wants agenda, "by email"');
   await page.keyboard.press('Alt+2'); // Elena: Pitched
   await key(page, '1'); // Marko: No Answer (retry queued)
-  await key(page, '3'); // Ana: Voicemail
+  await key(page, '5'); // Ana: Callback
   await page.getByTestId('btn-stop').click(); // Stefan stays current and untagged
   await expect(currentName(page)).toHaveText('Stefan Nikolić');
 
@@ -93,7 +93,7 @@ test('export to Excel and CSV, then import the Excel file back with its progress
   expect(typeof cell(2, 10)).toBe('string'); // +359... stays text
   expect(String(cell(2, 18))).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} Pitched \(Wants agenda, "by email"\)$/);
   // List order: Elena, Ana, Stefan (mid-call exports as Queued), Marko (retry pending)
-  expect([cell(3, 6), cell(3, 11)]).toEqual(['Ana Kovač', 'Voicemail']);
+  expect([cell(3, 6), cell(3, 11)]).toEqual(['Ana Kovač', 'Callback']);
   expect([cell(4, 6), cell(4, 11), cell(4, 13)]).toEqual(['Stefan Nikolić', 'Queued', 0]);
   expect([cell(5, 6), cell(5, 11), cell(5, 12), cell(5, 13)]).toEqual(['Marko Jovanovski', 'No Answer', 'Yes', 1]);
 
@@ -126,7 +126,7 @@ test('export to Excel and CSV, then import the Excel file back with its progress
   await expect(page.getByTestId('import-col-10')).toHaveValue('status');
   await page.getByTestId('import-go').click();
   expect(await rowNames(page)).toEqual(['Elena Petrova', 'Ana Kovač', 'Stefan Nikolić', 'Marko Jovanovski']);
-  await expect(page.getByTestId('lead-status')).toHaveText(['Pitched', 'Voicemail', 'Queued', 'No Answer, retry queued']);
+  await expect(page.getByTestId('lead-status')).toHaveText(['Pitched', 'Callback', 'Queued', 'No Answer, retry queued']);
   await expect(page.getByTestId('lead-calls')).toHaveText(['1', '1', '', '1']);
   await expect(rows(page).nth(0).locator('td.notes')).toHaveText('Wants agenda, "by email"');
   await expect(page.getByTestId('lead-mobile')).toHaveText(['+359884127730', '+385915550101', '+381645550199', '+38970123456']);

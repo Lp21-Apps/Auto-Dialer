@@ -57,7 +57,7 @@ export function Header() {
           <button role="menuitem" onClick={() => void renameList()}>Rename this list</button>
           <button role="menuitem" onClick={() => void duplicateList()}>Duplicate list (statuses reset)</button>
           <hr />
-          <button role="menuitem" onClick={requeueNoAnswer}>Re-queue all No Answer leads</button>
+          <button role="menuitem" onClick={requeueNoAnswer}>Re-queue all No Answer and Voicemail leads</button>
           <button role="menuitem" onClick={() => void resetStatuses()}>Reset all statuses to Queued</button>
           <hr />
           <button role="menuitem" className="danger" onClick={() => void clearLeads()}>Remove all leads</button>

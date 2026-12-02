@@ -69,8 +69,8 @@ test('full session with keys only: auto-next, retry at the end, undo, list compl
   await expect(rows(page).nth(3).getByTestId('lead-status')).toHaveText('No Answer, retry queued');
   await expect(rows(page).nth(0).locator('td.notes')).toHaveText('Wants agenda by email');
 
-  // Ana: Voicemail, from the numpad (numpad digits count too)
-  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Numpad3', bubbles: true })));
+  // Ana: Callback, from the numpad (numpad digits count too)
+  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '5', code: 'Numpad5', bubbles: true })));
   await expect(currentName(page)).toHaveText('Stefan Nikolić');
   await key(page, '2'); // Stefan: Pitched, then the retry comes up
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
@@ -97,10 +97,10 @@ test('full session with keys only: auto-next, retry at the end, undo, list compl
   // Exactly the expected tel: links, in order.
   expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.marko, NUMBERS.ana, NUMBERS.stefan, NUMBERS.marko, NUMBERS.marko]);
 
-  // 5 calls: 2 Pitched, 1 Voicemail, 2 No Answer; 4 of 4 done.
+  // 5 calls: 2 Pitched, 1 Callback, 2 No Answer; 4 of 4 done.
   await expect(counter('calls-made')).toHaveText('5');
   await expect(counter('pitched')).toHaveText('2');
-  await expect(counter('voicemail')).toHaveText('1');
+  await expect(counter('callback')).toHaveText('1');
   await expect(counter('no-answer')).toHaveText('2');
   await expect(page.getByTestId('progress-text')).toHaveText('4 of 4 leads done (100%)');
   await expect(page.getByTestId('session-rate')).toContainText('This session: 5 calls');
@@ -172,9 +172,9 @@ test('redial sends the number again; Stop keeps the call taggable', async () => 
   await page.getByTestId('btn-stop').click();
   await expect(page.getByTestId('btn-start')).toHaveText('Start');
   await expect(currentName(page)).toHaveText('Elena Petrova');
-  await page.getByTestId('status-vm').click();
+  await page.getByTestId('status-cb').click();
   await expect(card()).toHaveAttribute('data-state', 'ready');
-  await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Voicemail');
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Callback');
   expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.elena]);
 });
 
@@ -223,7 +223,6 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   const { page } = a;
   await pasteList(page);
   await page.getByTestId('btn-settings').click();
-  await page.getByTestId('set-extra').check();
   await page.getByTestId('set-country').fill('North Macedonia');
   await page.getByTestId('settings-save').click();
   await expect(page.getByTestId('status-buttons').locator('button')).toHaveCount(6);
@@ -243,7 +242,7 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   await expect(rows(page)).toHaveCount(5);
   await form.getByPlaceholder('Mobile').fill('');
 
-  // Key 5 = Callback (an extra status)
+  // Key 5 = Callback: marked and kept in the list
   await rows(page).nth(4).getByTestId('row-call').click();
   await key(page, '5');
   await expect(rows(page).nth(4).getByTestId('lead-status')).toHaveText('Callback');
@@ -282,7 +281,7 @@ test('only phone links can be handed to Windows', async () => {
 test('Not Interested removes the lead from the dialer list but keeps it for export', async () => {
   const { page } = a;
   await pasteList(page);
-  await expect(page.getByTestId('status-buttons').locator('button')).toHaveCount(4);
+  await expect(page.getByTestId('status-buttons').locator('button')).toHaveText([/No Answer/, /Pitched/, /Voicemail/, /Not Interested/, /Callback/, /Wrong Number/]);
   await key(page, 'p');
   await expect(currentName(page)).toHaveText('Elena Petrova');
   await key(page, '4'); // Not Interested
@@ -305,10 +304,7 @@ test('Not Interested removes the lead from the dialer list but keeps it for expo
   await page.getByTestId('filter').selectOption('all');
   expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
 
-  // Wrong Number (an extra status, key 6) removes the lead the same way.
-  await page.getByTestId('btn-settings').click();
-  await page.getByTestId('set-extra').check();
-  await page.getByTestId('settings-save').click();
+  // Wrong Number (key 6) removes the lead the same way.
   await rows(page).nth(3).getByTestId('row-call').click();
   await key(page, '6');
   await expect(toastText(page)).toContainText('Stefan Nikolić: Wrong Number (removed from the list)');
@@ -436,4 +432,23 @@ test('after 5 calls without a pitch the lead is on hold for 2 weeks and leaves t
   expect(await rowNames(page)).toEqual(['Rests Soon']);
   await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText('No Answer, on hold until 20');
   await expect(rows(page).nth(0).getByTestId('row-call')).toHaveCount(0);
+});
+
+test('Voicemail is called again; Callback is marked and kept without more calls', async () => {
+  const { page } = a;
+  await pasteList(page);
+  await key(page, 'p');
+  await key(page, '3'); // Elena: Voicemail, goes to the end for another call
+  await expect(toastText(page)).toContainText('Elena Petrova: Voicemail (will retry at the end)');
+  await key(page, '5'); // Marko: Callback
+  await key(page, '2'); // Ana: Pitched
+  await key(page, '2'); // Stefan: Pitched, then Elena comes up again
+  await expect(currentName(page)).toHaveText('Elena Petrova');
+  await expect(page.getByTestId('attempt')).toHaveText('2nd attempt');
+  expect(await rowNames(page)).toEqual(['Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić', 'Elena Petrova']);
+  await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Callback');
+  await key(page, '2');
+  await expect(page.getByTestId('current-card')).toHaveAttribute('data-state', 'complete');
+  // The Callback lead was dialed once only.
+  expect(await a.dialed()).toEqual([NUMBERS.elena, NUMBERS.marko, NUMBERS.ana, NUMBERS.stefan, NUMBERS.elena]);
 });

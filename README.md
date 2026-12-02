@@ -25,16 +25,23 @@ Want to practice first? Press **Try with sample leads**. It turns on **Test mode
    an `.xlsx` or `.csv` file. Check that the columns are matched correctly (a Mobile column is required), then **Import**.
 2. Press **Start** (or `P`). The first number opens in Linkus and dials.
 3. Have the call. Type notes if you need to.
-4. Tap the result: **No Answer** (`1`), **Pitched** (`2`), **Voicemail** (`3`) or **Not Interested** (`4`). It is saved
-   and the next lead dials.
+4. Tap the result (see the table below). It is saved and the next lead dials.
 5. When you are done, press **Export** to save the results as Excel or CSV.
+
+### What each result does
+
+| Result | What happens to the lead |
+|---|---|
+| **No Answer**, **Voicemail** | Goes to the end of the list and is called again |
+| **Pitched**, **Callback** | Marked and kept in the list, not called again |
+| **Not Interested**, **Wrong Number** | Removed from the list, never called again |
 
 ### Keyboard shortcuts
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` `4` | No Answer, Pitched, Voicemail, Not Interested |
-| `5` `6` | Callback, Wrong Number (turn on Extra statuses in Settings) |
+| `1` `2` `3` | No Answer, Pitched, Voicemail |
+| `4` `5` `6` | Not Interested, Callback, Wrong Number |
 | `Alt` + number | The same, while you are typing in the notes box |
 | `Esc` | Leave the notes box, or close a dialog |
 | `P` | Start, Pause, Resume |
@@ -46,7 +53,7 @@ Shortcuts only work while the app window is in front.
 
 ### Good to know
 
-- **No Answer leads come back.** They move to the end of the list and are called again, up to 5 calls per lead
+- **No Answer and Voicemail leads come back.** They move to the end of the list and are called again, up to 5 calls per lead
   (change this in Settings).
 - **Not Interested and Wrong Number remove the lead from the list.** It is not called again and no longer shows in the list, but it
   stays in your exports. To see removed leads, pick **Not Interested (removed)** or **Wrong Number (removed)** in the status filter. To bring one
@@ -55,7 +62,7 @@ Shortcuts only work while the app window is in front.
   **Save note**. The **Note** button on any row adds a note to that lead at any time.
 - **5 calls, then a 2-week rest.** After 5 calls without a pitch, a lead goes on hold for 2 weeks from the last call. It
   leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the status filter
-  **On hold**. A lead marked **Pitched** is never put on hold or removed, however many calls it took.
+  **On hold**. A lead marked **Pitched** or **Callback** is never put on hold or removed, however many calls it took.
 - **Mobile first.** A lead with a mobile is always called on the mobile. If it only has a work number, that is called.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang

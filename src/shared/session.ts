@@ -555,7 +555,7 @@ export class SessionEngine {
     this.host.changed();
   }
 
-  /** Put finished retryable leads (No Answer) back in the queue. Returns how many. */
+  /** Put finished retryable leads (No Answer, Voicemail) back in the queue. Returns how many. */
   requeueNoAnswer(): number {
     const changed: Lead[] = [];
     this.leads = this.leads.map((l) => {
