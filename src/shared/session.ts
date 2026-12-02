@@ -550,8 +550,8 @@ export class SessionEngine {
     this.leads = this.leads.map((l) => {
       const u = byId.get(l.id);
       if (!u) return l;
-      // Keep the live call state: only the details come from the import.
-      const next: Lead = { ...u, status: l.status, prevStatus: l.prevStatus, position: l.position };
+      // A lead that is being called right now keeps its call state: only the details come from the import.
+      const next: Lead = l.status === 'Calling' ? { ...u, status: l.status, prevStatus: l.prevStatus, position: l.position } : { ...u, position: l.position };
       saved.push(next);
       return next;
     });

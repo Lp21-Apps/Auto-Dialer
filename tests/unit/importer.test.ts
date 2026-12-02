@@ -207,3 +207,63 @@ describe('importing again updates leads already in the list', () => {
     expect(importSummary(r)).toBe('Added 1 lead, updated 1 already in the list, skipped 1 duplicate.');
   });
 });
+
+describe('recognising the same person when the number changed', () => {
+  const HEAD = 'Country,Company,Job Title,Name,Mobile,Work Number,Email\n';
+  const list = (text: string) => build(HEAD + text).r.leads;
+  const again = (text: string, existingLeads: ReturnType<typeof list>) => {
+    const rows = parseDelimited(HEAD + text);
+    const g = guessMapping(rows);
+    return buildLeads(rows, { listId: 'L', hasHeader: true, map: g.map, skipDuplicates: true, existingNumbers: [], existingLeads, startPosition: 10 });
+  };
+  const base = () => list('Bulgaria,Balkan Freight,Buyer,Elena Petrova,0884127730,02 555 0100,elena@balkan.example\nBulgaria,Balkan Freight,CEO,Ivan Ivanov,,02 555 0100,info@balkan.example');
+
+  it('new mobile in the CRM: found by name, company and country, and the list gets the new number', () => {
+    const leads = base();
+    const called = { ...leads[0], status: 'Voicemail' as const, attempts: 2, pendingRetry: true };
+    const r = again('Bulgaria,Balkan Freight,Buyer,Elena Petrova,0884 999 111,02 555 0100,elena@balkan.example', [called, leads[1]]);
+    expect(r).toMatchObject({ added: 0, updated: 1 });
+    expect(r.updates[0]).toMatchObject({ id: called.id, mobileRaw: '0884 999 111', number: '+359884999111', status: 'Voicemail', attempts: 2, pendingRetry: true });
+  });
+  it('new work number for a lead without a mobile: the dialed number changes', () => {
+    const leads = base();
+    const r = again('Bulgaria,Balkan Freight,CEO,Ivan Ivanov,,02 555 0999,info@balkan.example', leads);
+    expect(r.updates[0]).toMatchObject({ id: leads[1].id, workRaw: '02 555 0999', number: '+35925550999' });
+  });
+  it('name and number both changed: found by email', () => {
+    const leads = base();
+    const r = again('Bulgaria,Balkan Freight Group,Buyer,Elena Petrova-Georgieva,0884 999 222,,elena@balkan.example', leads);
+    expect(r).toMatchObject({ added: 0, updated: 1 });
+    expect(r.updates[0]).toMatchObject({ id: leads[0].id, name: 'Elena Petrova-Georgieva', company: 'Balkan Freight Group', number: '+359884999222' });
+  });
+  it('name changed, same mobile: found by mobile', () => {
+    const leads = base();
+    const r = again('Bulgaria,Other Co,Buyer,E. Georgieva,0884127730,,', leads);
+    expect(r.updates[0]).toMatchObject({ id: leads[0].id, name: 'E. Georgieva', company: 'Other Co' });
+  });
+  it('a colleague on the same work number or shared email is a different person', () => {
+    const leads = base();
+    const r = again('Bulgaria,Balkan Freight,Assistant,Maria Dimitrova,,02 555 0100,info@balkan.example', leads);
+    expect(r).toMatchObject({ added: 1, updated: 0, unchanged: 0, duplicates: 0 });
+    expect(r.leads[0]).toMatchObject({ name: 'Maria Dimitrova', number: '+35925550100' });
+  });
+  it('colleagues without mobiles on one switchboard number are all imported the first time', () => {
+    const r = build(HEAD + 'Bulgaria,Shop,Owner,Ana Aneva,,02 555 0300,\nBulgaria,Shop,Clerk,Boris Borisov,,02 555 0300,\nBulgaria,Shop,Owner,Ana Aneva,,02 555 0300,').r;
+    expect(r).toMatchObject({ added: 2, duplicates: 1 });
+  });
+  it('a Wrong Number lead is queued again when the CRM brings a new number, and only then', () => {
+    const leads = base();
+    const wrong = { ...leads[0], status: 'Wrong Number' as const, attempts: 1 };
+    const same = again('Bulgaria,Balkan Freight,Senior Buyer,Elena Petrova,0884127730,02 555 0100,elena@balkan.example', [wrong, leads[1]]);
+    expect(same.updates[0]).toMatchObject({ title: 'Senior Buyer', status: 'Wrong Number' });
+    const fixed = again('Bulgaria,Balkan Freight,Buyer,Elena Petrova,0884 999 333,02 555 0100,elena@balkan.example', [wrong, leads[1]]);
+    expect(fixed.updates[0]).toMatchObject({ number: '+359884999333', status: 'Queued', attempts: 1 });
+  });
+});
+
+describe('shared numbers and first names', () => {
+  it('two people with the same first name on one switchboard number stay separate', () => {
+    const r = build('Country,Company,Name,Mobile,Work Number\nBulgaria,Shop,Ivan Petrov,,02 555 0300\nBulgaria,Shop,Ivan Georgiev,,02 555 0300').r;
+    expect(r).toMatchObject({ added: 2, duplicates: 0 });
+  });
+});

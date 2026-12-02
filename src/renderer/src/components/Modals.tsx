@@ -457,7 +457,7 @@ function HelpModal() {
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
           <li>Your lists are saved on this computer. Use Export to share results, and Settings &gt; Backup to copy everything to another computer.</li>
-          <li>Importing again updates leads that are already in the list (matched by phone number): timezone, industry, country, company, job title, name, numbers and email are refreshed and new notes are added. Their status and call count are not touched.</li>
+          <li>Importing again updates leads that are already in the list. The same person is recognised by name with company and country, then by email, mobile and work number, so a changed phone number in the CRM reaches the list. Timezone, industry, country, company, job title, name, numbers and email are refreshed and new notes are added. Their status and call count are not touched.</li>
           <li>An exported file can be imported back in later. Statuses, calls and notes come with it.</li>
         </ul>
       </div>

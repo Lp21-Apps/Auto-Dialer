@@ -244,7 +244,8 @@ const DETAIL_KEYS = ['timezone', 'industry', 'country', 'company', 'title', 'nam
 
 /**
  * Bring a lead that is already in the list up to date with a row from a new import.
- * Only details are taken over (and only non-empty ones): the status, calls, hold and history stay as they are.
+ * Only details are taken over (and only non-empty ones): the status, calls, hold and history stay as they are,
+ * except that a Wrong Number lead with a new number is queued again.
  * A note from the import is added when the lead does not have it yet. Returns null when nothing changed.
  */
 export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = ''): Lead | null {
@@ -266,20 +267,96 @@ export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = ''
     next.number = dial.number;
     next.numberWarning = dial.warning;
   }
+  // A lead that was removed as Wrong Number gets a fresh start when the CRM brings a new number for it.
+  if (next.number !== existing.number && existing.status === 'Wrong Number') {
+    next.status = 'Queued';
+    next.pendingRetry = false;
+    next.holdUntil = null;
+  }
   return next;
+}
+
+/** Words of a name, for telling "the same person" from "a colleague on the same switchboard number". */
+const nameWords = (name: string): string[] => normKey(name).split(' ').filter(Boolean);
+
+/**
+ * Two names can be the same person when one is missing, or when every word of the shorter name is in the longer one
+ * ("Elena Petrova" and "Elena Petrova-Georgieva"). Sharing just a first name is not enough.
+ */
+function namesCompatible(a: string, b: string): boolean {
+  const wa = nameWords(a);
+  const wb = nameWords(b);
+  if (!wa.length || !wb.length) return true;
+  const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+  return short.every((w) => long.includes(w));
+}
+
+/**
+ * Finds the lead a new row belongs to. Tried in this order:
+ *   1. the same Name, Company and Country (so a changed number still finds the person)
+ *   2. the same Email
+ *   3. the same Mobile
+ *   4. the same Work Number
+ * A mobile is personal, so it always counts. An email or work number can be shared (info@..., a switchboard),
+ * so those only count when the names do not clearly belong to different people.
+ */
+class LeadIndex {
+  private byPerson = new Map<string, Lead>();
+  private byEmail = new Map<string, Lead[]>();
+  private byMobile = new Map<string, Lead>();
+  private byWork = new Map<string, Lead[]>();
+
+  constructor(private defaultCountry: string) {}
+
+  private personKey(l: Lead): string {
+    const name = normKey(l.name);
+    return name ? `${name}|${normKey(l.company)}|${countryCode(l.country) || normKey(l.country)}` : '';
+  }
+  private mobile(l: Lead): string {
+    return /\d/.test(l.mobileRaw) ? cleanNumber(l.mobileRaw, l.country, this.defaultCountry).number : '';
+  }
+  private work(l: Lead): string {
+    return /\d/.test(l.workRaw) ? cleanNumber(l.workRaw, l.country, this.defaultCountry).number : '';
+  }
+
+  add(l: Lead): void {
+    const pk = this.personKey(l);
+    if (pk && !this.byPerson.has(pk)) this.byPerson.set(pk, l);
+    const email = l.email.trim().toLowerCase();
+    if (email) this.byEmail.set(email, [...(this.byEmail.get(email) || []), l]);
+    const mobile = this.mobile(l);
+    if (mobile && !this.byMobile.has(mobile)) this.byMobile.set(mobile, l);
+    // A lead without a mobile is dialed on its work number, which is in l.number.
+    const work = this.work(l) || (mobile ? '' : l.number);
+    if (work) this.byWork.set(work, [...(this.byWork.get(work) || []), l]);
+  }
+
+  find(l: Lead): Lead | undefined {
+    const pk = this.personKey(l);
+    const person = pk ? this.byPerson.get(pk) : undefined;
+    if (person) return person;
+    const email = l.email.trim().toLowerCase();
+    const sameEmail = email ? (this.byEmail.get(email) || []).find((e) => namesCompatible(e.name, l.name)) : undefined;
+    if (sameEmail) return sameEmail;
+    const mobile = this.mobile(l);
+    const sameMobile = mobile ? this.byMobile.get(mobile) : undefined;
+    if (sameMobile) return sameMobile;
+    const work = this.work(l) || (mobile ? '' : l.number);
+    return work ? (this.byWork.get(work) || []).find((e) => namesCompatible(e.name, l.name)) : undefined;
+  }
 }
 
 /** Turn parsed rows into leads using the chosen column mapping. */
 export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
   const data = o.hasHeader ? rows.slice(1) : rows;
-  const existing = new Set<string>([...o.existingNumbers].filter(Boolean));
-  // Leads already in the list, findable by the number that is dialed and by their work number.
-  const byNumber = new Map<string, Lead>();
-  if (o.skipDuplicates && o.existingLeads) {
-    for (const e of o.existingLeads) {
-      if (e.number && !byNumber.has(e.number)) byNumber.set(e.number, e);
-      const work = e.workRaw ? cleanNumber(e.workRaw, e.country, o.defaultCountry).number : '';
-      if (work && !byNumber.has(work)) byNumber.set(work, e);
+  // Numbers already in the list, for callers that only know the numbers.
+  const knownNumbers = new Set<string>(o.existingLeads ? [] : [...o.existingNumbers].filter(Boolean));
+  const index = new LeadIndex(o.defaultCountry || '');
+  const existingIds = new Set<string>();
+  if (o.skipDuplicates) {
+    for (const e of o.existingLeads || []) {
+      index.add(e);
+      existingIds.add(e.id);
     }
   }
   const updatedById = new Map<string, Lead>();
@@ -302,20 +379,21 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
     if (!f.mobile && !f.work) { noNumber++; continue; }
     const l = makeLead(f, o.listId, pos, o.defaultCountry);
     if (!l.number) { noNumber++; continue; }
-    const workNumber = l.workRaw ? cleanNumber(l.workRaw, l.country, o.defaultCountry).number : '';
-    const match = byNumber.get(l.number) || (workNumber ? byNumber.get(workNumber) : undefined);
-    if (match) {
-      // Already in the list: update the details. A second row for the same lead in one import is a duplicate.
-      if (seenExisting.has(match.id)) { duplicates++; continue; }
-      seenExisting.add(match.id);
-      const merged = mergeDetails(match, l, o.defaultCountry);
-      if (merged) updatedById.set(match.id, merged);
-      else unchanged++;
-      continue;
+    if (o.skipDuplicates) {
+      const match = index.find(l);
+      if (match && existingIds.has(match.id)) {
+        // Already in the list: bring its details up to date. A second row for the same lead is a duplicate.
+        if (seenExisting.has(match.id)) { duplicates++; continue; }
+        seenExisting.add(match.id);
+        const merged = mergeDetails(match, l, o.defaultCountry);
+        if (merged) updatedById.set(match.id, merged);
+        else unchanged++;
+        continue;
+      }
+      if (match || knownNumbers.has(l.number)) { duplicates++; continue; } // same person twice in this import
     }
-    if (o.skipDuplicates && existing.has(l.number)) { duplicates++; continue; }
     if (leads.length >= room) { overLimit++; continue; }
-    existing.add(l.number);
+    if (o.skipDuplicates) index.add(l);
     leads.push(l);
     pos++;
   }

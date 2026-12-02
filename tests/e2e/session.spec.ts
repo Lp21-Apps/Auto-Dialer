@@ -510,4 +510,13 @@ test('importing again updates the details of leads already in the list and keeps
   await expect(elena.locator('td.notes')).toHaveText('Asked for prices');
   await expect(rows(page).nth(0).getByTestId('lead-status')).toHaveText('Callback');
   await expect(page.getByTestId('list-count')).toHaveText('3 leads');
+
+  // The CRM has a new mobile for Elena: the list gets it, and the next call goes to the new number.
+  await pasteList(page, head + '+2\tFreight\tBulgaria\tBalkan Freight Group\tHead of Procurement\tElena Petrova\t0884 555 777\t02 555 0100\telena@example.com');
+  await expect(toastText(page)).toContainText('Added 0 leads, updated 1 already in the list.');
+  await expect(rows(page).nth(1).getByTestId('lead-mobile')).toHaveText('+359884555777');
+  await expect(rows(page).nth(1).getByTestId('lead-status')).toHaveText('No Answer, retry queued');
+  await expect(page.getByTestId('list-count')).toHaveText('3 leads');
+  await rows(page).nth(1).getByTestId('row-call').click();
+  expect((await a.dialed()).at(-1)).toBe('tel:+359884555777');
 });
