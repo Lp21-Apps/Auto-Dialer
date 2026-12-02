@@ -576,3 +576,26 @@ describe('5 calls, then on hold for two weeks', () => {
     expect(e.leads[0]).toMatchObject({ status: 'Queued', holdUntil: null });
   });
 });
+
+describe('Wrong Number', () => {
+  it('removes the lead for good: no retry, no hold, never picked or re-queued', () => {
+    const r = rig(2, { maxAttempts: 5 });
+    const e = r.engine;
+    e.start();
+    e.tag('Wrong Number');
+    expect(r.toasts.some((t) => t === 'Elena: Wrong Number (removed from the list)')).toBe(true);
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Wrong Number', pendingRetry: false, holdUntil: null });
+    e.tag('Pitched');
+    expect(e.pickNext()).toBeNull();
+    expect(e.requeueNoAnswer()).toBe(0);
+    // Even on what would be the 5th call it is removed, not put on hold to come back later.
+    const id = byName(e, 'Marko').id;
+    for (let i = 0; i < 3; i++) { e.callLead(id); e.tag('Voicemail'); }
+    e.callLead(id);
+    e.tag('Wrong Number');
+    expect(byName(e, 'Marko')).toMatchObject({ attempts: 5, status: 'Wrong Number', holdUntil: null });
+    vi.advanceTimersByTime(30 * 24 * 60 * 60 * 1000);
+    expect(e.releaseExpiredHolds()).toBe(0);
+    expect(e.pickNext()).toBeNull();
+  });
+});

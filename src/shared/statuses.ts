@@ -23,7 +23,7 @@ export const STATUSES: StatusDef[] = [
   { key: 'Voicemail', hotkey: '3', colorToken: 'vm', core: true },
   { key: 'Not Interested', hotkey: '4', colorToken: 'ni', core: true, removes: true },
   { key: 'Callback', hotkey: '5', colorToken: 'cb', core: false },
-  { key: 'Wrong Number', hotkey: '6', colorToken: 'wn', core: false },
+  { key: 'Wrong Number', hotkey: '6', colorToken: 'wn', core: false, removes: true },
 ];
 
 export const CORE_STATUSES = STATUSES.filter((s) => s.core);

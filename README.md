@@ -48,8 +48,8 @@ Shortcuts only work while the app window is in front.
 
 - **No Answer leads come back.** They move to the end of the list and are called again, up to 5 calls per lead
   (change this in Settings).
-- **Not Interested removes the lead from the list.** It is not called again and no longer shows in the list, but it
-  stays in your exports. To see removed leads, pick **Not Interested (removed)** in the status filter. To bring one
+- **Not Interested and Wrong Number remove the lead from the list.** It is not called again and no longer shows in the list, but it
+  stays in your exports. To see removed leads, pick **Not Interested (removed)** or **Wrong Number (removed)** in the status filter. To bring one
   back, press **Edit** there and set its status to Queued.
 - **Notes**: type in the notes box during the call. They are saved with the status you tap, or right away with
   **Save note**. The **Note** button on any row adds a note to that lead at any time.

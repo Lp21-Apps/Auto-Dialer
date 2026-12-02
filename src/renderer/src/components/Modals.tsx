@@ -434,7 +434,7 @@ function HelpModal() {
         <h4>Good to know</h4>
         <ul>
           <li>Numbers are cleaned automatically: spaces, dashes and brackets are removed, 00 becomes +, and the country's dialing code is added when it is missing.</li>
-          <li><b>Not Interested</b> takes the lead out of the list. It stays in your exports, and you can see it again with the status filter &quot;Not Interested (removed)&quot;. To bring it back, press Edit there and set the status to Queued.</li>
+          <li><b>Not Interested</b> and <b>Wrong Number</b> take the lead out of the list and it is never called again. It stays in your exports, and you can see it again with the status filters &quot;Not Interested (removed)&quot; and &quot;Wrong Number (removed)&quot;. To bring it back, press Edit there and set the status to Queued.</li>
           <li>Notes: type in the notes box during a call. They are saved with the status you tap, or right away with <b>Save note</b>. The <b>Note</b> button on a row adds a note to any lead.</li>
           <li>A lead with a mobile is always called on the mobile. If it only has a work number, that is called instead.</li>
           <li>After <b>5 calls</b> without a pitch, a lead goes <b>on hold for 2 weeks</b> from the last call. It leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the filter &quot;On hold&quot;. A lead marked <b>Pitched</b> is never put on hold or removed.</li>

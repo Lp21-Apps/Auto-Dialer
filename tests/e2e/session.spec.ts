@@ -305,13 +305,26 @@ test('Not Interested removes the lead from the dialer list but keeps it for expo
   await page.getByTestId('filter').selectOption('all');
   expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
 
+  // Wrong Number (an extra status, key 6) removes the lead the same way.
+  await page.getByTestId('btn-settings').click();
+  await page.getByTestId('set-extra').check();
+  await page.getByTestId('settings-save').click();
+  await rows(page).nth(3).getByTestId('row-call').click();
+  await key(page, '6');
+  await expect(toastText(page)).toContainText('Stefan Nikolić: Wrong Number (removed from the list)');
+  expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač']);
+  await page.getByTestId('filter').selectOption('Wrong Number');
+  expect(await rowNames(page)).toEqual(['Stefan Nikolić']);
+  await expect(rows(page).nth(0).getByTestId('row-call')).toHaveCount(0);
+  await page.getByTestId('filter').selectOption('all');
+
   // Undo also brings a removed lead back.
   await rows(page).nth(2).getByTestId('row-call').click();
   await key(page, '4');
-  expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Stefan Nikolić']);
+  expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski']);
   await key(page, 'u');
   await expect(currentName(page)).toHaveText('Ana Kovač');
-  expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
+  expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač']);
 });
 
 test('notes: save during a call without tagging, and add a note from any row', async () => {
