@@ -752,7 +752,70 @@ describe('callback scheduling', () => {
     e.updateLead(l.id, { ...edit, status: 'Callback', callbackAt: null });
     expect(byName(e, 'Elena').callbackAt).toBeNull();
     e.updateLead(l.id, { ...edit, status: 'Callback', callbackAt: due });
-    e.updateLead(l.id, { ...edit, status: 'Pitched', callbackAt: due }); // not a callback any more
-    expect(byName(e, 'Elena')).toMatchObject({ status: 'Pitched', callbackAt: null });
+    e.updateLead(l.id, { ...edit, status: 'Pitched', callbackAt: due }); // a Pitched lead keeps it as its follow-up time
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Pitched', callbackAt: due });
+    e.updateLead(l.id, { ...edit, status: 'Voicemail', callbackAt: due }); // other statuses have no scheduled call
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Voicemail', callbackAt: null });
+  });
+});
+
+describe('Pitched with a follow-up time', () => {
+  const HOUR = 3600_000;
+  it('keeps the lead Pitched, calls it at the follow-up time, and a new Pitched sets a new time', () => {
+    const r = rig(2);
+    const e = r.engine;
+    e.start();
+    const due = Date.now() + 2 * HOUR;
+    e.tag('Pitched', { callbackAt: due }); // Elena
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Pitched', callbackAt: due });
+    expect(r.toasts.some((t) => t === 'Elena: Pitched (follow up 2026-12-02 12:00)')).toBe(true);
+    e.stop();
+    e.tag('Not Interested'); // Marko
+    expect(e.pickNext()).toBeNull();
+    vi.advanceTimersByTime(2 * HOUR + 1000);
+    e.start();
+    expect(e.current).toMatchObject({ name: 'Elena', prevStatus: 'Pitched' });
+    e.tag('Pitched'); // followed up, no further time
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Pitched', callbackAt: null, attempts: 2 });
+    expect(e.pickNext()).toBeNull();
+  });
+  it('a pitched lead that does not answer the follow-up stays Pitched and the follow-up moves a day', () => {
+    const r = rig(1, { maxAttempts: 5 });
+    const e = r.engine;
+    e.start();
+    e.tag('Pitched', { callbackAt: Date.now() + HOUR });
+    vi.advanceTimersByTime(HOUR + 1000);
+    for (let i = 0; i < 6; i++) {
+      e.start();
+      expect(e.current?.name).toBe('Elena');
+      const before = Date.now();
+      e.tag(i % 2 ? 'Voicemail' : 'No Answer');
+      const l = e.leads[0];
+      expect(l).toMatchObject({ status: 'Pitched', pendingRetry: false, holdUntil: null, position: 1 }); // never on hold, never moved
+      expect(l.callbackAt).toBe(before + 24 * HOUR);
+      expect(e.pickNext()).toBeNull(); // not hammered: the next try is tomorrow
+      vi.advanceTimersByTime(24 * HOUR + 1000);
+    }
+    expect(e.leads[0].attempts).toBe(7);
+    expect(e.records.map((x) => x.status).slice(1, 3)).toEqual(['No Answer', 'Voicemail']); // the call log keeps what happened
+    expect(r.toasts.some((t) => /^Elena: No Answer \(still Pitched, follow-up moved to /.test(t))).toBe(true);
+  });
+  it('a pitched lead without a follow-up, called by hand and not answered, stays Pitched with no follow-up', () => {
+    const r = rig(1);
+    const e = r.engine;
+    e.start();
+    e.tag('Pitched');
+    e.callLead(e.leads[0].id);
+    e.tag('No Answer');
+    expect(e.leads[0]).toMatchObject({ status: 'Pitched', callbackAt: null, attempts: 2, pendingRetry: false });
+  });
+  it('other results on a follow-up call replace Pitched as usual', () => {
+    const r = rig(1);
+    const e = r.engine;
+    e.start();
+    e.tag('Pitched', { callbackAt: Date.now() - 1000 });
+    e.start();
+    e.tag('Not Interested');
+    expect(e.leads[0]).toMatchObject({ status: 'Not Interested', callbackAt: null });
   });
 });

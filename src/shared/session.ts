@@ -74,6 +74,7 @@ const fmtWhen = (t: number): string => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_UNDO = 20;
 /** Wait after hanging up before the next number is sent, so the phone app is ready for it. */
 export const HANGUP_WAIT_MS = 800;
@@ -449,18 +450,23 @@ export class SessionEngine {
     const inRound = attempts % HOLD_AFTER_CALLS || HOLD_AFTER_CALLS;
     const hold = inRound === HOLD_AFTER_CALLS && !def.noHold && !def.removes;
     const retry = !hold && !!def.retryable && settings.retryNoAnswer && inRound < settings.maxAttempts;
+    // A Pitched lead that does not answer a later call stays Pitched. A scheduled follow-up moves on by a day.
+    const kept = def.retryable ? statusDef(l.prevStatus || '') : undefined;
+    const sticky = !!kept?.sticky;
+    const finalStatus: StatusKey = sticky ? l.prevStatus! : status;
+    const nextCallAt = sticky ? (l.callbackAt != null ? now + DAY_MS : null) : def.schedules ? opts.callbackAt ?? null : null;
     const tagged = this.patch(l.id, {
       attempts,
-      status,
+      status: finalStatus,
       prevStatus: null,
       lastCalledAt: now,
       totalCallSeconds: (l.totalCallSeconds || 0) + durationSec,
       notes: note ? (l.notes ? l.notes + ' | ' + note : note) : l.notes,
-      pendingRetry: retry,
-      holdUntil: hold ? now + HOLD_MS : null,
+      pendingRetry: retry && !sticky,
+      holdUntil: hold && !sticky ? now + HOLD_MS : null,
       // Any result clears an earlier callback time. A new Callback sets the time that was agreed.
-      callbackAt: def.schedules ? opts.callbackAt ?? null : null,
-      ...(retry ? { position: this.nextPosition() } : {}),
+      callbackAt: nextCallAt,
+      ...(retry && !sticky ? { position: this.nextPosition() } : {}),
     })!;
     this.records = [...this.records, record];
 
@@ -473,7 +479,19 @@ export class SessionEngine {
     this.host.saveLeads([tagged]);
     this.host.addRecord(record);
     this.host.tagged?.();
-    this.host.toast(`${label(tagged)}: ${status}${retry ? ' (will retry at the end)' : hold ? ` (${HOLD_AFTER_CALLS} calls: on hold for ${HOLD_DAYS} days)` : def.removes ? ' (removed from the list)' : tagged.callbackAt ? ` (call back ${fmtWhen(tagged.callbackAt)})` : ''}`, hold ? 5000 : undefined);
+    const word = statusDef(finalStatus)?.scheduleWord || 'callback';
+    const detail = sticky
+      ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${word} moved to ${fmtWhen(tagged.callbackAt)}` : ''})`
+      : retry
+        ? ' (will retry at the end)'
+        : hold
+          ? ` (${HOLD_AFTER_CALLS} calls: on hold for ${HOLD_DAYS} days)`
+          : def.removes
+            ? ' (removed from the list)'
+            : tagged.callbackAt
+              ? ` (${word === 'follow-up' ? 'follow up' : 'call back'} ${fmtWhen(tagged.callbackAt)})`
+              : '';
+    this.host.toast(`${label(tagged)}: ${status}${detail}`, hold || sticky ? 5000 : undefined);
     const advance = () => {
       this.advanceTimer = null;
       if (this.state.running && !this.state.paused && !this.current) this.goNext(tagged.id);
