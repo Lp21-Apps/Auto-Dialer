@@ -1,5 +1,5 @@
 import { countryCode, normKey } from './countries';
-import { cleanNumber, looksPhone } from './phone';
+import { cleanDial, cleanNumber, looksPhone } from './phone';
 import { parseStatus, statusDef } from './statuses';
 import { uid, type Lead } from './types';
 
@@ -11,17 +11,24 @@ export type FieldKey =
   | 'company'
   | 'title'
   | 'country'
+  | 'timezone'
+  | 'industry'
   | 'mobile'
+  | 'work'
+  | 'email'
   | 'dialed'
   | 'status'
   | 'notes'
   | 'attempts'
   | 'retry'
   | 'lastCalled'
+  | 'holdUntil'
   | 'minutes';
 
 export const FIELDS: [FieldKey, string][] = [
   ['ignore', 'Ignore'],
+  ['timezone', 'Timezone vs Skopje'],
+  ['industry', 'Industry'],
   ['name', 'Name'],
   ['first', 'First name'],
   ['last', 'Last name'],
@@ -29,12 +36,15 @@ export const FIELDS: [FieldKey, string][] = [
   ['title', 'Job Title'],
   ['country', 'Country'],
   ['mobile', 'Mobile'],
+  ['work', 'Work Number'],
+  ['email', 'Email'],
   ['dialed', 'Dialed Number'],
   ['status', 'Status'],
   ['notes', 'Notes'],
   ['attempts', 'Calls'],
   ['retry', 'Retry Pending'],
   ['lastCalled', 'Last Called'],
+  ['holdUntil', 'On Hold Until'],
   ['minutes', 'Time on Calls (min)'],
 ];
 
@@ -45,16 +55,21 @@ const FIELD_ALIASES: Record<Exclude<FieldKey, 'ignore'>, string[]> = {
   company: ['company', 'company name', 'organisation', 'organization', 'account', 'account name', 'business', 'firm', 'employer'],
   title: ['job title', 'title', 'position', 'role', 'designation', 'job', 'job position'],
   country: ['country', 'country name', 'nation', 'country region', 'country code'],
+  timezone: ['timezone vs skopje', 'timezone', 'time zone', 'tz', 'time difference', 'timezone difference', 'time zone vs skopje'],
+  industry: ['industry', 'sector', 'vertical', 'branch'],
   mobile: [
     'mobile', 'mobile number', 'mobile phone', 'phone', 'phone number', 'cell', 'cell phone', 'cellphone', 'telephone', 'tel',
     'number', 'contact number', 'whatsapp', 'mob', 'gsm', 'direct phone', 'phone mobile', 'mobile no', 'phone no',
   ],
+  work: ['work number', 'work phone', 'work', 'office phone', 'office number', 'office', 'landline', 'direct line', 'company phone', 'work no'],
+  email: ['email', 'e mail', 'email address', 'mail', 'work email'],
   dialed: ['dialed number', 'dialled number'],
   status: ['status', 'outcome', 'result', 'call status', 'call result'],
   notes: ['notes', 'note', 'comments', 'comment', 'remarks'],
   attempts: ['calls', 'attempts', 'attempt', 'call attempts'],
   retry: ['retry pending', 'retry'],
   lastCalled: ['last called'],
+  holdUntil: ['on hold until', 'hold until'],
   minutes: ['time on calls min', 'time on calls'],
 };
 const ALIAS_INDEX = new Map<string, FieldKey>();
@@ -115,6 +130,8 @@ export function guessMapping(rows: string[][]): MappingGuess {
   };
   for (let i = 0; i < ncol; i++) {
     if (!map.includes('mobile') && share(i, looksPhone) > 0.6) map[i] = 'mobile';
+    else if (!map.includes('work') && share(i, looksPhone) > 0.6) map[i] = 'work'; // a second phone column
+    else if (!map.includes('email') && share(i, (x) => /^\S+@\S+\.\S+$/.test(x)) > 0.6) map[i] = 'email';
     else if (!map.includes('country') && share(i, (x) => !!countryCode(x) && !looksPhone(x)) > 0.6) map[i] = 'country';
     else if (!map.includes('status') && share(i, (x) => !!parseStatus(x)) > 0.6) map[i] = 'status';
   }
@@ -132,7 +149,11 @@ export interface LeadFields {
   company?: string;
   title?: string;
   country?: string;
+  timezone?: string;
+  industry?: string;
   mobile?: string;
+  work?: string;
+  email?: string;
   /** The cleaned number from an earlier export. Used when the raw number alone has no country code. */
   dialed?: string;
   status?: string;
@@ -140,6 +161,7 @@ export interface LeadFields {
   attempts?: string;
   retry?: string;
   lastCalled?: string;
+  holdUntil?: string;
   minutes?: string;
 }
 
@@ -152,7 +174,7 @@ function parseStamp(text: string | undefined): number | null {
 
 /** Build a lead from loose text fields (import, paste, Add lead row). */
 export function makeLead(f: LeadFields, listId: string, position: number, defaultCountry = ''): Lead {
-  let { number, warning } = cleanNumber(f.mobile, f.country, defaultCountry);
+  let { number, warning } = cleanDial(f.mobile, f.work, f.country, defaultCountry);
   if (!number.startsWith('+') && /^\s*\+/.test(f.dialed || '')) ({ number, warning } = cleanNumber(f.dialed));
   const status = parseStatus(f.status) || 'Queued';
   const wantsRetry = /^(yes|true|1|y)$/i.test(String(f.retry || '').trim());
@@ -165,7 +187,11 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
     company: (f.company || '').trim(),
     title: (f.title || '').trim(),
     country: (f.country || '').trim(),
+    timezone: (f.timezone || '').trim(),
+    industry: (f.industry || '').trim(),
     mobileRaw: (f.mobile || '').trim(),
+    workRaw: (f.work || '').trim(),
+    email: (f.email || '').trim(),
     number,
     numberWarning: warning,
     status,
@@ -175,6 +201,7 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
     attempts: Math.max(0, parseInt(String(f.attempts || ''), 10) || 0),
     notes: (f.notes || '').trim(),
     lastCalledAt: parseStamp(f.lastCalled),
+    holdUntil: status === 'Queued' ? null : parseStamp(f.holdUntil),
     totalCallSeconds: Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes * 60) : 0,
     createdAt: Date.now(),
   };
@@ -190,6 +217,8 @@ export interface BuildOptions {
   /** Position for the first new lead. */
   startPosition: number;
   defaultCountry?: string;
+  /** How many more leads the list can take. Rows beyond that are left out. */
+  room?: number;
 }
 
 export interface BuildResult {
@@ -197,6 +226,8 @@ export interface BuildResult {
   added: number;
   duplicates: number;
   noNumber: number;
+  /** Rows left out because the list is full. */
+  overLimit: number;
 }
 
 /** Turn parsed rows into leads using the chosen column mapping. */
@@ -206,6 +237,8 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
   const leads: Lead[] = [];
   let duplicates = 0;
   let noNumber = 0;
+  let overLimit = 0;
+  const room = o.room ?? Infinity;
   let pos = o.startPosition;
   for (const r of data) {
     const f: Record<string, string> = {};
@@ -214,25 +247,27 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
       if (m !== 'ignore' && v != null && v !== '') f[m] = f[m] ? f[m] + ' ' + v : v;
     });
     if (!f.name && (f.first || f.last)) f.name = [f.first, f.last].filter(Boolean).join(' ');
-    if (!f.mobile && f.dialed) f.mobile = f.dialed;
-    if (!f.mobile) { noNumber++; continue; }
+    if (!f.mobile && !f.work && f.dialed) f.mobile = f.dialed;
+    if (!f.mobile && !f.work) { noNumber++; continue; }
     const l = makeLead(f, o.listId, pos, o.defaultCountry);
     if (!l.number) { noNumber++; continue; }
     if (o.skipDuplicates && existing.has(l.number)) { duplicates++; continue; }
+    if (leads.length >= room) { overLimit++; continue; }
     existing.add(l.number);
     leads.push(l);
     pos++;
   }
-  return { leads, added: leads.length, duplicates, noNumber };
+  return { leads, added: leads.length, duplicates, noNumber, overLimit };
 }
 
 /** "Added 4 leads, skipped 1 duplicate, 1 without a number." */
-export function importSummary(r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'>): string {
+export function importSummary(r: Pick<BuildResult, 'added' | 'duplicates' | 'noNumber'> & { overLimit?: number }): string {
   return (
     `Added ${r.added} lead${r.added === 1 ? '' : 's'}` +
     (r.duplicates ? `, skipped ${r.duplicates} duplicate${r.duplicates === 1 ? '' : 's'}` : '') +
     (r.noNumber ? `, ${r.noNumber} without a number` : '') +
-    '.'
+    '.' +
+    (r.overLimit ? ` ${r.overLimit} left out: a list holds up to 9,999 leads. Put the rest in a new list.` : '')
   );
 }
 

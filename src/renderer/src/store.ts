@@ -3,9 +3,9 @@ import type { BootData, UpdateStatus } from '../../shared/api';
 import type { Dialer } from '../../shared/dialer';
 import { callLogSheet, exportRows, EXPORT_COLS, fileBase, resultsSheet, toCsv, CALL_LOG_COLS, callLogRows } from '../../shared/exporter';
 import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type LeadFields } from '../../shared/importer';
-import { buildDialUri, isValidDialUri, cleanNumber } from '../../shared/phone';
+import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
-import { normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
+import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
 /* ---------- UI state --------------------------------------------------------- */
 
@@ -178,6 +178,11 @@ export async function init(): Promise<void> {
       else if (update.state === 'unsupported') toast('Updates are only checked in the installed app.');
       else if (update.state === 'error') toast('Could not check for updates: ' + update.message, 6000);
     });
+    // Leads whose two weeks on hold are over come back by themselves.
+    setInterval(() => {
+      const n = engine.releaseExpiredHolds();
+      if (n) toast(`${n} lead${n === 1 ? ' is' : 's are'} back from the 2-week hold.`, 5000);
+    }, 60_000);
     set({ ready: true });
   } catch (e) {
     set({ fatal: e instanceof Error ? e.message : String(e) });
@@ -269,7 +274,7 @@ export async function duplicateList(): Promise<void> {
   const copy = { id: uid(), name: list.name + ' (copy)', createdAt: Date.now(), archived: false };
   const leads = engine.leads.map((l, i) => ({
     ...makeLead({}, copy.id, i + 1),
-    name: l.name, company: l.company, title: l.title, country: l.country, mobileRaw: l.mobileRaw, number: l.number, numberWarning: l.numberWarning,
+    name: l.name, company: l.company, title: l.title, country: l.country, timezone: l.timezone, industry: l.industry, mobileRaw: l.mobileRaw, workRaw: l.workRaw, email: l.email, number: l.number, numberWarning: l.numberWarning,
   }));
   await saved(window.api.saveList(copy));
   await saved(window.api.saveLeads(leads));
@@ -314,9 +319,13 @@ export async function deleteList(): Promise<void> {
 
 export async function addLead(fields: LeadFields): Promise<boolean> {
   const s = get().settings;
+  if (engine.leads.length >= MAX_LEADS_PER_LIST) {
+    toast('This list is full: a list holds up to 9,999 leads. Start a new list for more.', 6000);
+    return false;
+  }
   const lead = makeLead(fields, engine.listId, engine.nextPosition(), s.defaultCountry);
-  if (!lead.mobileRaw || !lead.number) {
-    toast('Enter a mobile number.');
+  if (!lead.number) {
+    toast('Enter a mobile or work number.');
     return false;
   }
   if (s.skipDuplicates && engine.leads.some((x) => x.number === lead.number)) {
@@ -333,8 +342,8 @@ export function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean
     toast('Nothing to import yet. Paste some rows first.');
     return false;
   }
-  if (!map.includes('mobile') && !map.includes('dialed')) {
-    toast('Choose which column holds the Mobile number.');
+  if (!map.includes('mobile') && !map.includes('work') && !map.includes('dialed')) {
+    toast('Choose which column holds the Mobile or Work number.');
     return false;
   }
   const s = get().settings;
@@ -347,9 +356,10 @@ export function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean
     existingNumbers: engine.leads.map((l) => l.number),
     startPosition: engine.nextPosition(),
     defaultCountry: s.defaultCountry,
+    room: Math.max(0, MAX_LEADS_PER_LIST - engine.leads.length),
   });
   engine.addLeads(result.leads);
-  toast(importSummary(result), 4500);
+  toast(importSummary(result), result.overLimit ? 9000 : 4500);
   return true;
 }
 
@@ -398,7 +408,7 @@ export async function deleteLead(id: string): Promise<boolean> {
   return true;
 }
 
-export const previewNumber = (mobile: string, country: string) => cleanNumber(mobile, country, get().settings.defaultCountry);
+export const previewNumber = (mobile: string, work: string, country: string) => cleanDial(mobile, work, country, get().settings.defaultCountry);
 
 /* ---------- Settings ----------------------------------------------------------------------- */
 

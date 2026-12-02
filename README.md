@@ -46,13 +46,17 @@ Shortcuts only work while the app window is in front.
 
 ### Good to know
 
-- **No Answer leads come back.** They move to the end of the list and are called again, up to 2 calls per lead
+- **No Answer leads come back.** They move to the end of the list and are called again, up to 5 calls per lead
   (change this in Settings).
 - **Not Interested removes the lead from the list.** It is not called again and no longer shows in the list, but it
   stays in your exports. To see removed leads, pick **Not Interested (removed)** in the status filter. To bring one
   back, press **Edit** there and set its status to Queued.
 - **Notes**: type in the notes box during the call. They are saved with the status you tap, or right away with
   **Save note**. The **Note** button on any row adds a note to that lead at any time.
+- **5 calls, then a 2-week rest.** After 5 calls without a pitch, a lead goes on hold for 2 weeks from the last call. It
+  leaves the list and is not dialed, then comes back as Queued by itself. See these leads with the status filter
+  **On hold**. A lead marked **Pitched** is never put on hold or removed, however many calls it took.
+- **Mobile first.** A lead with a mobile is always called on the mobile. If it only has a work number, that is called.
 - **Pause** stops auto-dial. You can still tag the call you are on.
 - **Undo** brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang
   that up, tag the call again, then press Resume.

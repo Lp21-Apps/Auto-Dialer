@@ -17,8 +17,14 @@ export interface Lead {
   company: string;
   title: string;
   country: string;
+  /** Time difference to the rep's office, as written in the CRM (e.g. "+1", "-6h"). */
+  timezone: string;
+  industry: string;
   mobileRaw: string;
-  /** Cleaned E.164-style number, e.g. +359884127730 */
+  /** Work number as entered. Dialed only when there is no mobile. */
+  workRaw: string;
+  email: string;
+  /** The number that is dialed, cleaned E.164-style, e.g. +359884127730. The mobile when there is one, otherwise the work number. */
   number: string;
   numberWarning: string;
   status: StatusKey;
@@ -30,9 +36,19 @@ export interface Lead {
   /** Accumulated notes, joined with " | ". */
   notes: string;
   lastCalledAt: number | null;
+  /** After 5 calls without a pitch the lead rests until this time. Null when it is not on hold. */
+  holdUntil: number | null;
   totalCallSeconds: number;
   createdAt: number;
 }
+
+/** After this many calls without a pitch, a lead is not called again for HOLD_DAYS. */
+export const HOLD_AFTER_CALLS = 5;
+export const HOLD_DAYS = 14;
+export const HOLD_MS = HOLD_DAYS * 24 * 60 * 60 * 1000;
+
+/** A list holds at most this many leads. */
+export const MAX_LEADS_PER_LIST = 9999;
 
 export type DialSource = 'uri' | 'api';
 
@@ -84,7 +100,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dialMethod: 'tel',
   testMode: false,
   retryNoAnswer: true,
-  maxAttempts: 2,
+  maxAttempts: 5,
   extraStatuses: false,
   dialDelaySec: 0,
   defaultCountry: '',
@@ -104,7 +120,7 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     dialMethod: (['tel', 'callto', 'sip', 'yeastar-api'] as const).includes(s.dialMethod) ? s.dialMethod : 'tel',
     testMode: !!s.testMode,
     retryNoAnswer: !!s.retryNoAnswer,
-    maxAttempts: clamp(s.maxAttempts, 2, 5, 2),
+    maxAttempts: clamp(s.maxAttempts, 2, 5, 5),
     extraStatuses: !!s.extraStatuses,
     dialDelaySec: clamp(s.dialDelaySec, 0, 5, 0),
     defaultCountry: String(s.defaultCountry || '').trim(),

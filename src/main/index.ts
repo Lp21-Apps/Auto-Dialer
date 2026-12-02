@@ -79,7 +79,11 @@ function createWindow(): void {
       spellcheck: false,
     },
   });
-  win.once('ready-to-show', () => win?.show());
+  // The list has many columns: start maximized so as much as possible is visible.
+  win.once('ready-to-show', () => {
+    if (!process.env.AUTO_DIALER_USER_DATA) win?.maximize();
+    win?.show();
+  });
 
   // The app never opens other windows or navigates away from its own page.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

@@ -71,4 +71,9 @@ added (`win.certificateFile` or Azure Trusted Signing in `electron-builder.yml`)
 - Not Interested is shown by default (key 4) and removes the lead from the dialer list (`removes` flag on the status).
   Callback and Wrong Number moved to keys 5 and 6.
 - Notes can be saved without tagging (Save note) and added to any lead from its row.
+- CRM columns: Timezone vs Skopje, Industry, Work Number and Email are imported, shown and exported. The export uses
+  the CRM column order. The mobile is always dialed when present, otherwise the work number.
+- After 5 calls without a pitch a lead is on hold for 14 days (`holdUntil`), then returns to Queued. Pitched is exempt.
+  The default for "calls per lead" is now 5.
+- A list holds up to 9,999 leads, and the table only draws the rows on screen.
 - A call log export (one row per call) and the rep name on each call record.

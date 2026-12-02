@@ -19,7 +19,7 @@ const NUMBERS = ['+359884127730', '+38970123456', '+385915550101', '+38164555019
 const NAMES = ['Elena', 'Marko', 'Ana', 'Stefan'];
 
 function rig(count = 4, settings: Partial<Settings> = {}): Rig {
-  const r = { dialed: [], toasts: [], settings: { ...DEFAULT_SETTINGS, ...settings }, db: new Map(), dbRecords: new Map(), tagged: 0, failDial: false } as unknown as Rig;
+  const r = { dialed: [], toasts: [], settings: { ...DEFAULT_SETTINGS, maxAttempts: 2, ...settings }, db: new Map(), dbRecords: new Map(), tagged: 0, failDial: false } as unknown as Rig;
   const host: EngineHost = {
     settings: () => r.settings,
     dial: async (n) => {
@@ -375,7 +375,7 @@ describe('undo', () => {
     e.tag('Pitched');
     e.addLeads([makeLead({ name: 'Late', mobile: '+40722555010' }, 'L', e.nextPosition())]);
     const elena = byName(e, 'Elena');
-    e.updateLead(elena.id, { name: 'Elena P.', company: 'New Co', title: '', country: '', mobileRaw: elena.mobileRaw, notes: '', status: 'Pitched', pendingRetry: false });
+    e.updateLead(elena.id, { name: 'Elena P.', company: 'New Co', title: '', country: '', timezone: '', industry: '', workRaw: '', email: '', mobileRaw: elena.mobileRaw, notes: '', status: 'Pitched', pendingRetry: false });
     e.undo();
     expect(names(e)).toEqual(['Elena P.', 'Marko', 'Late']);
     expect(e.current).toMatchObject({ name: 'Elena P.', company: 'New Co', status: 'Calling' });
@@ -443,7 +443,7 @@ describe('lists and recovery', () => {
     const e = r.engine;
     e.start();
     const elena = e.current!;
-    e.updateLead(elena.id, { name: 'E', company: '', title: '', country: 'Bulgaria', mobileRaw: '0884 127 731', notes: 'n', status: 'Pitched', pendingRetry: true });
+    e.updateLead(elena.id, { name: 'E', company: '', title: '', country: 'Bulgaria', timezone: '+1', industry: 'Logistics', workRaw: '02 555 0100', email: 'e@example.com', mobileRaw: '0884 127 731', notes: 'n', status: 'Pitched', pendingRetry: true });
     expect(e.current).toMatchObject({ name: 'E', number: '+359884127731', status: 'Calling', pendingRetry: true });
     e.deleteLead(elena.id);
     expect(e.current).toBeNull();
@@ -489,5 +489,90 @@ describe('notes and removal', () => {
     e.tag('Pitched');
     expect(e.pickNext()).toBeNull();
     expect(e.requeueNoAnswer()).toBe(0);
+  });
+});
+
+describe('5 calls, then on hold for two weeks', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const callTimes = (e: SessionEngine, id: string, status: 'No Answer' | 'Voicemail' | 'Pitched', n: number) => {
+    for (let i = 0; i < n; i++) {
+      e.callLead(id);
+      e.tag(status);
+    }
+  };
+
+  it('puts a lead on hold after the 5th call and never picks it while it rests', () => {
+    const r = rig(2, { maxAttempts: 5 });
+    const e = r.engine;
+    const id = byName(e, 'Elena').id;
+    callTimes(e, id, 'No Answer', 4);
+    expect(byName(e, 'Elena')).toMatchObject({ attempts: 4, pendingRetry: true, holdUntil: null });
+    callTimes(e, id, 'No Answer', 1);
+    const held = byName(e, 'Elena');
+    expect(held).toMatchObject({ attempts: 5, status: 'No Answer', pendingRetry: false });
+    expect(held.holdUntil).toBe(held.lastCalledAt! + 14 * DAY);
+    expect(r.toasts.at(-1)).toBe('Elena: No Answer (5 calls: on hold for 14 days)');
+    expect(r.db.get(id)?.holdUntil).toBe(held.holdUntil);
+
+    e.start();
+    expect(e.current?.name).toBe('Marko');
+    e.tag('Pitched');
+    expect(e.pickNext()).toBeNull();
+    expect(e.requeueNoAnswer()).toBe(0); // re-queueing does not break the hold
+  });
+
+  it('holds for any outcome except Pitched', () => {
+    const r = rig(2, { maxAttempts: 5 });
+    const e = r.engine;
+    callTimes(e, byName(e, 'Elena').id, 'Voicemail', 5);
+    expect(byName(e, 'Elena').holdUntil).not.toBeNull();
+    callTimes(e, byName(e, 'Marko').id, 'No Answer', 4);
+    callTimes(e, byName(e, 'Marko').id, 'Pitched', 1); // picked up on the 5th call
+    expect(byName(e, 'Marko')).toMatchObject({ attempts: 5, status: 'Pitched', holdUntil: null });
+    callTimes(e, byName(e, 'Marko').id, 'Pitched', 5); // a pitched lead is never put on hold
+    expect(byName(e, 'Marko')).toMatchObject({ attempts: 10, holdUntil: null });
+  });
+
+  it('brings the lead back as Queued after two weeks, for another round of 5', () => {
+    const r = rig(1, { maxAttempts: 5 });
+    const e = r.engine;
+    const id = e.leads[0].id;
+    callTimes(e, id, 'No Answer', 5);
+    vi.advanceTimersByTime(13 * DAY);
+    expect(e.releaseExpiredHolds()).toBe(0);
+    e.start();
+    expect(r.toasts.at(-1)).toBe('Nothing left to call. Use List options to re-queue leads.');
+    vi.advanceTimersByTime(1 * DAY + 1000);
+    expect(e.releaseExpiredHolds()).toBe(1);
+    expect(e.leads[0]).toMatchObject({ status: 'Queued', holdUntil: null, attempts: 5 });
+    e.start();
+    expect(e.current?.id).toBe(id);
+    e.tag('No Answer'); // call 6 is the 1st of the next round: it retries again
+    expect(e.leads[0]).toMatchObject({ attempts: 6, pendingRetry: true, holdUntil: null });
+    callTimes(e, id, 'No Answer', 4);
+    expect(e.leads[0].attempts).toBe(10);
+    expect(e.leads[0].holdUntil).not.toBeNull();
+  });
+
+  it('releases expired holds when a list is loaded, and undo takes a hold back', () => {
+    const r = rig(1, { maxAttempts: 5 });
+    const e = r.engine;
+    callTimes(e, e.leads[0].id, 'No Answer', 5);
+    e.undo();
+    expect(e.leads[0]).toMatchObject({ status: 'Calling', attempts: 4, holdUntil: null });
+    e.tag('No Answer');
+    const saved = e.leads[0];
+    vi.advanceTimersByTime(15 * DAY);
+    e.load('L', [saved], []);
+    expect(e.leads[0]).toMatchObject({ status: 'Queued', holdUntil: null });
+  });
+
+  it('editing the status by hand ends the hold', () => {
+    const r = rig(1, { maxAttempts: 5 });
+    const e = r.engine;
+    callTimes(e, e.leads[0].id, 'Voicemail', 5);
+    const l = e.leads[0];
+    e.updateLead(l.id, { name: l.name, company: '', title: '', country: '', timezone: '', industry: '', workRaw: '', email: '', mobileRaw: l.mobileRaw, notes: '', status: 'Queued', pendingRetry: false });
+    expect(e.leads[0]).toMatchObject({ status: 'Queued', holdUntil: null });
   });
 });
