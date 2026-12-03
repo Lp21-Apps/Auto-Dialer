@@ -5,6 +5,7 @@ import type { PitchData } from './pitch';
 import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
 import type { BriefRequest, EmailDraft, EmailDraftRequest, ImprovedPitch, SourceDoc, TidyRequest, WriteObjectionsRequest, WritePitchRequest, WriteVoicemailRequest } from './assist';
 import type { ResultRow } from './insights';
+import type { DayTotal, MeetingOutcome, MeetingOutcomeRow } from './streaks';
 import type { TailorModel, TailorRequest } from './tailor';
 import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
 
@@ -111,6 +112,12 @@ export interface Api {
   agenda(): Promise<AgendaItem[]>;
   /** Starred leads not called since `before`. `callbackAt` is when they were last called. */
   starredIdle(before: number): Promise<AgendaItem[]>;
+  /** Calls and pitches per day, for every day with a call (streaks and personal bests). */
+  dayTotals(): Promise<DayTotal[]>;
+  /** Booked meetings whose time has passed and that have no outcome yet. */
+  meetingsToClose(): Promise<AgendaItem[]>;
+  setMeetingOutcome(r: { leadId: string; meetingAt: number; outcome: MeetingOutcome; amount?: number | null }): Promise<boolean>;
+  meetingOutcomes(since: number): Promise<MeetingOutcomeRow[]>;
   searchLeads(query: string): Promise<SearchHit[]>;
   getObjections(): Promise<Objection[]>;
   saveObjections(list: Objection[]): Promise<void>;

@@ -17,7 +17,7 @@ This page is for reps. Developers: see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md
    - **Default country**: used when a lead has no country and the number has no `+` code.
    - **Your name**: saved with each call for the call log.
 
-Want to practice first? Press **Try with sample leads**. It turns on **Test mode**, so nothing is really dialed.
+Want to practice first? Press **Try the practice list** (or Help > Practice list). It opens a list of invented leads where nothing is really dialed and nothing counts in your numbers.
 
 ## Daily use
 
@@ -191,6 +191,27 @@ notes. Phone numbers and email addresses are not sent.
 - **Dark colours.** Settings > Look > Colours: Light, Dark, or the same as Windows.
 
 The last three can be switched off in Settings.
+
+## One Filter button, a practice list, and what became of your meetings (1.18)
+
+- **One Filter button.** Country, industry, notes, status and "Warm first" now sit behind one **Filter** button above
+  the list. The button shows how many filters are on ("Filter (2)") and has **Clear the filters**. Next to it are only
+  the search box and **Columns**.
+- **Practice list.** Help > **Practice list** (or **Try the practice list** on an empty list) opens a list of six
+  invented leads. Nothing is dialed there, whatever your settings say, and its calls stay out of today's numbers, My
+  results, the streak, the do-not-call list and Google Sheets. **Start over** makes it fresh again. Good for a new
+  colleague's first five minutes.
+- **How did the meeting go?** When the time of a booked meeting has passed, the Agenda asks: **Held**, **No-show**,
+  or **Deal won** (with the value, if you want). **Skip** stops the question for that meeting. My results then shows
+  meetings held, the share of people who turned up, no-shows, and deals won with their value. It asks about meetings
+  of the last 30 days.
+- **Talk time.** My results shows the **average conversation** (calls where you spoke to the person) and the longest
+  one, and the pitch table has an **Avg talk** column. The time runs from dialing to the moment you tap the result,
+  so it includes the ringing.
+- **Streaks and personal bests.** Next to today's goal: "🔥 4 days" when you reached your goal (or, with no goal set,
+  made calls) on several working days in a row. A weekend without calls does not break it, and today only counts
+  against you once it is over. "Best: 62" is your best day this month; hover for the best ever. Today's recap says the
+  same in words.
 
 ## Why people say no, a day plan, and working on many leads at once (1.17)
 

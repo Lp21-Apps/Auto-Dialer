@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { groupAgenda } from '../../../shared/daily';
 import {
   agendaNow, clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, checkUpdates, newList, openModal,
-  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, startTour, switchList, testDial, togglePitch, toggleSimple, undoBulk, useApp,
+  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, startPractice, startTour, switchList, testDial, togglePitch, toggleSimple, undoBulk, useApp,
 } from '../store';
 
 /** A button that opens a small menu. Closes on any click or Escape. */
-export function Dropdown({ label, testId, ghost, adv, children }: { label: string; testId?: string; ghost?: boolean; adv?: boolean; children: ReactNode }) {
+export function Dropdown({ label, testId, ghost, adv, on, children }: { label: string; testId?: string; ghost?: boolean; adv?: boolean; on?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -23,7 +23,7 @@ export function Dropdown({ label, testId, ghost, adv, children }: { label: strin
   }, [open]);
   return (
     <div className={'dropdown' + (adv ? ' adv' : '')} ref={ref}>
-      <button className={ghost ? 'ghost' : ''} aria-haspopup="true" aria-expanded={open} data-testid={testId} onClick={() => setOpen((o) => !o)}>
+      <button className={(ghost ? 'ghost' : '') + (on ? ' on' : '')} aria-haspopup="true" aria-expanded={open} data-testid={testId} onClick={() => setOpen((o) => !o)}>
         {label} ▾
       </button>
       <div className={'menu' + (open ? ' open' : '')} role="menu">
@@ -37,6 +37,7 @@ export function Header() {
   const lists = useApp((s) => s.lists);
   const activeListId = useApp((s) => s.activeListId);
   const testMode = useApp((s) => s.settings.testMode);
+  const practice = !!lists.find((l) => l.id === activeListId)?.practice;
   const pitchOpen = useApp((s) => s.settings.pitchOpen);
   const sheetBusy = useApp((s) => s.sheet.busy);
   const simple = useApp((s) => s.settings.simpleMode);
@@ -74,6 +75,7 @@ export function Header() {
         </button>
         {newer && <span className="tag old" data-testid="old-version">Older version</span>}
         {testMode && <span className="tag" data-testid="test-mode-badge">Test mode</span>}
+        {practice && <span className="tag" data-testid="practice-badge">Practice</span>}
       </div>
       <div className="campaign">
         <label htmlFor="listSel" className="sr">List</label>
@@ -131,6 +133,7 @@ export function Header() {
           <button role="menuitem" data-testid="btn-help" onClick={() => openModal({ type: 'help' })}>How everything works</button>
           <button role="menuitem" data-testid="help-keys" onClick={() => openModal({ type: 'keys' })}>Keyboard shortcuts<span className="hint">key: ?</span></button>
           <button role="menuitem" data-testid="menu-tour" onClick={startTour}>Show the short tour again</button>
+          <button role="menuitem" data-testid="menu-practice" onClick={() => void startPractice()}>Practice list<span className="hint">invented leads, nothing is dialed</span></button>
           <hr />
           <button
             role="menuitem"

@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched } from './harness';
+import { key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched, filterBy } from './harness';
 
 const DAY = 24 * 60 * 60 * 1000;
 const VERSION = JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8')).version as string;
@@ -97,7 +97,7 @@ test('simple view, settings search, text size, high contrast and the problem rep
     await expect(page.getByTestId('btn-paste')).toBeVisible();
     await expect(page.getByTestId('sheet-pull')).toBeHidden();
     await page.keyboard.press('Escape');
-    for (const id of ['btn-add', 'btn-export', 'btn-start', 'notes', 'search', 'filter', 'btn-agenda', 'btn-dictate', 'btn-results']) await expect(page.getByTestId(id)).toBeVisible();
+    for (const id of ['btn-add', 'btn-export', 'btn-start', 'notes', 'search', 'btn-filter', 'btn-agenda', 'btn-dictate', 'btn-results']) await expect(page.getByTestId(id)).toBeVisible();
     await page.getByTestId('list-options').click();
     await expect(page.getByTestId('open-dnc')).toBeHidden();
     await expect(page.getByTestId('open-stale')).toBeVisible();
@@ -207,25 +207,25 @@ test('my results, warm leads, note tags and cleaning up old leads', async () => 
     await expect(rows(page).filter({ hasText: 'Elena Petrova' }).getByTestId('lead-warm')).toHaveAttribute('title', 'Warm lead: You spoke before. A call of 2 min');
     expect(await rowNames(page)).toEqual(['Ivan Ivanov', 'Maria Koleva', 'Elena Petrova']);
     await expect(page.getByTestId('next-up')).toHaveText('Ivan Ivanov');
-    await page.getByTestId('warm-first').check();
+    await filterBy(page, 'warm-first', true);
     expect(await rowNames(page)).toEqual(['Elena Petrova', 'Ivan Ivanov', 'Maria Koleva']);
     await expect(page.getByTestId('next-up')).toHaveText('Elena Petrova');
     await expect(page.getByTestId('view-bar')).toContainText('warm leads first');
     await page.getByTestId('view-reset').click();
     await expect(page.getByTestId('warm-first')).not.toBeChecked();
-    await page.getByTestId('filter').selectOption('warm');
+    await filterBy(page, 'filter', 'warm');
     expect(await rowNames(page)).toEqual(['Elena Petrova']);
-    await page.getByTestId('filter').selectOption('all');
+    await filterBy(page, 'filter', 'all');
 
     // Note tags: the quick-note phrase found in the notes narrows the list, and the dialer with it.
     await expect(page.getByTestId('filter-tag').locator('option')).toHaveText(['All notes', 'Gatekeeper (1)']);
-    await page.getByTestId('filter-tag').selectOption('Gatekeeper');
+    await filterBy(page, 'filter-tag', 'Gatekeeper');
     expect(await rowNames(page)).toEqual(['Maria Koleva']);
     await expect(page.getByTestId('view-bar')).toContainText('noted "Gatekeeper"');
     // Maria is pitched, so nothing is left to call under this tag: "Show all leads" clears the tag too.
     await page.getByTestId('clear-view').click();
     await expect(page.getByTestId('filter-tag')).toHaveValue('');
-    await page.getByTestId('filter-tag').selectOption('Gatekeeper');
+    await filterBy(page, 'filter-tag', 'Gatekeeper');
     await page.getByTestId('view-reset').click();
     await expect(rows(page)).toHaveCount(3);
 
@@ -287,7 +287,7 @@ test('my results, warm leads, note tags and cleaning up old leads', async () => 
 
     // The dialer follows "Warm first": Elena is called before the fresh leads, and her card says why she is warm.
     // The keys still work right after ticking the box.
-    await page.getByTestId('warm-first').check();
+    await filterBy(page, 'warm-first', true);
     await key(page, 'p');
     await expect.poll(async () => (await a.dialed()).at(-1)).toBe('tel:+359884127730');
     await expect(page.getByTestId('warm-why')).toContainText('You spoke before. A call of 2 min.');
@@ -599,7 +599,7 @@ test('a Wrong Number lead comes back only when its number is changed', async () 
   const { page } = a;
   const errors = errorsOf(a);
   const editIvan = async () => {
-    await page.getByTestId('filter').selectOption('Wrong Number');
+    await filterBy(page, 'filter', 'Wrong Number');
     await rows(page).filter({ hasText: 'Ivan Ivanov' }).getByRole('button', { name: 'Edit' }).click();
     await expect(page.getByTestId('edit-modal')).toBeVisible();
   };
@@ -625,7 +625,7 @@ test('a Wrong Number lead comes back only when its number is changed', async () 
     await page.getByTestId('edit-save').click();
     await expect(toastText(page)).toContainText('Ivan Ivanov has a new number and is back in the queue.');
     await expect(rows(page)).toHaveCount(0); // nobody is Wrong Number any more
-    await page.getByTestId('filter').selectOption('all');
+    await filterBy(page, 'filter', 'all');
     await expect(rows(page).filter({ hasText: 'Ivan Ivanov' })).toContainText('Queued');
     await rows(page).filter({ hasText: 'Ivan Ivanov' }).getByRole('button', { name: 'Edit' }).click();
     await expect(page.getByTestId('edit-clean')).toContainText('+359884127799');
@@ -696,7 +696,10 @@ test('Claude writes and improves the pitch, briefs before a call, and My results
     await expect(page.getByTestId('pitch-read')).toContainText('Many of our customers kept their supplier.');
 
     // Brief: offered for someone who was called before, with the history sent along.
-    await page.getByTestId('filter').selectOption('all');
+    // (On a narrow window the pitch floats over the right side of the list: put it away to reach the Filter button.)
+    await key(page, 't');
+    await filterBy(page, 'filter', 'all');
+    await key(page, 't');
     await key(page, '2'); // Elena: Pitched (asks for a follow-up)
     await page.getByTestId('cb-none').click();
     await expect(page.getByTestId('next-up')).toHaveText('Maria Koleva'); // paused: Maria is next
@@ -990,9 +993,9 @@ test('stars, hidden columns, the shortcut card and remembered import columns', a
     await elena.getByTestId('row-star').click();
     await expect(elena.getByTestId('row-star')).toHaveAttribute('aria-pressed', 'true');
     await expect(elena.getByTestId('lead-warm')).toHaveAttribute('title', /You starred this lead/);
-    await page.getByTestId('filter').selectOption('starred');
+    await filterBy(page, 'filter', 'starred');
     expect(await rowNames(page)).toEqual(['Elena Petrova']);
-    await page.getByTestId('filter').selectOption('all');
+    await filterBy(page, 'filter', 'all');
     await expect(rows(page)).toHaveCount(3);
     await key(page, 'p');
     await expect(page.getByTestId('current-name')).toHaveText('Elena Petrova'); // third in the list, first to be called
@@ -1217,6 +1220,84 @@ test('reasons for a no, the day plan, several leads at once, movable columns, th
   } finally {
     await a.close();
     await claude.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('one Filter button, talk time, streaks and how the meetings went', async () => {
+  const profile = newProfile();
+  let a = await launch(profile);
+  let { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+
+    // The filters sit behind one button, which says how many are on.
+    await expect(page.getByTestId('btn-filter')).toHaveText(/^Filter/);
+    await expect(page.getByTestId('filter-menu')).toBeHidden();
+    await page.getByTestId('row-star').first().click();
+    await filterBy(page, 'filter', 'starred');
+    await filterBy(page, 'filter-industry', 'Logistics');
+    await expect(page.getByTestId('btn-filter')).toHaveText(/Filter \(2\)/);
+    await expect(rows(page)).toHaveCount(1);
+    await page.getByTestId('btn-filter').click();
+    await page.getByTestId('filter-clear').click();
+    await expect(page.getByTestId('btn-filter')).toHaveText(/^Filter [^(]*$/);
+    await expect(rows(page)).toHaveCount(3);
+    await page.keyboard.press('Escape');
+    await a.close();
+
+    // Earlier days: calls on each of the last three days, and two meetings whose time has passed.
+    const db = new Database(join(profile, 'auto-next-dialer.db'));
+    const lead = (name: string) => db.prepare('SELECT id, list_id FROM leads WHERE name = ?').get(name) as { id: string; list_id: string };
+    const ivan = lead('Ivan Ivanov');
+    const maria = lead('Maria Koleva');
+    const add = db.prepare("INSERT INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, script) VALUES (?, ?, ?, ?, ?, ?, ?, '', 'manual', 'My pitch')");
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const call = (id: string, daysAgo: number, sec: number, status: string) => add.run(id, ivan.id, ivan.list_id, noon.getTime() - daysAgo * DAY, noon.getTime() - daysAgo * DAY + sec * 1000, sec, status);
+    call('t1', 1, 120, 'Pitched');
+    call('t2', 1, 120, 'Pitched');
+    call('t3', 1, 20, 'No Answer');
+    call('t4', 2, 60, 'Pitched');
+    call('t5', 3, 15, 'No Answer');
+    db.prepare("UPDATE leads SET status = 'Meeting Booked', callback_at = ? WHERE id = ?").run(noon.getTime() - 2 * DAY, ivan.id);
+    db.prepare("UPDATE leads SET status = 'Meeting Booked', callback_at = ? WHERE id = ?").run(noon.getTime() - DAY, maria.id);
+    db.close();
+
+    a = await launch(profile);
+    page = a.page;
+    // Three days in a row with calls; today is still open, so the streak stands.
+    await expect(page.getByTestId('streak')).toContainText('3 days');
+    await expect(page.getByTestId('streak')).toHaveAttribute('title', /3 days in a row\. Today is still open/);
+    await page.getByTestId('btn-recap').click();
+    await expect(page.getByTestId('recap-streak')).toContainText('3 days in a row (today is still open)');
+    await page.keyboard.press('Escape');
+
+    // The Agenda asks how the meetings went.
+    await page.getByTestId('btn-agenda').click();
+    await expect(page.getByTestId('agenda-past')).toContainText('How did the meeting go? (2)');
+    const past = (name: string) => page.getByTestId('agenda-past-item').filter({ hasText: name });
+    await past('Maria Koleva').getByTestId('meet-noshow').click();
+    await expect(page.getByTestId('agenda-past-item')).toHaveCount(1);
+    await past('Ivan Ivanov').getByTestId('meet-won').click();
+    await page.getByTestId('deal-amount').fill('5000');
+    await page.getByTestId('deal-save').click();
+    await expect(page.getByTestId('agenda-past')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // My results: how long conversations last, per pitch too, and what became of the meetings.
+    await page.getByTestId('btn-results').click();
+    await expect(page.getByTestId('res-avg-talk')).toContainText('1:40');
+    await expect(page.getByTestId('res-avg-talk')).toContainText('longest 2:00');
+    await expect(page.getByTestId('res-scripts').locator('tbody tr').first().locator('td').last()).toHaveText('1:40');
+    await expect(page.getByTestId('res-held')).toContainText('1');
+    await expect(page.getByTestId('res-held')).toContainText('50% turned up');
+    await expect(page.getByTestId('res-noshow')).toContainText('1');
+    await expect(page.getByTestId('res-won')).toContainText('value 5,000');
+  } finally {
+    await a.close();
   }
   expect(errors).toEqual([]);
 });

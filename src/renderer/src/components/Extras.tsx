@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { fmtDur } from '../../../shared/format';
+import { meetingStats, type MeetingOutcomeRow } from '../../../shared/streaks';
 import { MAILTO_BODY_LIMIT } from '../../../shared/extras';
 import { bestScript, funnel, isArchiveName, lastTouch, results, resultsSince, SCRIPT_MIN_CONVERSATIONS, scriptResults, STALE_DAYS, stepRate, trend, type Funnel, type ResultRow } from '../../../shared/insights';
 import type { ImprovedPitch, SourceDoc } from '../../../shared/assist';
@@ -115,6 +116,11 @@ export function ResultsModal() {
   const max = Math.max(1, ...r.days.map((d) => d.calls));
   const pickup = useApp((s) => s.pickup);
   const grid = useMemo(() => pickupGrid(pickup), [pickup]);
+  const [outcomes, setOutcomes] = useState<MeetingOutcomeRow[]>([]);
+  useEffect(() => {
+    void window.api.meetingOutcomes(resultsSince(30)).then(setOutcomes).catch(() => setOutcomes([]));
+  }, []);
+  const meet = useMemo(() => meetingStats(outcomes, since), [outcomes, since]);
   const tile = (label: string, value: string | number, id: string, sub = '') => (
     <div className="recapItem" data-testid={'res-' + id}><b>{value}</b><span>{label}</span>{sub && <span className="small muted">{sub}</span>}</div>
   );
@@ -152,11 +158,22 @@ export function ResultsModal() {
             {tile('Meetings booked', r.meetings, 'meetings')}
             {tile('Days you called', r.activeDays, 'days', r.activeDays ? `${Math.round(r.calls / r.activeDays)} calls a day` : '')}
             {tile('Time on calls', fmtDur(r.talkSec), 'time')}
+            {tile('Average conversation', fmtDur(r.avgConvSec), 'avg-talk', r.longestSec ? `longest ${fmtDur(r.longestSec)}` : '')}
           </div>
+          {meet.held + meet.noShow > 0 && (
+            <>
+              <h4 className="resTitle">How the meetings went <span className="small muted">(meetings in this period you gave an answer for in the Agenda)</span></h4>
+              <div className="recapGrid" data-testid="res-meetings-went">
+                {tile('Meetings held', meet.held, 'held', `${pct(meet.showRate)} turned up`)}
+                {tile('No-shows', meet.noShow, 'noshow')}
+                {tile('Deals won', meet.won, 'won', meet.value ? `value ${meet.value.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : '')}
+              </div>
+            </>
+          )}
           <h4 className="resTitle">Calls per day <span className="small muted">(dark part: conversations)</span></h4>
           <div className={'resChart' + (days > 14 ? ' dense' : '')} data-testid="res-chart" role="img" aria-label={`Calls per day for the last ${days} days`}>
             {r.days.map((d) => (
-              <div key={d.day} className="resDay" data-testid="res-day" title={`${d.label}: ${d.calls} calls, ${d.conversations} conversations, ${d.pitches} pitched`}>
+              <div key={d.day} className="resDay" data-testid="res-day" title={`${d.label}: ${d.calls} calls, ${d.conversations} conversations, ${d.pitches} pitched${d.conversations ? ', ' + fmtDur(Math.round(d.talkSec / d.conversations)) + ' per conversation' : ''}`}>
                 <span className="n">{d.calls || ''}</span>
                 <div className="col" style={{ height: (d.calls / max) * 100 + '%' }}>
                   <i style={{ height: d.calls ? (d.conversations / d.calls) * 100 + '%' : 0 }} />
@@ -260,13 +277,14 @@ export function ResultsModal() {
           {scripts.length ? (
             <>
               <table className="mini" data-testid="res-scripts">
-                <thead><tr><th>Pitch</th><th>Calls</th><th>Conversations</th><th>Pitched</th><th>Meetings</th><th title="Share of conversations that ended as Pitched or Meeting Booked">Win rate</th></tr></thead>
+                <thead><tr><th>Pitch</th><th>Calls</th><th>Conversations</th><th>Pitched</th><th>Meetings</th><th title="Share of conversations that ended as Pitched or Meeting Booked">Win rate</th><th title="Average length of a conversation, from dialing to the result">Avg talk</th></tr></thead>
                 <tbody>
                   {scripts.slice(0, 8).map((s) => (
                     <tr key={s.script} className={winner?.script === s.script ? 'best' : ''}>
                       <td>{s.script}{winner?.script === s.script && <span className="pill warm" data-testid="res-script-best"> Best</span>}</td>
                       <td>{s.calls}</td><td>{s.conversations}</td><td>{s.pitches}</td><td>{s.meetings}</td>
                       <td>{s.conversations >= SCRIPT_MIN_CONVERSATIONS ? pct(s.winRate) : <span className="muted" title={`Needs ${SCRIPT_MIN_CONVERSATIONS} conversations`}>too few</span>}</td>
+                      <td>{s.conversations ? fmtDur(s.avgConvSec) : ''}</td>
                     </tr>
                   ))}
                 </tbody>

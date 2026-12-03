@@ -13,8 +13,8 @@ import { LIST_COLUMNS, LIST_COLUMN_LABELS, type Lead, type ListColumn } from '..
 import { arrange, BLANK, describeView, distinct, isNarrowed, nextSort, type SortKey } from '../../../shared/view';
 import { noteTags, warmFirst, type Warmth } from '../../../shared/insights';
 import {
-  addLead, addNoteTo, bulkDelete, bulkMove, bulkRequeue, bulkStar, callLead, clearSelection, engine, importFile, isOnDnc, loadSample, moveColumn, openModal, resetColumns,
-  selectAll, setColumnWidth, setView, toggleColumn, toggleSelect, toggleStar, useApp, warmNow,
+  addLead, addNoteTo, bulkDelete, bulkMove, bulkRequeue, bulkStar, callLead, clearSelection, engine, importFile, isOnDnc, moveColumn, openModal, resetColumns, restartPractice,
+  selectAll, setColumnWidth, setView, startPractice, toggleColumn, toggleSelect, toggleStar, useApp, warmNow,
 } from '../store';
 import { Dropdown } from './Header';
 
@@ -266,6 +266,7 @@ export function ListPanel() {
     [extra],
   );
   const f = filterOptions.some((o) => o[0] === filter) ? filter : 'all';
+  const filterCount = [f !== 'all', !!view.country, !!view.industry, !!view.tag, view.warmFirst].filter(Boolean).length;
 
   const visible = useMemo(() => {
     const q = normKey(search);
@@ -374,37 +375,45 @@ export function ListPanel() {
           value={search}
           onChange={(e) => useApp.setState({ search: e.target.value })}
         />
-        <select data-testid="filter-country" className={view.country ? 'on' : ''} title="Work on one country. The dialer only calls the leads shown." value={view.country} onChange={(e) => setView({ country: e.target.value })}>
-          <option value="">All countries</option>
-          {countries.map((c) => (
-            <option key={c.value} value={c.value}>{c.value === BLANK ? 'No country' : c.value} ({c.count})</option>
-          ))}
-        </select>
-        <select data-testid="filter-industry" className={view.industry ? 'on' : ''} title="Work on one industry. The dialer only calls the leads shown." value={view.industry} onChange={(e) => setView({ industry: e.target.value })}>
-          <option value="">All industries</option>
-          {industries.map((c) => (
-            <option key={c.value} value={c.value}>{c.value === BLANK ? 'No industry' : c.value} ({c.count})</option>
-          ))}
-        </select>
-        {(tags.length > 0 || view.tag) && (
-          <select data-testid="filter-tag" className={'adv' + (view.tag ? ' on' : '')} title="Work on the leads whose notes carry one of your quick-note phrases. The dialer only calls the leads shown." value={view.tag} onChange={(e) => setView({ tag: e.target.value })}>
-            <option value="">All notes</option>
-            {view.tag && !tags.some((t) => t.tag === view.tag) && <option value={view.tag}>{view.tag} (0)</option>}
-            {tags.map((t) => (
-              <option key={t.tag} value={t.tag}>{t.tag} ({t.count})</option>
-            ))}
-          </select>
-        )}
-        {(warm.size > 0 || view.warmFirst) && (
-          <label className={'check warmFirst adv' + (view.warmFirst ? ' on' : '')} title="Call the warm leads before the others: people you spoke to before, long calls, promising notes">
-            <input type="checkbox" data-testid="warm-first" checked={view.warmFirst} onChange={(e) => setView({ warmFirst: e.target.checked })} /> Warm first ({warm.size})
-          </label>
-        )}
-        <select data-testid="filter" className={f !== 'all' ? 'on' : ''} title="Filter by status" value={f} onChange={(e) => useApp.setState({ filter: e.target.value })}>
-          {filterOptions.map(([v, label]) => (
-            <option key={v} value={v}>{label}</option>
-          ))}
-        </select>
+        <Dropdown label={filterCount ? `Filter (${filterCount})` : 'Filter'} testId="btn-filter" on={filterCount > 0}>
+          <div className="colMenu filterMenu" data-testid="filter-menu" onClick={(e) => e.stopPropagation()}>
+            <div className="small muted">Show part of the list. The dialer only calls the leads shown.</div>
+            <select data-testid="filter-country" className={view.country ? 'on' : ''} title="Work on one country. The dialer only calls the leads shown." value={view.country} onChange={(e) => setView({ country: e.target.value })}>
+              <option value="">All countries</option>
+              {countries.map((c) => (
+                <option key={c.value} value={c.value}>{c.value === BLANK ? 'No country' : c.value} ({c.count})</option>
+              ))}
+            </select>
+            <select data-testid="filter-industry" className={view.industry ? 'on' : ''} title="Work on one industry. The dialer only calls the leads shown." value={view.industry} onChange={(e) => setView({ industry: e.target.value })}>
+              <option value="">All industries</option>
+              {industries.map((c) => (
+                <option key={c.value} value={c.value}>{c.value === BLANK ? 'No industry' : c.value} ({c.count})</option>
+              ))}
+            </select>
+            {(tags.length > 0 || view.tag) && (
+              <select data-testid="filter-tag" className={'adv' + (view.tag ? ' on' : '')} title="Work on the leads whose notes carry one of your quick-note phrases. The dialer only calls the leads shown." value={view.tag} onChange={(e) => setView({ tag: e.target.value })}>
+                <option value="">All notes</option>
+                {view.tag && !tags.some((t) => t.tag === view.tag) && <option value={view.tag}>{view.tag} (0)</option>}
+                {tags.map((t) => (
+                  <option key={t.tag} value={t.tag}>{t.tag} ({t.count})</option>
+                ))}
+              </select>
+            )}
+            {(warm.size > 0 || view.warmFirst) && (
+              <label className={'check warmFirst adv' + (view.warmFirst ? ' on' : '')} title="Call the warm leads before the others: people you spoke to before, long calls, promising notes">
+                <input type="checkbox" data-testid="warm-first" checked={view.warmFirst} onChange={(e) => setView({ warmFirst: e.target.checked })} /> Warm first ({warm.size})
+              </label>
+            )}
+            <select data-testid="filter" className={f !== 'all' ? 'on' : ''} title="Filter by status" value={f} onChange={(e) => useApp.setState({ filter: e.target.value })}>
+              {filterOptions.map(([v, label]) => (
+                <option key={v} value={v}>{label}</option>
+              ))}
+            </select>
+            {filterCount > 0 && (
+              <button className="ghost small" data-testid="filter-clear" onClick={() => { useApp.setState({ filter: 'all' }); setView({ country: '', industry: '', tag: '', warmFirst: false }); }}>Clear the filters</button>
+            )}
+          </div>
+        </Dropdown>
         <Dropdown label={hours.hiddenColumns.length ? `Columns (${hours.hiddenColumns.length} hidden)` : 'Columns'} testId="btn-columns">
           <div className="colMenu" data-testid="columns-menu" onClick={(e) => e.stopPropagation()}>
             <div className="small muted">Untick what you do not need to see. Nothing is deleted: the details stay with the lead and in your exports.</div>
@@ -428,6 +437,12 @@ export function ListPanel() {
             {view.warmFirst ? (view.sort ? <> Warm first waits while you sort by a column.</> : <>Calling order: <b>warm leads first</b>.</>) : null}
           </span>
           <button className="ghost" data-testid="view-reset" onClick={() => setView({ sort: null, country: '', industry: '', tag: '', warmFirst: false })}>Back to the full list</button>
+        </div>
+      )}
+      {list?.practice && (
+        <div className="viewBar practiceBar" data-testid="practice-bar">
+          <span><b>Practice list.</b> Nothing is really dialed here, and these calls do not count in your numbers. Press Start and try every button.</span>
+          <button className="ghost" data-testid="practice-restart" onClick={() => void restartPractice()}>Start over</button>
         </div>
       )}
       {selected.length > 0 && (
@@ -499,7 +514,7 @@ export function ListPanel() {
               <button className="primary" onClick={() => openModal({ type: 'import' })}>Paste list</button>
               <button onClick={() => void importFile()}>Import file</button>
               <button onClick={() => setAddOpen(true)}>Add one by hand</button>
-              <button data-testid="btn-sample" onClick={loadSample}>Try with sample leads</button>
+              <button data-testid="btn-sample" title="A list of invented leads for learning the app. Nothing is dialed." onClick={() => void startPractice()}>Try the practice list</button>
             </div>
           </div>
         )}

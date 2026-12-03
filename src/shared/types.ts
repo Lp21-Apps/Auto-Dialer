@@ -89,6 +89,8 @@ export interface CallList {
   name: string;
   createdAt: number;
   archived: boolean;
+  /** A list for learning the app: nothing is dialed and its calls do not count. */
+  practice?: boolean;
 }
 
 export interface ListInfo extends CallList {

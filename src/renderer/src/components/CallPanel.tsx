@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { streak, streakText } from '../../../shared/streaks';
 import { fmtDur, ordinal } from '../../../shared/format';
 import { bestHours, colleagues, leadHistory } from '../../../shared/extras';
 import { fmtStamp } from '../../../shared/exporter';
@@ -395,6 +396,12 @@ function Stats() {
   const goalPitches = useApp((s) => s.settings.goalPitches);
   const todayRecords = useApp((s) => s.today);
   const day = dayRecap(todayRecords, dayStart());
+  const history = useApp((s) => s.history);
+  // Today's own count is the live one: the history is read a moment after each call.
+  const run = useMemo(
+    () => streak([...history.filter((t) => t.day !== dayStart()), { day: dayStart(), calls: day.calls, pitches: day.pitches }], { calls: goalCalls, pitches: goalPitches }),
+    [history, day.calls, day.pitches, goalCalls, goalPitches],
+  );
   const goal = (label: string, have: number, want: number, id: string) =>
     want > 0 && (
       <div className={'goal' + (have >= want ? ' met' : '')} data-testid={'goal-' + id} title={have >= want ? 'Goal reached' : `${want - have} to go`}>
@@ -433,6 +440,16 @@ function Stats() {
         {goal('Calls today', day.calls, goalCalls, 'calls')}
         {goal('Pitches today', day.pitches, goalPitches, 'pitches')}
         {!goalCalls && !goalPitches && <span className="small muted" data-testid="today-text">Today: {day.calls} call{day.calls === 1 ? '' : 's'}, {day.pitches} pitched</span>}
+        {run.days >= 2 && (
+          <span className="streak" data-testid="streak" title={`${streakText(run)}${run.todayCounts ? '' : '. Today is still open: ' + (run.atGoal ? 'reach your goal' : 'make a call') + ' to keep it going'}. Longest so far: ${run.longest} days.`}>
+            🔥 {run.days} days
+          </span>
+        )}
+        {run.recordToday ? (
+          <span className="streak best" data-testid="streak-record" title="More calls today than on any day before">★ Personal best</span>
+        ) : run.bestMonth && run.bestMonth.calls >= 10 ? (
+          <span className="streak quiet" data-testid="streak-best" title={`Your best day this month: ${run.bestMonth.calls} calls. Best ever: ${run.bestEver?.calls || 0} calls.`}>Best: {run.bestMonth.calls}</span>
+        ) : null}
         <span className="spacer" />
         <button className="small" data-testid="btn-results" title="Your calls, conversations and pitches over the last weeks" onClick={() => openModal({ type: 'results' })}>My results</button>
         <button className="small adv" data-testid="btn-plan" title="Which countries to call when, for the rest of today" onClick={() => openModal({ type: 'plan' })}>Plan my day</button>

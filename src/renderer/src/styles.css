@@ -615,3 +615,14 @@ table.leads thead th.dragging{opacity:.45}
 .addWrap{display:flex;align-items:flex-start;border-bottom:1px solid var(--line);background:var(--soft)}
 .addWrap .addRow{flex:1;border-bottom:0}
 .addWrap>button{margin:8px 8px 0 0}
+
+/* 1.18: one Filter button, the practice list, streaks, meeting outcomes */
+.dropdown > button.on{border-color:var(--accent);background:var(--accent-soft);font-weight:600}
+.filterMenu{width:250px}
+.filterMenu select{width:100%;max-width:none}
+.filterMenu .warmFirst{display:flex;gap:8px;align-items:center}
+.practiceBar{background:var(--soft);border-left:4px solid var(--accent)}
+.streak{font-size:12px;font-weight:600;white-space:nowrap;padding:2px 8px;border-radius:999px;background:var(--accent-soft)}
+.streak.quiet{font-weight:400;background:none;color:var(--muted);padding:0}
+.streak.best{background:var(--pi);color:#fff}
+[data-testid="agenda-past"] .btns{display:flex;gap:4px;flex-wrap:wrap;align-items:center}

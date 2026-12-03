@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { currentName, key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched } from './harness';
+import { currentName, key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched, filterBy } from './harness';
 
 const TEAM = [
   'Industry\tCountry\tCompany\tJob Title\tName\tMobile\tEmail',
@@ -87,10 +87,10 @@ test('snooze puts a lead aside until a chosen day without logging a call', async
   expect(await rowNames(page)).toEqual(['Ivan Ivanov', 'Maria Koleva']);
   await expect(page.getByTestId('list-count')).toHaveText('2 leads, 1 on hold');
   await expect(page.getByTestId('counter-calls-made').locator('b')).toHaveText('0'); // no call was logged
-  await page.getByTestId('filter').selectOption('hold');
+  await filterBy(page, 'filter', 'hold');
   await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText('Queued, on hold until 20');
   // Bringing it back early: set the status in Edit.
-  await page.getByTestId('filter').selectOption('all');
+  await filterBy(page, 'filter', 'all');
   expect(await a.dialed()).toEqual(['tel:+359884127730', 'tel:+359884127731']);
 });
 
