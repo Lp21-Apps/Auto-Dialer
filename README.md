@@ -260,3 +260,7 @@ or keys.
 | "Test mode: would dial ..." appears instead of a call | Test mode is on. Turn it off in Settings. |
 | A number has "No country code" | Add the lead's country, or set a Default country in Settings. |
 | Windows warns about an unknown publisher when installing | Click **More info > Run anyway**. The installer is not code-signed yet. |
+
+## License
+
+The code is public to read, and you may use the app for free. You may not copy, redistribute or sell it. See [LICENSE](LICENSE).
