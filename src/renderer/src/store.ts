@@ -9,7 +9,7 @@ import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri, recleanLead } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
-import { addPickup, fillTemplate, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
+import { addPickup, fillTemplate, leadHistory, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
 import { guessMapping } from '../../shared/importer';
 import { calendarEvent, dayStart, groupAgenda, type AgendaItem, type Objection, type SearchHit } from '../../shared/daily';
 import { normalizePitch, type PitchData } from '../../shared/pitch';
@@ -17,8 +17,8 @@ import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead,
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
 import { applyUpdates, planPush } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
-import { isArchiveName, requeued, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
-import type { EmailDraft } from '../../shared/assist';
+import { isArchiveName, requeued, scriptResults, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
+import type { EmailDraft, ImprovedPitch } from '../../shared/assist';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
 import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
@@ -42,6 +42,8 @@ export type ModalState =
   | { type: 'results' }
   | { type: 'stale' }
   | { type: 'emailDraft'; leadId: string; subject: string; body: string }
+  | { type: 'writePitch' }
+  | { type: 'improvePitch'; scriptId: string }
   | null;
 
 export interface AskState {
@@ -89,6 +91,10 @@ interface AppState {
   /** Scheduled callbacks, follow-ups and meetings in every list. */
   agenda: AgendaItem[];
   objections: Objection[];
+  /** How many calls were logged with each pitch (by name), in every list. */
+  scriptCalls: Record<string, number>;
+  /** Briefs written by Claude before a call, by lead id. */
+  briefs: Record<string, { text: string; busy: boolean }>;
   /** The tab that shows in the Pitch panel. */
   pitchTab: 'pitch' | 'objections' | 'voicemail';
   /** A way back after a bulk action (reset, remove all, delete list). */
@@ -102,7 +108,7 @@ interface AppState {
   /** The step of the guided tour that is showing. Null when the tour is not running. */
   tour: number | null;
   /** Claude is working on the notes or on an email. */
-  assist: '' | 'tidy' | 'email';
+  assist: '' | 'tidy' | 'email' | 'write' | 'improve';
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
@@ -132,6 +138,8 @@ export const useApp = create<AppState>(() => ({
   agenda: [],
   objections: [],
   pitchTab: 'pitch',
+  scriptCalls: {},
+  briefs: {},
   bulkUndo: null,
   pitch: null,
   claude: { hasKey: false, model: DEFAULT_TAILOR_MODEL },
@@ -234,6 +242,11 @@ export const engine = new SessionEngine({
     const { view } = get();
     return view.warmFirst && !view.sort && (lead.lastCalledAt || 0) < dayStart() && !skipped.has(lead.id) && warmNow().has(lead.id);
   },
+  // The pitch counts for a call only while it is in front of the rep.
+  scriptName: () => {
+    const { settings, pitch } = get();
+    return settings.pitchOpen ? pitch?.scripts.find((x) => x.id === pitch.activeId)?.name || '' : '';
+  },
   finished: (calls) => {
     // A real session is over: show the day's numbers, unless something else is already open.
     if (calls >= RECAP_MIN_CALLS && get().settings.recapOnDone && !get().modal && !get().tour) setTimeout(() => { if (!get().modal) openModal({ type: 'recap' }); }, 400);
@@ -262,6 +275,9 @@ export const engine = new SessionEngine({
     addPickup(pickup, lead?.country || '', r.startedAt, r.status);
     // Today's numbers move at once; the database is read again right after.
     // A call was logged: an older "Undo" for a bulk change would no longer fit what is in the list.
+    if (r.script) set((s) => ({ scriptCalls: { ...s.scriptCalls, [r.script!]: (s.scriptCalls[r.script!] || 0) + 1 } }));
+    // A new call changes what a brief would say.
+    if (get().briefs[r.leadId]) set((s) => ({ briefs: Object.fromEntries(Object.entries(s.briefs).filter(([id]) => id !== r.leadId)) }));
     set((s) => ({ pickup, bulkUndo: null, today: r.endedAt >= dayStart() ? [...s.today.filter((x) => x.id !== r.id), r] : s.today }));
     refreshDay();
   },
@@ -343,6 +359,7 @@ export async function init(): Promise<void> {
     window.api.setCallInProgress(false);
     void window.api.dncList().then(setDnc).catch(() => {});
     void window.api.pickupStats().then((pickup) => set({ pickup })).catch(() => {});
+    void refreshScriptCalls();
     void window.api.getEmailTemplates().then((emailTemplates) => set({ emailTemplates })).catch(() => {});
     void window.api.getObjections().then((objections) => set({ objections })).catch(() => {});
     refreshDay();
@@ -559,10 +576,10 @@ export async function callLead(id: string): Promise<void> {
     if (!ok) return;
   }
   // A manual call outside the lead's calling hours is allowed, but the rep is told what time it is there.
-  if (target && !isCallbackDue(target) && !inCallingHours(target.timezone, s) && engine.current?.id !== id) {
+  if (target && !isCallbackDue(target) && !inCallingHours(target, s) && engine.current?.id !== id) {
     const ok = await confirmBox(
       'Outside calling hours',
-      `It is ${leadTime(target.timezone)} for ${leadName(id)} right now, outside the calling hours (${s.callFrom} to ${s.callTo}${s.skipWeekends ? ', weekdays' : ''}). Call anyway?`,
+      `It is ${leadTime(target)} for ${leadName(id)} right now, outside the calling hours (${s.callFrom} to ${s.callTo}${s.skipWeekends ? ', weekdays' : ''}). Call anyway?`,
       'Call anyway',
     );
     if (!ok) return;
@@ -838,6 +855,121 @@ export async function draftEmailFor(leadId: string, templateId = ''): Promise<vo
     toast(errText(e), 8000);
   } finally {
     set({ assist: '' });
+  }
+}
+
+/* ---------- Pitch written and improved by Claude, and the brief before a call --------------------- */
+
+/** Calls are counted per pitch again from the database (after start-up, an undo or a restore). */
+export async function refreshScriptCalls(): Promise<void> {
+  try {
+    const counts: Record<string, number> = {};
+    for (const s of scriptResults(await window.api.resultRows(0))) counts[s.script] = s.calls;
+    set({ scriptCalls: counts });
+  } catch {
+    /* the hint just does not show */
+  }
+}
+
+/** A pitch has this many new calls since it was last looked at: time to offer an improvement. */
+export const IMPROVE_EVERY_CALLS = 30;
+
+const needKey = (): boolean => {
+  if (get().claude.hasKey) return false;
+  toast('Add your Claude API key first.', 5000);
+  openModal({ type: 'claude' });
+  return true;
+};
+
+/** A unique name for a new pitch: "Name", "Name 2", "Name 3"... */
+function freshName(base: string): string {
+  const names = new Set((get().pitch?.scripts || []).map((s) => s.name.toLowerCase()));
+  const root = base.trim().slice(0, 70) || 'Pitch';
+  if (!names.has(root.toLowerCase())) return root;
+  for (let i = 2; ; i++) if (!names.has(`${root} ${i}`.toLowerCase())) return `${root} ${i}`;
+}
+
+/** Have Claude write a first pitch from a description of the offer. It is added as a new pitch for the rep to read. */
+export async function writePitchWithClaude(brief: string): Promise<boolean> {
+  const data = get().pitch;
+  if (!data || needKey() || get().assist) return false;
+  if (!brief.trim()) {
+    toast('Say in a few words what you sell and to whom.');
+    return false;
+  }
+  set({ assist: 'write' });
+  try {
+    const text = await window.api.claudeWritePitch({ brief, repName: get().settings.repName, rules: get().settings.tailorRules });
+    const id = uid();
+    setPitch({ ...(get().pitch || data), scripts: [...(get().pitch || data).scripts, { id, name: freshName('Pitch by Claude'), text }], activeId: id }, true);
+    set({ pitchTab: 'pitch' });
+    toast('Claude wrote a pitch. Read it through and fill in anything in [brackets].', 7000);
+    return true;
+  } catch (e) {
+    toast(errText(e), 8000);
+    return false;
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/** Ask Claude for a better version of a pitch, from the results and notes of the calls made with it. */
+export async function improvePitchWithClaude(scriptId: string, wish: string): Promise<ImprovedPitch | null> {
+  const script = get().pitch?.scripts.find((s) => s.id === scriptId);
+  if (!script || needKey() || get().assist) return null;
+  set({ assist: 'improve' });
+  try {
+    return await window.api.claudeImprovePitch({ script: script.name, pitch: script.text, repName: get().settings.repName, rules: get().settings.tailorRules, wish });
+  } catch (e) {
+    toast(errText(e), 8000);
+    return null;
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/** Keep an improved pitch: as a new version next to the old one (so their results can be compared), or in its place. */
+export function keepImprovedPitch(scriptId: string, text: string, asNew: boolean): void {
+  const data = get().pitch;
+  const script = data?.scripts.find((s) => s.id === scriptId);
+  if (!data || !script || !text.trim()) return;
+  const calls = get().scriptCalls[script.name] || 0;
+  if (asNew) {
+    const id = uid();
+    const base = script.name.replace(/\s+v\d+$/i, '');
+    let n = 2;
+    const names = new Set(data.scripts.map((s) => s.name.toLowerCase()));
+    while (names.has(`${base} v${n}`.toLowerCase())) n++;
+    setPitch({ ...data, scripts: [...data.scripts.map((s) => (s.id === scriptId ? { ...s, reviewedCalls: calls } : s)), { id, name: `${base} v${n}`.slice(0, 80), text }], activeId: id }, true);
+    toast(`Saved as "${base} v${n}". Your earlier pitch is kept, and My results will show which one does better.`, 7000);
+  } else {
+    setPitch({ ...data, scripts: data.scripts.map((s) => (s.id === scriptId ? { ...s, text, reviewedCalls: calls } : s)) }, true);
+    toast('Pitch updated.');
+  }
+  closeModal();
+}
+
+/** Not now: stop offering an improvement until this pitch has more calls. */
+export function snoozeImprove(scriptId: string): void {
+  const data = get().pitch;
+  const script = data?.scripts.find((s) => s.id === scriptId);
+  if (!data || !script) return;
+  setPitch({ ...data, scripts: data.scripts.map((s) => (s.id === scriptId ? { ...s, reviewedCalls: get().scriptCalls[script.name] || 0 } : s)) }, true);
+}
+
+/** Three lines from Claude to read before calling someone again. */
+export async function briefFor(leadId: string): Promise<void> {
+  const lead = engine.leads.find((l) => l.id === leadId);
+  if (!lead || get().briefs[leadId]?.busy || needKey()) return;
+  const history = leadHistory(lead, engine.records).filter((h) => h.status !== 'Call').map((h) => ({ at: h.at, status: h.status, note: h.note }));
+  if (!history.length && !lead.notes.trim()) return toast('There is nothing to brief you on yet: no earlier calls or notes for this lead.', 5000);
+  set((s) => ({ briefs: { ...s.briefs, [leadId]: { text: s.briefs[leadId]?.text || '', busy: true } } }));
+  try {
+    const text = await window.api.claudeBrief({ lead: tailorLead(lead), history, callbackAt: lead.callbackAt, now: Date.now() });
+    set((s) => ({ briefs: { ...s.briefs, [leadId]: { text, busy: false } } }));
+  } catch (e) {
+    set((s) => ({ briefs: { ...s.briefs, [leadId]: { text: s.briefs[leadId]?.text || '', busy: false } } }));
+    toast(errText(e), 8000);
   }
 }
 

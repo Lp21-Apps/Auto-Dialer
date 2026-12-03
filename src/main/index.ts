@@ -15,7 +15,9 @@ import { isValidDialUri } from '../shared/phone';
 import type { RowUpdate } from '../shared/sheetsync';
 import { normalizeSettings, TEXT_SIZES, type CallList, type CallRecord, type Lead, type Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
-import { draftEmail, getClaudeConfig, saveClaudeConfig, tailorPitch, tidyNotes } from './claude';
+import { briefLead, draftEmail, getClaudeConfig, improvePitch, saveClaudeConfig, tailorPitch, tidyNotes, writePitch } from './claude';
+import { IMPROVE_MAX_NOTES, type BriefRequest, type WritePitchRequest } from '../shared/assist';
+import { scriptResults } from '../shared/insights';
 import type { EmailDraftRequest, TidyRequest } from '../shared/assist';
 import { reportText, type LoggedError } from '../shared/insights';
 import { release } from 'node:os';
@@ -590,6 +592,27 @@ function registerIpc(): void {
     return { ok: true, path: dir };
   });
 
+  handle('claudeWritePitch', (r: WritePitchRequest) => writePitch({ brief: String(r?.brief ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? '') }));
+  // The results and notes for the pitch are read here, from the database, not taken from the page.
+  handle('claudeImprovePitch', (r: { script: string; pitch: string; repName: string; rules: string; wish: string }) => {
+    const script = String(r?.script ?? '');
+    const s = scriptResults(store.resultRows(0)).find((x) => x.script === script);
+    return improvePitch({
+      pitch: String(r?.pitch ?? ''),
+      repName: String(r?.repName ?? ''),
+      rules: String(r?.rules ?? ''),
+      wish: String(r?.wish ?? ''),
+      stats: { calls: s?.calls || 0, conversations: s?.conversations || 0, pitches: s?.pitches || 0, meetings: s?.meetings || 0, notInterested: s?.notInterested || 0 },
+      notes: store.scriptNotes(script, IMPROVE_MAX_NOTES),
+    });
+  });
+  handle('claudeBrief', (r: BriefRequest) =>
+    briefLead({
+      lead: r?.lead || ({} as BriefRequest['lead']),
+      history: (Array.isArray(r?.history) ? r.history : []).slice(0, 50).map((h) => ({ at: Number(h?.at) || 0, status: String(h?.status ?? ''), note: String(h?.note ?? '') })),
+      callbackAt: Number(r?.callbackAt) || null,
+      now: Date.now(),
+    }));
   handle('claudeTidy', (r: TidyRequest) => tidyNotes({ lead: r?.lead || ({} as TidyRequest['lead']), notes: String(r?.notes ?? '') }));
   handle('claudeEmail', (r: EmailDraftRequest) =>
     draftEmail({

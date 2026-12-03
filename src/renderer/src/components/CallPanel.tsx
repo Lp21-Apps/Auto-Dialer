@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { fmtDur, ordinal } from '../../../shared/format';
 import { bestHours, colleagues, leadHistory } from '../../../shared/extras';
 import { fmtStamp } from '../../../shared/exporter';
-import { leadTime } from '../../../shared/hours';
+import { leadTime, offsetText, zoneOf } from '../../../shared/hours';
 import { outsideHoursText } from '../../../shared/session';
 import { dialsWorkNumber, hasBothNumbers } from '../../../shared/phone';
 import { dayRecap, dayStart, timeAdvice } from '../../../shared/daily';
@@ -10,7 +10,8 @@ import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isCallbackDue, isDone, statusDef, statusLabel, statusToken } from '../../../shared/statuses';
 import { linkedinUrl } from '../../../shared/pitch';
 import { describeView } from '../../../shared/view';
-import { dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import type { Lead } from '../../../shared/types';
+import { briefFor, dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -40,6 +41,28 @@ function BestTime({ country }: { country: string }) {
   return (
     <div className="small muted adv" data-testid="best-time">
       {best.some((h) => h.hour === hour) ? `Good time: people in ${country} pick up most around now.` : `People in ${country} pick up most around ${hours} (from your own calls).`}
+    </div>
+  );
+}
+
+/** Three lines from Claude before calling someone again: what happened, what they care about, how to open. */
+function Brief({ lead }: { lead: Lead }) {
+  const brief = useApp((s) => s.briefs[lead.id]);
+  // Only for someone with a past: there is nothing to brief on before a first call without notes.
+  if (!(lead.attempts || 0) && !lead.notes.trim()) return null;
+  return (
+    <div className="brief adv" data-testid="brief">
+      {brief?.text && (
+        <div className="briefText" data-testid="brief-text">
+          {brief.text.split('\n').map((line, i) => {
+            const m = /^([^:]{3,20}):\s*(.*)$/.exec(line);
+            return <div key={i}>{m ? (<><b>{m[1]}:</b> {m[2]}</>) : line}</div>;
+          })}
+        </div>
+      )}
+      <button className="small" data-testid="btn-brief" disabled={!!brief?.busy} title="Claude reads the earlier calls and notes and tells you in three lines where you left off" onClick={() => void briefFor(lead.id)}>
+        {brief?.busy ? 'Reading the history…' : brief?.text ? 'Brief me again' : 'Brief me before this call'}
+      </button>
     </div>
   );
 }
@@ -118,8 +141,9 @@ function CurrentCard() {
             {next.company ? ' at ' + next.company : ''}
             {isCallbackDue(next) ? (next.status === 'Pitched' ? ' (follow-up due)' : ' (callback due)') : next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
           </div>
-          {timeAdvice(next.timezone) && !isCallbackDue(next) && <div className="timeWarn" data-testid="time-warn">{timeAdvice(next.timezone)}</div>}
+          {timeAdvice(next) && !isCallbackDue(next) && <div className="timeWarn" data-testid="time-warn">{timeAdvice(next)}</div>}
           <BestTime country={next.country} />
+          <Brief lead={next} />
           <div className="muted small" style={{ marginTop: 6 }}>
             {done} of {leads.length} done. Press <b>{state.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.
           </div>
@@ -132,7 +156,8 @@ function CurrentCard() {
   const history = leadHistory(l, engine.records);
   const peers = colleagues(l, leads);
   const counting = state.countdown != null;
-  const advice = timeAdvice(l.timezone);
+  const advice = timeAdvice(l);
+  const zone = zoneOf(l);
   const warm = warmNow().get(l.id);
   const both = hasBothNumbers(l);
   const viaWork = dialsWorkNumber(l);
@@ -164,6 +189,7 @@ function CurrentCard() {
       <h2 data-testid="current-name">{l.name || 'Unnamed lead'}</h2>
       <div className="sub">{sub || ' '}</div>
       {advice && <div className="timeWarn" data-testid="time-warn">{advice}</div>}
+      <Brief lead={l} />
       <dl>
         <dt>{viaWork ? 'Work number' : 'Mobile'}</dt>
         <dd>
@@ -193,7 +219,8 @@ function CurrentCard() {
         {l.email && (<><dt>Email</dt><dd data-testid="current-email"><button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button></dd></>)}
         {linkedinUrl(l.linkedin) && (<><dt>LinkedIn</dt><dd><button className="linkBtn" data-testid="current-linkedin" title={linkedinUrl(l.linkedin)} onClick={() => void openLink('linkedin', l.linkedin)}>Open profile</button></dd></>)}
         {l.country && (<><dt>Country</dt><dd>{l.country}</dd></>)}
-        {l.timezone && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje, {leadTime(l.timezone)} there now</span></dd></>)}
+        {zone.from === 'written' && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje, {leadTime(l)} there now</span></dd></>)}
+        {zone.from === 'auto' && (<><dt>Local time</dt><dd data-testid="current-tz">{zone.approx ? 'about ' : ''}{leadTime(l)} <span className="muted small">there now ({offsetText(zone.minutes || 0)}h, worked out from the {l.country ? 'country' : 'number'}{zone.approx ? ': it has several time zones' : ''})</span></dd></>)}
         {l.industry && (<><dt>Industry</dt><dd data-testid="current-industry">{l.industry}</dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
         {warm && (<><dt>Warm lead</dt><dd className="small" data-testid="warm-why"><span className="pill warm">Warm</span> {warm.reasons.join('. ')}.</dd></>)}

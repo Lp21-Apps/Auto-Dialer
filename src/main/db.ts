@@ -11,7 +11,7 @@ import {
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS call_records (
   status TEXT NOT NULL,
   note TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'uri',
-  user_name TEXT
+  user_name TEXT,
+  script TEXT
 );
 CREATE INDEX IF NOT EXISTS records_list ON call_records(list_id, ended_at);
 CREATE INDEX IF NOT EXISTS records_lead ON call_records(lead_id);
@@ -89,7 +90,7 @@ interface LeadRow {
 }
 interface RecordRow {
   id: string; lead_id: string; list_id: string; started_at: number; ended_at: number; duration_sec: number;
-  status: string; note: string; source: string; user_name: string | null;
+  status: string; note: string; source: string; user_name: string | null; script?: string | null;
 }
 
 const parseStamps = (json: string | null): number[] => {
@@ -118,6 +119,7 @@ const fromLead = (l: Lead) => ({
 const toRecord = (r: RecordRow): CallRecord => ({
   id: r.id, leadId: r.lead_id, listId: r.list_id, startedAt: r.started_at, endedAt: r.ended_at, durationSec: r.duration_sec,
   status: r.status as StatusKey, note: r.note, source: r.source === 'api' ? 'api' : 'uri', userName: r.user_name || undefined,
+  ...(r.script ? { script: r.script } : {}),
 });
 
 /** Throws when the file is not an Auto-Next Dialer database. */
@@ -194,7 +196,11 @@ export class Store {
         // 1.9: dial the work number instead of the mobile.
         this.db.exec('ALTER TABLE leads ADD COLUMN dial_work INTEGER NOT NULL DEFAULT 0;');
       }
-      // Future schema changes: add "if (v < 8) { ... }" steps here.
+      if (v < 8) {
+        // 1.12: which pitch was showing during a call.
+        this.db.exec('ALTER TABLE call_records ADD COLUMN script TEXT;');
+      }
+      // Future schema changes: add "if (v < 9) { ... }" steps here.
     }
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
@@ -337,10 +343,10 @@ export class Store {
   addRecord(r: CallRecord): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, user_name)
-         VALUES (@id, @leadId, @listId, @startedAt, @endedAt, @durationSec, @status, @note, @source, @userName)`,
+        `INSERT OR REPLACE INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, user_name, script)
+         VALUES (@id, @leadId, @listId, @startedAt, @endedAt, @durationSec, @status, @note, @source, @userName, @script)`,
       )
-      .run({ ...r, userName: r.userName || null });
+      .run({ ...r, userName: r.userName || null, script: r.script ? String(r.script).slice(0, 80) : null });
   }
 
   deleteRecords(ids: string[]): void {
@@ -405,9 +411,21 @@ export class Store {
   /** Every call since a moment with the country of its lead, for the rep's results page. */
   resultRows(since: number): ResultRow[] {
     return (this.db
-      .prepare('SELECT r.started_at AS started_at, r.duration_sec AS duration_sec, r.status AS status, l.country AS country FROM call_records r JOIN leads l ON l.id = r.lead_id WHERE r.started_at >= ? ORDER BY r.started_at')
-      .all(Number(since) || 0) as { started_at: number; duration_sec: number; status: string; country: string }[])
-      .map((r) => ({ startedAt: r.started_at, durationSec: r.duration_sec, status: r.status, country: r.country }));
+      .prepare(
+        `SELECT r.started_at AS started_at, r.duration_sec AS duration_sec, r.status AS status, l.country AS country,
+                r.lead_id AS lead_id, s.name AS list_name, r.script AS script
+         FROM call_records r JOIN leads l ON l.id = r.lead_id JOIN lists s ON s.id = r.list_id
+         WHERE r.started_at >= ? ORDER BY r.started_at`,
+      )
+      .all(Number(since) || 0) as { started_at: number; duration_sec: number; status: string; country: string; lead_id: string; list_name: string; script: string | null }[])
+      .map((r) => ({ startedAt: r.started_at, durationSec: r.duration_sec, status: r.status, country: r.country, leadId: r.lead_id, listName: r.list_name, script: r.script || '' }));
+  }
+
+  /** The notes written on calls made with one pitch, newest first, for improving that pitch. */
+  scriptNotes(script: string, limit = 40): { status: string; note: string }[] {
+    return this.db
+      .prepare("SELECT status, note FROM call_records WHERE script = ? AND TRIM(note) <> '' ORDER BY started_at DESC LIMIT ?")
+      .all(String(script), Math.max(1, Math.min(200, Number(limit) || 40))) as { status: string; note: string }[];
   }
 
   /**

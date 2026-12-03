@@ -11,6 +11,10 @@ export interface ResultRow {
   durationSec: number;
   status: string;
   country: string;
+  leadId: string;
+  listName: string;
+  /** The pitch that was showing during the call, or '' when none was. */
+  script: string;
 }
 
 export interface DayPoint {
@@ -344,3 +348,86 @@ export function reportText(r: ReportInput): string {
   ];
   return lines.join('\r\n');
 }
+
+/* ---------- Which pitch works, and the funnel ------------------------------------------------ */
+
+export interface ScriptResult {
+  script: string;
+  calls: number;
+  conversations: number;
+  pitches: number;
+  meetings: number;
+  notInterested: number;
+  /** Share of conversations that ended as Pitched or Meeting Booked, 0..1. */
+  winRate: number;
+}
+
+/** A pitch needs this many conversations before its numbers say something. */
+export const SCRIPT_MIN_CONVERSATIONS = 10;
+
+/** How each pitch did, from the calls made while it was showing. Most conversations first. */
+export function scriptResults(rows: ResultRow[], since = 0): ScriptResult[] {
+  const by = new Map<string, ScriptResult>();
+  for (const r of rows) {
+    const script = (r.script || '').trim();
+    if (!script || r.startedAt < since) continue;
+    const s = by.get(script) || { script, calls: 0, conversations: 0, pitches: 0, meetings: 0, notInterested: 0, winRate: 0 };
+    s.calls++;
+    if (isConversation(r.status)) s.conversations++;
+    if (isPitch(r.status)) s.pitches++;
+    if (r.status === 'Meeting Booked') s.meetings++;
+    if (r.status === 'Not Interested') s.notInterested++;
+    by.set(script, s);
+  }
+  return [...by.values()]
+    .map((s) => ({ ...s, winRate: s.conversations ? s.pitches / s.conversations : 0 }))
+    .sort((a, b) => b.conversations - a.conversations || b.calls - a.calls || a.script.localeCompare(b.script));
+}
+
+/** The pitch with the best win rate among those with enough conversations, when there are at least two to compare. */
+export function bestScript(list: ScriptResult[]): ScriptResult | null {
+  const enough = list.filter((s) => s.conversations >= SCRIPT_MIN_CONVERSATIONS);
+  if (enough.length < 2) return null;
+  return enough.reduce((best, s) => (s.winRate > best.winRate ? s : best));
+}
+
+export interface Funnel {
+  name: string;
+  /** People called at least once. */
+  called: number;
+  /** People the rep spoke to at least once. */
+  reached: number;
+  /** People who heard the pitch (Pitched or Meeting Booked). */
+  pitched: number;
+  /** People with a meeting booked. */
+  meetings: number;
+}
+
+/** From people called to meetings booked: overall and per list, counting each person once. */
+export function funnel(rows: ResultRow[], since = 0): { all: Funnel; lists: Funnel[] } {
+  const stage = new Map<string, { list: string; level: number }>();
+  for (const r of rows) {
+    if (r.startedAt < since) continue;
+    const level = r.status === 'Meeting Booked' ? 3 : isPitch(r.status) ? 2 : isConversation(r.status) ? 1 : 0;
+    const cur = stage.get(r.leadId);
+    if (!cur) stage.set(r.leadId, { list: r.listName || 'List', level });
+    else if (level > cur.level) cur.level = level;
+  }
+  const empty = (name: string): Funnel => ({ name, called: 0, reached: 0, pitched: 0, meetings: 0 });
+  const all = empty('All lists');
+  const lists = new Map<string, Funnel>();
+  for (const { list, level } of stage.values()) {
+    const f = lists.get(list) || empty(list);
+    lists.set(list, f);
+    for (const t of [all, f]) {
+      t.called++;
+      if (level >= 1) t.reached++;
+      if (level >= 2) t.pitched++;
+      if (level >= 3) t.meetings++;
+    }
+  }
+  return { all, lists: [...lists.values()].sort((a, b) => b.called - a.called || a.name.localeCompare(b.name)) };
+}
+
+/** "34%" of the step before, or '' when the step before is empty. */
+export const stepRate = (n: number, of: number): string => (of ? Math.round((n / of) * 100) + '%' : '');

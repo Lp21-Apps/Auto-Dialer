@@ -442,3 +442,18 @@ td.st .pill.warm{margin:2px 0 0;display:inline-block}
 .pitchBody b{font-weight:700}
 .grid.withPitch .pitch.wide{position:fixed;top:calc(var(--top-h,56px) + 8px);right:8px;bottom:8px;width:min(980px,calc(100vw - 16px),max(calc(100vw - 440px),480px));height:auto;z-index:25;box-shadow:0 12px 40px rgba(0,0,0,.28)}
 .pitch.wide .pitchRead{padding:24px max(28px,calc((100% - 46em)/2))}
+
+/* 1.12: brief before a call, pitch by Claude, funnel */
+.brief{margin:8px 0 2px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.briefText{align-self:stretch;text-align:left;background:var(--accent-soft);border-left:3px solid var(--accent);border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.5;user-select:text}
+.improveHint{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--na-bg);font-size:13px}
+.improveHint span{flex:1;min-width:180px}
+.improveChanges{background:var(--accent-soft);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px}
+.improveChanges ul{margin:6px 0 0;padding-left:18px}
+.funnel{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.fStep{display:grid;grid-template-columns:80px 1fr 44px 150px;gap:8px;align-items:center;font-size:13px}
+.fBar{height:16px;background:var(--soft);border-radius:4px;overflow:hidden}
+.fBar i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.fStep b{text-align:right}
+@media (max-width:700px){.fStep{grid-template-columns:70px 1fr 36px}.fRate{display:none}}
+table.mini tr.best td{font-weight:600}

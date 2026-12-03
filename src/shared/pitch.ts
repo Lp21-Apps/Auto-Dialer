@@ -4,6 +4,8 @@ export interface PitchScript {
   id: string;
   name: string;
   text: string;
+  /** How many calls this pitch had when the rep last looked at improving it. */
+  reviewedCalls?: number;
 }
 
 export interface PitchData {
@@ -19,7 +21,10 @@ export function normalizePitch(input: unknown): PitchData {
   const d = (input && typeof input === 'object' ? input : {}) as Partial<PitchData>;
   const scripts = (Array.isArray(d.scripts) ? d.scripts : [])
     .filter((s) => s && typeof s.id === 'string')
-    .map((s) => ({ id: s.id, name: String(s.name || 'Pitch').slice(0, 80), text: String(s.text || '').slice(0, 200_000) }));
+    .map((s) => ({
+      id: s.id, name: String(s.name || 'Pitch').slice(0, 80), text: String(s.text || '').slice(0, 200_000),
+      ...(Number(s.reviewedCalls) > 0 ? { reviewedCalls: Math.round(Number(s.reviewedCalls)) } : {}),
+    }));
   const activeId = scripts.some((s) => s.id === d.activeId) ? d.activeId! : scripts[0]?.id || '';
   return { scripts, activeId, voicemail: String(d.voicemail || '').slice(0, 4000) };
 }

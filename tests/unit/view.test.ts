@@ -33,8 +33,9 @@ describe('arranging the list', () => {
     expect(by('company')).toEqual(['John', 'Elena', 'Wei', 'Marko', 'Ana']); // Ana has no company: last
     expect(by('company', 'desc')).toEqual(['Marko', 'Wei', 'Elena', 'John', 'Ana']); // still last
     expect(by('country')).toEqual(['Elena', 'Ana', 'Marko', 'Wei', 'John']); // the two Bulgarians keep their list order
-    expect(by('timezone')).toEqual(['John', 'Marko', 'Ana', 'Elena', 'Wei']); // -6, 0, 0, +1, +7
-    expect(by('timezone', 'desc')).toEqual(['Wei', 'Elena', 'Marko', 'Ana', 'John']);
+    // -6, 0, +1, +1 (Ana: no cell, worked out from Bulgaria), +7
+    expect(by('timezone')).toEqual(['John', 'Marko', 'Elena', 'Ana', 'Wei']);
+    expect(by('timezone', 'desc')).toEqual(['Wei', 'Elena', 'Ana', 'Marko', 'John']);
   });
   it('sorts by number of calls', () => {
     const ls = leads();

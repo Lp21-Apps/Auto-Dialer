@@ -667,7 +667,7 @@ test('calling hours: leads outside their own hours are skipped, shown, and can s
     const f = (d: Date) => `${p(d.getHours())}:${p(d.getMinutes())}`;
     return { from: f(new Date(Date.now() - 3600_000)), to: f(new Date(Date.now() + 3600_000)) };
   });
-  await pasteList(page, 'Timezone vs Skopje\tCountry\tName\tMobile\n+6\tBulgaria\tFar East\t0884127730\n\tBulgaria\tNear By\t0884127731\n-6\tBulgaria\tFar West\t0884127732');
+  await pasteList(page, 'Timezone vs Skopje\tCountry\tName\tMobile\n+6\tBulgaria\tFar East\t0884127730\n0\tBulgaria\tNear By\t0884127731\n-6\tBulgaria\tFar West\t0884127732');
   await page.getByTestId('btn-settings').click();
   await page.getByTestId('set-hours').check();
   await page.getByTestId('set-hours-from').fill(win.from);

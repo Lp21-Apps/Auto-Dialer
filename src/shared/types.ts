@@ -76,6 +76,8 @@ export interface CallRecord {
   note: string;
   source: DialSource;
   userName?: string;
+  /** The name of the pitch that was showing during the call, when the Pitch panel was open. */
+  script?: string;
 }
 
 export interface CallList {

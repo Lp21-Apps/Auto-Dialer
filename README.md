@@ -192,6 +192,33 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+## Smarter with every call (1.12)
+
+- **Lead time by itself.** When the CRM has no "Timezone" for a lead, the app works out the lead's local time from the
+  country, or from the country code of the number. Calling hours and the "early / late there" warning now work for
+  every lead. A filled-in Timezone cell still wins. For countries with several time zones (USA, Canada, Russia,
+  Australia, Brazil...) the time is the main zone's and is shown as "about".
+- **Which pitch works.** Keep the Pitch panel open while you call. Each call is counted for the pitch that was showing,
+  and **My results** shows calls, conversations, pitched, meetings and the win rate per pitch. The best one is marked
+  once two pitches have 10 conversations each.
+- **Write with Claude.** Describe in a few sentences what you sell and to whom. Claude writes a first pitch, laid out
+  with headings and points, and adds it as a new pitch. It does not invent prices or results: missing facts are left in
+  [brackets] for you.
+- **Improve with Claude.** Claude reads the pitch, your own numbers for it and up to 40 recent call notes, says what
+  it would change and why, and shows the new version. You read it, edit it if you like, and keep it as a **new
+  version** (so the results of old and new can be compared) or in place of the old one. Nothing changes without you.
+- **It keeps improving.** After every 30 new calls with a pitch, the Pitch panel offers "Improve it". "Not now" waits
+  for the next 30.
+- **Tailored to each lead.** As before: "Tailor with Claude" in the Pitch panel, or automatically for each lead
+  (Claude setup). The tailoring always starts from your current pitch, so a better pitch gives better tailoring.
+- **Brief before a call.** For someone you called before, "Brief me before this call" gives three lines: what happened
+  last time, what they care about, and how to open.
+- **Funnel.** My results shows how many people went from called, to reached, to pitched, to a meeting, overall and per
+  list, each person counted once.
+
+What is sent to Claude for these: the pitch, your description, your numbers, and call notes as you wrote them. Phone
+numbers and email addresses of leads are never sent.
+
 ### Wrong Number leads come back only with a new number
 
 A lead tagged Wrong Number stays out of the calling queue. It returns by itself, as Queued, only when its mobile or work

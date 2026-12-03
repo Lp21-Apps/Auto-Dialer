@@ -1,4 +1,4 @@
-import { leadClock, leadTime, parseOffset } from './hours';
+import { leadClock, leadTime, parseOffset, zoneOf, type ZoneSource } from './hours';
 import { statusDef } from './statuses';
 import type { CallRecord, Lead } from './types';
 
@@ -11,7 +11,8 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
  * Empty when the time is fine, or when the lead has no timezone to go by.
  */
 export function timeAdvice(timezone: unknown, now = Date.now()): string {
-  if (!String(timezone ?? '').trim() || parseOffset(timezone) == null) return '';
+  // Nothing to say when the lead's time is not known: not written in the CRM and not worked out from the country.
+  if (timezone && typeof timezone === 'object' ? zoneOf(timezone as ZoneSource, now).from === 'none' : !String(timezone ?? '').trim() || parseOffset(timezone) == null) return '';
   const d = leadClock(timezone, now);
   const t = leadTime(timezone, now);
   if (d.getDay() === 0 || d.getDay() === 6) return `It is ${DAYS[d.getDay()]} there (${t}).`;

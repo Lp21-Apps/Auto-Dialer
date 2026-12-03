@@ -3,7 +3,7 @@ import { fillPitch, pitchBlocks, pitchHighlights, pitchParts, type PitchData } f
 import { uid } from '../../../shared/types';
 import {
   clearTailored, confirmBox, copyTailorPrompt, engine, loadTailored, openModal, pasteTailored, promptBox, saveSettings, setPitch,
-  setPitchTab, tag, tailorWithClaude, toast, useApp,
+  IMPROVE_EVERY_CALLS, setPitchTab, snoozeImprove, tag, tailorWithClaude, toast, useApp,
 } from '../store';
 
 /** A pitch laid out for reading while talking: headings stand out, points are indented, the lead's details are marked. */
@@ -36,6 +36,7 @@ export function PitchPanel() {
   // Which version is showing: the tailored one when there is one, unless the rep asked for their own script.
   const [wantScript, setWantScript] = useState(false);
   const objections = useApp((s) => s.objections);
+  const scriptCalls = useApp((s) => s.scriptCalls);
   const tab = useApp((s) => s.pitchTab);
   const setTab = setPitchTab;
   const [vmEdit, setVmEdit] = useState(false);
@@ -92,6 +93,9 @@ export function PitchPanel() {
     setEditing(false);
     toast(`Pitch loaded from ${file.name}.`);
   };
+  // Every so many calls the app offers to improve the pitch, so it keeps getting better with use.
+  const newCalls = active ? (scriptCalls[active.name] || 0) - (active.reviewedCalls || 0) : 0;
+  const dueForReview = !!active?.text.trim() && claude.hasKey && newCalls >= IMPROVE_EVERY_CALLS;
   const size = (delta: number) => void saveSettings({ ...settings, pitchFontSize: settings.pitchFontSize + delta }, true);
   const shown = showTailored ? tailoredText : active ? fillPitch(active.text, engine.current, settings.repName) : '';
   const who = target ? target.name || target.number : '';
@@ -154,12 +158,21 @@ export function PitchPanel() {
         <button data-testid="pitch-edit" className={editing ? 'primary' : ''} onClick={() => setEditing((e) => !e)}>{editing ? 'Done' : 'Write / edit'}</button>
         <button data-testid="pitch-load" title="Load the pitch from a Word (.docx) or text file" onClick={() => void load()}>Load document</button>
         <button data-testid="pitch-new" onClick={() => void addScript()}>New</button>
+        <button className="adv" data-testid="pitch-write" title="Describe what you sell and Claude writes a first pitch" onClick={() => openModal({ type: 'writePitch' })}>Write with Claude</button>
+        {active && active.text.trim() && <button className="adv" data-testid="pitch-improve" title="Claude improves this pitch from your own results and call notes" onClick={() => openModal({ type: 'improvePitch', scriptId: active.id })}>Improve with Claude</button>}
         {active && <button className="ghost" onClick={() => void rename()}>Rename</button>}
         {active && <button className="ghost danger" onClick={() => void remove()}>Delete</button>}
         <span className="spacer" />
         <button className="ghost" title="Smaller text" onClick={() => size(-1)}>A−</button>
         <button className="ghost" title="Larger text" onClick={() => size(1)}>A+</button>
       </div>
+      {dueForReview && !editing && (
+        <div className="improveHint adv" data-testid="improve-hint">
+          <span><b>{newCalls} calls</b> with this pitch since you last reviewed it. Claude can improve it from your results and notes.</span>
+          <button className="primary small" data-testid="improve-hint-go" onClick={() => openModal({ type: 'improvePitch', scriptId: active!.id })}>Improve it</button>
+          <button className="ghost small" data-testid="improve-hint-later" onClick={() => snoozeImprove(active!.id)}>Not now</button>
+        </div>
+      )}
       {target && !editing && (
         <div className="tailorBar adv" data-testid="tailor-bar">
           <div className="tailorFor">

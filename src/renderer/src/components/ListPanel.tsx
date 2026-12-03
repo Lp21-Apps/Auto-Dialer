@@ -1,6 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { COUNTRY_NAMES, normKey } from '../../../shared/countries';
-import { inCallingHours, leadTime, parseOffset } from '../../../shared/hours';
+import { inCallingHours, leadTime, offsetText, parseOffset, zoneOf } from '../../../shared/hours';
+
+/** The time difference worked out for a lead whose Timezone cell is empty, e.g. "+1" or "about -6". */
+const autoText = (lead: Lead): string => {
+  const z = zoneOf(lead);
+  return z.from === 'auto' ? (z.approx ? 'about ' : '') + offsetText(z.minutes || 0) : '';
+};
 import { dialsWorkNumber } from '../../../shared/phone';
 import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
 import type { Lead } from '../../../shared/types';
@@ -28,12 +34,14 @@ const C = ({ children, title }: { children: ReactNode; title?: string }) => (
 );
 
 // `due` is passed in so a row redraws when its callback time comes, even though the lead itself did not change.
-const Row = memo(function Row({ lead, index, current, countdown, due, clock, closed, blocked, warm }: {
+const Row = memo(function Row({ lead, index, current, countdown, due, clock, auto, closed, blocked, warm }: {
   /** Why this lead is marked warm. Empty when it is not. */
   warm: string;
   lead: Lead; index: number; current: boolean; countdown: boolean; due: boolean;
   /** The lead's local time now ("14:32"), shown when calling hours are on. Empty otherwise. */
   clock: string;
+  /** The time difference worked out from the country, when the CRM gave none. */
+  auto: string;
   /** Outside calling hours right now. */
   closed: boolean;
   /** Still to be called, but its number is on the do-not-call list. */
@@ -52,8 +60,8 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, clo
       }}
     >
       <td className="num">{index + 1}</td>
-      <td className={'tz' + (closed ? ' closed' : '')} data-testid="lead-tz" title={clock ? `${clock} for this lead now${closed ? ', outside calling hours' : ''}` : lead.timezone}>
-        <div className="c">{lead.timezone}</div>
+      <td className={'tz' + (closed ? ' closed' : '')} data-testid="lead-tz" title={clock ? `${clock} for this lead now${closed ? ', outside calling hours' : ''}` : auto ? `${auto}h, worked out from the country or number` : lead.timezone}>
+        <div className={'c' + (auto ? ' muted' : '')}>{auto || lead.timezone}</div>
         {clock && <div className="clock" data-testid="lead-clock">{clock}{closed ? ' ⏾' : ''}</div>}
       </td>
       <td data-testid="lead-industry"><C title={lead.industry}>{lead.industry}</C></td>
@@ -169,7 +177,7 @@ export function ListPanel() {
       if (f === 'hold' ? !held : held || (isRemoved(l) && l.status !== f)) return;
       index++;
       if (f === 'cbdue' && !isCallbackDue(l)) return;
-      if (f === 'closed' && (inCallingHours(l.timezone, hours) || !isOpen(l))) return;
+      if (f === 'closed' && (inCallingHours(l, hours) || !isOpen(l))) return;
       if (f === 'open' && !isOpen(l)) return;
       if (f === 'done' && !isDone(l)) return;
       if (f === 'retry' && !l.pendingRetry) return;
@@ -329,10 +337,11 @@ export function ListPanel() {
               {first > 0 && <tr className="spacer" style={{ height: first * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
               {shown.map(({ lead, index }) => (
                 <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)}
-                  clock={hours.callingHours && parseOffset(lead.timezone) != null ? leadTime(lead.timezone) : ''}
+                  clock={hours.callingHours && parseOffset(lead) != null ? leadTime(lead) : ''}
+                  auto={autoText(lead)}
                   blocked={isOpen(lead) && isOnDnc(lead.number)}
                   warm={warm.get(lead.id)?.reasons.join('. ') || ''}
-                  closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead.timezone, hours)}
+                  closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead, hours)}
                 />
               ))}
               {last < visible.length && <tr className="spacer" style={{ height: (visible.length - last) * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
