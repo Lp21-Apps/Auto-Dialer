@@ -961,3 +961,46 @@ describe('the pitch that was showing', () => {
     expect(r.engine.records.map((x) => x.script)).toEqual(['Cold pitch v2', undefined]);
   });
 });
+
+describe('retry at another time of day', () => {
+  it('a lead that did not answer waits for the other half of the day instead of the end of the list', () => {
+    const r = rig(2, { retrySpread: true });
+    const e = r.engine;
+    e.start(); // 10:00
+    e.tag('No Answer'); // Elena
+    expect(r.toasts.at(-1)).toBe('Elena: No Answer (will retry at another time of day)');
+    vi.advanceTimersByTime(2000);
+    expect(e.current?.name).toBe('Marko');
+    e.tag('Not Interested');
+    vi.advanceTimersByTime(2000);
+    // Nothing else to call now: the session stops and says when Elena is back.
+    expect(e.current).toBeNull();
+    expect(e.state.running).toBe(false);
+    expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[1]]);
+    expect(e.pickNext()).toBeNull();
+    expect(e.waitingForRetry().count).toBe(1);
+    expect(r.toasts.some((t) => t.startsWith('1 lead did not answer and waits for another time of day. The next one is back at'))).toBe(true);
+    // Start in the meantime does not dial her.
+    e.start();
+    expect(r.dialed).toHaveLength(2);
+
+    // Four hours later it is afternoon for her: she is called again.
+    vi.setSystemTime(new Date(2026, 11, 2, 14, 0, 0));
+    expect(e.waitingForRetry().count).toBe(0);
+    expect(e.pickNext()?.name).toBe('Elena');
+    e.start();
+    expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[1], NUMBERS[0]]);
+  });
+
+  it('a row can still be called by hand, and switched off it retries at the end as before', () => {
+    const r = rig(1, { retrySpread: true });
+    const e = r.engine;
+    e.start();
+    e.tag('Voicemail');
+    vi.advanceTimersByTime(2000);
+    expect(e.pickNext()).toBeNull();
+    r.settings = { ...r.settings, retrySpread: false };
+    expect(e.pickNext()?.name).toBe('Elena');
+    expect(e.waitingForRetry().count).toBe(0);
+  });
+});

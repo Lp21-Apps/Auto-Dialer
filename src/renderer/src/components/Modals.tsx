@@ -650,6 +650,14 @@ function SettingsModal() {
             </select>{' '}
             calls per lead in total
           </div>
+          <label className="check" style={{ marginTop: 6 }}>
+            <input type="checkbox" data-testid="set-retry-spread" checked={st.retrySpread} disabled={!st.retryNoAnswer} onChange={(e) => up({ retrySpread: e.target.checked })} /> Try
+            again at another time of day, not a few minutes later
+          </label>
+          <div className="small muted" style={{ marginTop: 3 }}>
+            Someone who does not pick up in the morning is called again in the afternoon, and the other way round, at least 3 hours later.
+            It goes by the lead's own clock. The lead waits in the list until then, also on the next day.
+          </div>
         </div>
         <label>Double dial</label>
         <div>
@@ -791,6 +799,11 @@ function SettingsModal() {
           </select>
           <div className="small muted" style={{ marginTop: 3 }}>Dark is easier on the eyes on long calling days. It changes when you press Save.</div>
         </div>
+        <label>List rows</label>
+        <label className="check">
+          <input type="checkbox" data-testid="set-compact" checked={st.compactRows} onChange={(e) => up({ compactRows: e.target.checked })} /> Lower rows, so
+          more leads fit on the screen (one line of text per row)
+        </label>
         <label>High contrast</label>
         <label className="check">
           <input type="checkbox" data-testid="set-contrast" checked={st.highContrast} onChange={(e) => up({ highContrast: e.target.checked })} /> Stronger text,
@@ -1541,6 +1554,8 @@ function HelpModal() {
           <li><b>Easy-to-read pitch:</b> a line starting with # or a short line ending with a colon becomes a heading, lines starting with - become points, **stars** make bold, and the lead's name and company are highlighted. &quot;Bigger&quot; in the Pitch panel makes it large.</li>
           <li><b>Voicemail:</b> key <kbd>V</kbd> shows what to say after the beep (the Voicemail tab of the Pitch panel), with one button to log the call as Voicemail.</li>
           <li><b>Double dial</b> (Settings): a first No Answer calls the same number once more before it is saved.</li>
+          <li><b>Another time of day</b> (Settings, under Call again): a lead that did not answer is tried again at least 3 hours later, in the other half of its day, and not at the end of the list.</li>
+          <li><b>Lower rows</b> (Settings, under Look): one line per lead, so more fit on the screen.</li>
           <li><b>Dark colours:</b> Settings &gt; Look &gt; Colours.</li>
           <li><b>Objections:</b> in the Pitch panel, the Objections tab shows your standard answers. Edit them under List options.</li>
           <li><b>Local time warning:</b> the call card warns when it is early, lunch time, late or the weekend for the lead.</li>

@@ -25,6 +25,8 @@ const SORT_LABELS: Record<SortKey, string> = {
 
 /** Every row has the same height, so only the rows on screen need to be drawn (a list can hold 9,999 leads). */
 const ROW_H = 52;
+/** With "lower rows" switched on in Settings. */
+const ROW_H_COMPACT = 34;
 const HEAD_H = 34;
 const OVERSCAN = 12;
 
@@ -82,7 +84,7 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, aut
       <td className="email" data-testid="lead-email"><C title={lead.email}>{lead.email}</C></td>
       <td className="notes"><C title={lead.notes}>{lead.notes}</C></td>
       <td className="st">
-        <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status)) + (due && !upNext ? ' due' : '')} data-testid="lead-status">
+        <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status)) + (due && !upNext ? ' due' : '')} data-testid="lead-status" title={statusLabel(lead)}>
           {upNext ? 'Up next' : blocked ? 'Do not call' : statusLabel(lead)}
         </span>
         {warm && <span className="pill warm" data-testid="lead-warm" title={'Warm lead: ' + warm}>Warm</span>}
@@ -142,6 +144,7 @@ export function ListPanel() {
   const focus = useApp((s) => s.focus);
   const view = useApp((s) => s.view);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const rowH = hours.compactRows ? ROW_H_COMPACT : ROW_H;
   // Adding a lead by hand is rare next to pasting a list, so its row of boxes stays folded away until asked for.
   const [addOpen, setAddOpen] = useState(false);
 
@@ -212,8 +215,8 @@ export function ListPanel() {
       ro.disconnect();
     };
   }, []);
-  const first = Math.max(0, Math.floor(port.top / ROW_H) - OVERSCAN);
-  const last = Math.min(visible.length, Math.ceil((port.top + port.height) / ROW_H) + OVERSCAN);
+  const first = Math.max(0, Math.floor(port.top / rowH) - OVERSCAN);
+  const last = Math.min(visible.length, Math.ceil((port.top + port.height) / rowH) + OVERSCAN);
   const shown = visible.slice(first, last);
 
   // Keep the current lead's row in view.
@@ -224,11 +227,11 @@ export function ListPanel() {
     if (!focus || !el) return;
     const i = visibleRef.current.findIndex((x) => x.lead.id === focus.id);
     if (i < 0) return;
-    const rowTop = i * ROW_H;
+    const rowTop = i * rowH;
     const room = el.clientHeight - HEAD_H;
     if (rowTop < el.scrollTop) el.scrollTo({ top: rowTop, behavior: 'smooth' });
-    else if (rowTop + ROW_H > el.scrollTop + room) el.scrollTo({ top: rowTop + ROW_H - room, behavior: 'smooth' });
-  }, [focus]);
+    else if (rowTop + rowH > el.scrollTop + room) el.scrollTo({ top: rowTop + rowH - room, behavior: 'smooth' });
+  }, [focus, rowH]);
 
   const countries = useMemo(() => distinct(leads, 'country'), [leads]);
   const industries = useMemo(() => distinct(leads, 'industry'), [leads]);
@@ -318,7 +321,7 @@ export function ListPanel() {
       {addOpen && <AddLeadRow />}
       <div className="tableWrap" ref={wrapRef}>
         {leads.length > 0 && (
-          <table className="leads" style={{ minWidth: COL_WIDTHS.reduce((a, b) => a + b, 0) }}>
+          <table className={'leads' + (hours.compactRows ? ' compact' : '')} style={{ minWidth: COL_WIDTHS.reduce((a, b) => a + b, 0) }}>
             <colgroup>
               {COL_WIDTHS.map((w, i) => (<col key={i} style={{ width: w }} />))}
             </colgroup>
@@ -338,7 +341,7 @@ export function ListPanel() {
               </tr>
             </thead>
             <tbody data-testid="lead-body">
-              {first > 0 && <tr className="spacer" style={{ height: first * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
+              {first > 0 && <tr className="spacer" style={{ height: first * rowH }}><td colSpan={COL_WIDTHS.length} /></tr>}
               {shown.map(({ lead, index }) => (
                 <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)}
                   clock={hours.callingHours && parseOffset(lead) != null ? leadTime(lead) : ''}
@@ -348,7 +351,7 @@ export function ListPanel() {
                   closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead, hours)}
                 />
               ))}
-              {last < visible.length && <tr className="spacer" style={{ height: (visible.length - last) * ROW_H }}><td colSpan={COL_WIDTHS.length} /></tr>}
+              {last < visible.length && <tr className="spacer" style={{ height: (visible.length - last) * rowH }}><td colSpan={COL_WIDTHS.length} /></tr>}
             </tbody>
           </table>
         )}

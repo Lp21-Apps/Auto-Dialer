@@ -549,3 +549,17 @@ table.mini tr.best td{font-weight:600}
 /* On a laptop-wide window the app name gives its place to the buttons, so the top bar stays one row whatever the
    font. The name is still in the window title. */
 @media (max-width:1500px){.brand .name{display:none}}
+
+/* ---------- 1.14: lower list rows ---------- */
+table.leads.compact tbody tr{height:34px}
+table.leads.compact td{padding:2px 8px}
+table.leads.compact td .c{-webkit-line-clamp:1}
+table.leads.compact td.mob{white-space:nowrap;text-overflow:ellipsis}
+table.leads.compact td.mob .warn{display:none}
+table.leads.compact td.tz .clock{display:inline;margin-left:5px}
+table.leads.compact td.tz .c{display:inline}
+table.leads.compact td.st{white-space:nowrap}
+table.leads.compact td.st .pill{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+table.leads.compact td.st .pill.warm{margin:0 0 0 3px;max-width:none}
+table.leads.compact td.st:has(.warm) .pill:first-child{max-width:calc(100% - 46px)}
+table.leads.compact td.act button{padding:2px 7px}
