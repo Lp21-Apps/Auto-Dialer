@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched } from './harness';
 
 const DAY = 24 * 60 * 60 * 1000;
+const VERSION = JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8')).version as string;
 
 const TEAM = [
   'Industry\tCountry\tCompany\tJob Title\tName\tMobile\tEmail\tNotes',
@@ -112,7 +113,7 @@ test('simple view, settings search, text size, high contrast and the problem rep
     await expect(page.getByTestId('set-textsize')).toBeInViewport();
     await expect(page.getByTestId('conn-sheet')).toHaveText('Not connected.');
     await expect(page.getByTestId('conn-claude')).toHaveText('Not connected.');
-    await expect(page.getByTestId('update-state')).toContainText('You have version 1.10.0');
+    await expect(page.getByTestId('update-state')).toContainText(`You have version ${VERSION}`);
 
     // Bigger text and stronger colours.
     await page.getByTestId('set-textsize').selectOption('125');
@@ -136,7 +137,7 @@ test('simple view, settings search, text size, high contrast and the problem rep
     await page.getByTestId('help-report').click();
     await expect(toastText(page)).toContainText('Report saved');
     const text = readFileSync(file, 'utf8');
-    expect(text).toContain('Version: 1.10.0');
+    expect(text).toContain(`Version: ${VERSION}`);
     expect(text).toContain('Lists: 1, leads: 3, calls logged: 0');
     expect(text).toContain('text size: 125%, high contrast: true');
     expect(text).toContain('Boom for [number]');
@@ -377,6 +378,57 @@ test('dictate, tidy the notes with Claude, and an email drafted from the notes',
   } finally {
     await a.close();
     await claude.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('an older version says so: in the header, in a bar at the top and in Settings', async () => {
+  const a = await launch();
+  const { page } = a;
+  const errors = errorsOf(a);
+  const send = (status: object) => a.app.evaluate(({ BrowserWindow }, st) => BrowserWindow.getAllWindows()[0].webContents.send('updateStatus', st), status);
+  try {
+    await page.getByTestId('tour-skip').click();
+    // Up to date: just the version number next to the name.
+    await expect(page.getByTestId('app-version')).toHaveText(`Version ${VERSION}`);
+    // One click on it checks for a newer version (here, outside the installed app, it says it cannot).
+    await page.getByTestId('app-version').click();
+    await expect(toastText(page)).toContainText('Updates are only checked in the installed app.');
+    await page.getByTestId('btn-help').click();
+    await expect(page.getByTestId('help-updates')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('old-version')).toHaveCount(0);
+    await expect(page.getByTestId('update-banner')).toHaveCount(0);
+
+    // A newer version was found and downloads by itself.
+    await send({ state: 'available', version: '9.9.9' });
+    await expect(page.getByTestId('old-version')).toHaveText('Older version');
+    await expect(page.getByTestId('update-banner')).toContainText(`You are on an older version (${VERSION}). Version 9.9.9 is downloading`);
+    await expect(toastText(page)).toContainText('You are on an older version.');
+    await send({ state: 'downloading', version: '9.9.9', percent: 40 });
+    await expect(page.getByTestId('update-banner')).toContainText('(40%)');
+    await page.getByTestId('btn-settings').click();
+    await expect(page.getByTestId('update-state')).toContainText('This is an older version. Downloading version 9.9.9 (40%).');
+    await page.keyboard.press('Escape');
+
+    // Downloaded: it installs when the app closes, or now.
+    await send({ state: 'ready', version: '9.9.9' });
+    await expect(page.getByTestId('update-banner')).toContainText('Version 9.9.9 is ready.');
+    await expect(page.getByTestId('update-restart')).toBeVisible();
+    await expect(page.getByTestId('old-version')).toBeVisible();
+
+    // It could not be downloaded: the rep is told, with a button to the installer.
+    await send({ state: 'manual', version: '9.9.9' });
+    await expect(page.getByTestId('update-banner')).toContainText('could not be downloaded by itself');
+    await page.getByTestId('update-download').click();
+    await expect.poll(async () => (await a.dialed()).at(-1)).toBe('https://github.com/Lp21-Apps/Auto-Dialer/releases/latest');
+
+    // Back on the latest version: the marks go away.
+    await send({ state: 'none' });
+    await expect(page.getByTestId('old-version')).toHaveCount(0);
+    await expect(page.getByTestId('update-banner')).toHaveCount(0);
+  } finally {
+    await a.close();
   }
   expect(errors).toEqual([]);
 });

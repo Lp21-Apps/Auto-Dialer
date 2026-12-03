@@ -318,6 +318,7 @@ const leadName = (id: string) => {
 /* ---------- Start-up -------------------------------------------------------------- */
 
 let started = false;
+let announcedUpdate = false;
 export async function init(): Promise<void> {
   if (started) return;
   started = true;
@@ -345,6 +346,10 @@ export async function init(): Promise<void> {
     void window.api.sheetsGetConfig().then((c) => set((s) => ({ sheet: { ...s.sheet, ...c } }))).catch(() => {});
     window.api.onUpdateStatus((update) => {
       set({ update });
+      if (update.state === 'available' && !announcedUpdate) {
+        announcedUpdate = true;
+        toast(`You are on an older version. Version ${update.version} is downloading in the background.`, 7000);
+      }
       if (update.state === 'none') toast('You have the latest version.');
       else if (update.state === 'unsupported') toast('Updates are only checked in the installed app.');
       else if (update.state === 'error') toast('Could not check for updates: ' + update.message, 6000);
@@ -1494,6 +1499,16 @@ export async function restore(): Promise<void> {
 export async function changeDataFolder(): Promise<void> {
   if (!(await confirmLeaveCall('Move data'))) return;
   await fileAction(window.api.changeDataFolder, 'Data moved to'); // the page reloads on success
+}
+
+/** Look for a newer version now. The answer comes back as a message and, when there is one, as the bar at the top. */
+export async function checkUpdates(): Promise<void> {
+  toast('Checking for a newer version...');
+  try {
+    await window.api.checkForUpdates();
+  } catch (e) {
+    toast('Could not check for updates: ' + errText(e), 6000);
+  }
 }
 
 export async function installUpdate(): Promise<void> {
