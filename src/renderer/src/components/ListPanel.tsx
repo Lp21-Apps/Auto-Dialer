@@ -240,7 +240,8 @@ export function ListPanel() {
     onDragEnd: () => setDragCol(null),
   });
   // Adding a lead by hand is rare next to pasting a list, so its row of boxes stays folded away until asked for.
-  const [addOpen, setAddOpen] = useState(false);
+  const addOpen = useApp((s) => s.addLeadOpen);
+  const setAddOpen = (addLeadOpen: boolean) => useApp.setState({ addLeadOpen });
 
   const { leads, state } = engine;
   const list = lists.find((l) => l.id === activeListId);
@@ -418,7 +419,6 @@ export function ListPanel() {
             )}
           </div>
         </Dropdown>
-        <button data-testid="btn-add-lead" className={addOpen ? 'primary' : ''} aria-expanded={addOpen} title="Add one lead by hand" onClick={() => setAddOpen((o) => !o)}>+ Add lead</button>
       </div>
       {(isNarrowed(view) || view.sort || view.warmFirst) && (
         <div className="viewBar" data-testid="view-bar">
@@ -446,7 +446,12 @@ export function ListPanel() {
           <button className="small ghost" data-testid="bulk-clear" onClick={clearSelection}>Clear</button>
         </div>
       )}
-      {addOpen && <AddLeadRow />}
+      {addOpen && (
+        <div className="addWrap">
+          <AddLeadRow />
+          <button className="ghost small" data-testid="add-close" title="Close the boxes for adding a lead" aria-label="Close" onClick={() => setAddOpen(false)}>✕</button>
+        </div>
+      )}
       <div className="tableWrap" ref={wrapRef}>
         {leads.length > 0 && (
           <table className={'leads' + (hours.compactRows ? ' compact' : '')} style={{ minWidth: COL_WIDTHS.reduce((a, b) => a + b, 0) }}>

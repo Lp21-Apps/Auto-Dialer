@@ -21,15 +21,15 @@ interface Step {
 
 export const TOUR: Step[] = [
   { target: '', title: 'Welcome', text: 'The dialer calls your list one lead after another. After each call you tap what happened, and the next number dials by itself. This tour shows where everything is. It takes about a minute.' },
-  { target: 'btn-paste', title: '1. Bring in your leads', text: 'Copy the rows from your sheet and press Paste list, or use Import for an Excel or CSV file. The dialer cleans the phone numbers for you.' },
+  { target: 'btn-add', title: '1. Bring in your leads', text: 'Press Add leads. Copy the rows from your sheet and choose Paste a list, or choose Import a file for an Excel or CSV file. The dialer cleans the phone numbers for you.' },
   { target: 'btn-start', title: '2. Start calling', text: 'Start sends the first number to Linkus, which dials it. Pause stops the auto-dial at any moment.' },
   { target: 'status-buttons', title: '3. Tap the result', text: 'When the call is over, tap what happened, or press its number key. The result is saved and the next lead is called.' },
   { target: 'notes', title: '4. Notes', text: 'Type here during the call. The note is saved with the result you tap. The small buttons under the box add a phrase with one tap.' },
   { target: 'search', title: '5. Your list', text: 'Search the list here, and filter it by status next to it. Click a column header to sort: the dialer calls in the order you see.' },
   { target: 'btn-agenda', title: '6. Agenda', text: 'Callbacks, follow-ups and meetings that are due, from all your lists. A number here means something is waiting for you.' },
   { target: 'btn-pitch', title: '7. Pitch', text: 'Your pitch script and your answers to objections, next to the list while you call.' },
-  { target: 'btn-mode', title: '8. Simple or full view', text: 'Simple view hides the extra tools until you want them. Full view shows everything. Nothing is turned off either way.' },
-  { target: 'btn-help', title: 'That is it', text: 'Help explains every button and has this tour again. Press Done and paste your first list.' },
+  { target: 'btn-help-menu', title: '8. Simple or full view', text: 'Under Help: Simple view hides the extra tools until you want them. Full view shows everything. Nothing is turned off either way.' },
+  { target: 'btn-help-menu', title: 'That is it', text: 'Help explains every button and has this tour again. Press Done and paste your first list.' },
 ];
 
 export function TourBanner() {

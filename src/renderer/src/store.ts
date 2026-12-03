@@ -104,6 +104,8 @@ interface AppState {
   pitchTab: 'pitch' | 'objections' | 'voicemail';
   /** A way back after a bulk action (reset, remove all, delete list). */
   bulkUndo: { text: string; restore: () => Promise<void> } | null;
+  /** The row of boxes for adding one lead by hand is open. */
+  addLeadOpen: boolean;
   /** The leads ticked in the list, for doing one thing to all of them. */
   selected: string[];
   /** The rep's pitch scripts. Null until loaded. */
@@ -149,6 +151,7 @@ export const useApp = create<AppState>(() => ({
   briefs: {},
   bulkUndo: null,
   selected: [],
+  addLeadOpen: false,
   pitch: null,
   claude: { hasKey: false, model: DEFAULT_TAILOR_MODEL },
   tailored: {},
@@ -1512,7 +1515,7 @@ async function flushSheetSend(): Promise<void> {
     sendFailed = false;
   } catch (e) {
     for (const id of ids) pendingSend.add(id); // keep them for the next result or the next manual send
-    if (!sendFailed) toast('Could not send to Google Sheets: ' + errText(e) + ' Results are safe in the dialer: use Sheet > Send results later.', 9000);
+    if (!sendFailed) toast('Could not send to Google Sheets: ' + errText(e) + ' Results are safe in the dialer: use Export > Send results to Google Sheets later.', 9000);
     sendFailed = true;
   }
 }

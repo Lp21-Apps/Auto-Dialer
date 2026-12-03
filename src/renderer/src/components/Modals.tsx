@@ -1592,7 +1592,7 @@ function HelpModal() {
           <li><b>Pitch</b> (button at the top, or key T) opens a panel with your pitch script next to the list. Write it there or load it from a Word or text file. You can keep several pitches and switch between them. Write {'{first name}'} or {'{company}'} in the script and the app fills in the lead you are calling.</li>
           <li><b>Export &gt; CRM sheet layout</b> gives the list in the same columns as the team's Google Sheet, with Status / comment, Next Call and the dates of the last five calls in Call 1 to Call 5. &quot;Copy&quot; puts it on the clipboard to paste straight into the sheet.</li>
           <li><b>Sort and narrow the list:</b> click a column header (Timezone, Industry, Country, Company, Job Title, Name, Status, Calls) to sort, and pick a country or industry above the list to work on that group only. The dialer calls the leads you see, in the order you see them. Callbacks and follow-ups that are due are still called first.</li>
-          <li><b>Google Sheets</b> (Sheet button): connect the dialer to your Google Sheet once, then get leads from it and send results back into the same rows. It can also send each result by itself as you tap it.</li>
+          <li><b>Google Sheets</b> (under Add leads and Export): connect the dialer to your Google Sheet once, then get leads from it and send results back into the same rows. It can also send each result by itself as you tap it.</li>
           <li><b>Tailored pitch:</b> in the Pitch panel, Claude can rewrite your pitch for the lead you are calling. Without an API key use Copy prompt and Paste result with a Claude chat. With an API key (Claude setup) press Tailor with Claude, or let it happen by itself for every lead.</li>
           <li><b>History and colleagues:</b> the call card shows every earlier call to this lead with its result and note, and the other people at the same company in your list with their results.</li>
           <li><b>Snooze</b> (key Z) puts a lead aside until a day you pick, without logging a call. It comes back as Queued by itself.</li>
@@ -1617,6 +1617,7 @@ function HelpModal() {
           <li><b>One document for everything:</b> Write with Claude takes a document for objection answers and voicemails too, and "Write everything in one go" writes the pitch, the answers and the voicemails together.</li>
           <li><b>Remembered columns:</b> match the columns of a sheet once, and the next sheet with the same headers is matched the same way.</li>
           <li><b>All keys:</b> press <kbd>?</kbd> for the shortcut card.</li>
+          <li><b>The top bar:</b> Add leads holds Paste a list, Import a file, Google Sheets and Add one by hand. Export holds the file exports and Send results to Google Sheets. Help holds this page, the shortcuts, the tour and Simple view.</li>
           <li><b>Why people say no:</b> Not Interested asks for the reason in one click (keys 1 to 5, Enter for none). My results counts them. Settings switches the question off.</li>
           <li><b>Plan my day</b> (next to My results): which countries to call when today, in your time, with the hour each picks up best.</li>
           <li><b>When people pick up:</b> a chart in My results, countries down and hours across.</li>

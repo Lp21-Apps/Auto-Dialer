@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { groupAgenda } from '../../../shared/daily';
 import {
   agendaNow, clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, checkUpdates, newList, openModal,
-  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, switchList, testDial, togglePitch, toggleSimple, undoBulk, useApp,
+  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, startTour, switchList, testDial, togglePitch, toggleSimple, undoBulk, useApp,
 } from '../store';
 
 /** A button that opens a small menu. Closes on any click or Escape. */
@@ -105,15 +105,14 @@ export function Header() {
           Agenda{dueToday ? <span className="badge" data-testid="agenda-badge">{dueToday}</span> : null}
         </button>
         <button data-testid="btn-find" title="Find a person in any list. Key: F" onClick={() => openModal({ type: 'search' })}>Find</button>
-        <button data-testid="btn-paste" onClick={() => openModal({ type: 'import' })}>Paste list</button>
-        <button data-testid="btn-import" onClick={() => void importFile()}>Import</button>
-        <Dropdown label={sheetBusy ? 'Sheet…' : 'Sheet'} testId="btn-sheet" adv>
-          <button role="menuitem" data-testid="sheet-pull" disabled={sheetBusy} onClick={() => void sheetPull()}>Get leads from Google Sheets</button>
-          <button role="menuitem" data-testid="sheet-push" disabled={sheetBusy} onClick={() => void sheetPush()}>Send results to Google Sheets</button>
+        <Dropdown label="Add leads" testId="btn-add">
+          <button role="menuitem" data-testid="btn-paste" title="Copy the rows in Excel or Google Sheets, then paste them here" onClick={() => openModal({ type: 'import' })}>Paste a list<span className="hint">copied from Excel or Google Sheets</span></button>
+          <button role="menuitem" data-testid="btn-import" onClick={() => void importFile()}>Import a file<span className="hint">Excel (.xlsx) or CSV</span></button>
+          <button role="menuitem" className="adv" data-testid="sheet-pull" disabled={sheetBusy} onClick={() => void sheetPull()}>Get leads from Google Sheets<span className="hint">{sheetBusy ? 'working…' : 'from the sheet you connected'}</span></button>
           <hr />
-          <button role="menuitem" data-testid="sheet-setup" onClick={() => openModal({ type: 'sheets' })}>Set up the connection…</button>
+          <button role="menuitem" data-testid="btn-add-lead" onClick={() => useApp.setState({ addLeadOpen: true })}>Add one by hand</button>
         </Dropdown>
-        <Dropdown label="Export" testId="btn-export">
+        <Dropdown label={sheetBusy ? 'Export…' : 'Export'} testId="btn-export">
           <button role="menuitem" data-testid="export-xlsx" onClick={() => void exportList('xlsx')}>Excel (.xlsx)</button>
           <button role="menuitem" data-testid="export-csv" onClick={() => void exportList('csv')}>CSV</button>
           <hr />
@@ -122,19 +121,28 @@ export function Header() {
           <hr />
           <button role="menuitem" onClick={() => void exportList('log-xlsx')}>Call log, one row per call (.xlsx)</button>
           <button role="menuitem" onClick={() => void exportList('log-csv')}>Call log, one row per call (CSV)</button>
+          <hr className="adv" />
+          <button role="menuitem" className="adv" data-testid="sheet-push" disabled={sheetBusy} onClick={() => void sheetPush()}>Send results to Google Sheets</button>
+          <button role="menuitem" className="adv" data-testid="sheet-setup" onClick={() => openModal({ type: 'sheets' })}>Set up Google Sheets…</button>
         </Dropdown>
         <button data-testid="btn-pitch" className={pitchOpen ? 'primary' : ''} title="Show or hide your pitch script. Key: T" onClick={togglePitch}>Pitch</button>
-        <button
-          data-testid="btn-mode"
-          className="ghost"
-          aria-pressed={simple}
-          title={simple ? 'Simple view is on: the extra tools are hidden. Click to show everything.' : 'Hide the extra tools and keep only the basics.'}
-          onClick={toggleSimple}
-        >
-          {simple ? 'Full view' : 'Simple view'}
-        </button>
         <button data-testid="btn-settings" onClick={() => openModal({ type: 'settings' })}>Settings</button>
-        <button data-testid="btn-help" onClick={() => openModal({ type: 'help' })}>Help</button>
+        <Dropdown label="Help" testId="btn-help-menu">
+          <button role="menuitem" data-testid="btn-help" onClick={() => openModal({ type: 'help' })}>How everything works</button>
+          <button role="menuitem" data-testid="help-keys" onClick={() => openModal({ type: 'keys' })}>Keyboard shortcuts<span className="hint">key: ?</span></button>
+          <button role="menuitem" data-testid="menu-tour" onClick={startTour}>Show the short tour again</button>
+          <hr />
+          <button
+            role="menuitem"
+            data-testid="btn-mode"
+            aria-pressed={simple}
+            title={simple ? 'Simple view is on: the extra tools are hidden. Click to show everything.' : 'Hide the extra tools and keep only the basics.'}
+            onClick={toggleSimple}
+          >
+            {simple ? 'Full view' : 'Simple view'}
+            <span className="hint">{simple ? 'show every tool again' : 'hide the extra tools'}</span>
+          </button>
+        </Dropdown>
       </div>
     </header>
   );

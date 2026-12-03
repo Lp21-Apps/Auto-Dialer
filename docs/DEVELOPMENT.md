@@ -205,6 +205,9 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
   screen. Headers are HTML5-draggable, the `colGrip` span resizes.
 - Coach: `coachSystem/User`, `cleanCoach` in `assist.ts`; the main process builds the request from the database
   (`results`, `notesSince`, notes passed through `scrub`). The brief has a fourth line, "Next step:".
+- Top bar: `btn-add` (Paste, Import, Sheets pull, add by hand), `btn-export` (exports, Sheets push and setup) and
+  `btn-help-menu` (help, shortcuts, tour, Simple view) are `Dropdown` menus. The old test ids live on the menu items,
+  so a test opens the menu first. `addLeadOpen` is in the store.
 - `settings.backupFolder`: `copyToBackupFolder` runs after each automatic backup; `pickBackupFolder` writes a first
   copy at once to prove the folder works.
 

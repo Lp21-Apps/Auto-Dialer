@@ -194,6 +194,9 @@ The last three can be switched off in Settings.
 
 ## Why people say no, a day plan, and working on many leads at once (1.17)
 
+- **A shorter top bar.** Seven buttons, down from ten. **Add leads** holds Paste a list, Import a file, Get leads
+  from Google Sheets and Add one by hand. **Export** holds the file exports, Send results to Google Sheets and the
+  Sheets setup. **Help** holds How everything works, Keyboard shortcuts, the tour, and the Simple view switch.
 - **Reason for Not Interested.** After Not Interested the app asks why, in one click: no budget, has a supplier,
   bad timing, not the right person, no need (keys 1 to 5, Enter for no reason, Esc to go back to the call). The
   reason is saved with the call and in the notes, and My results shows **Why people say no**. Settings > Calling

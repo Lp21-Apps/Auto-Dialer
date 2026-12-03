@@ -96,6 +96,7 @@ export const NUMBERS = {
 };
 
 export async function pasteList(page: Page, text = PASTE): Promise<void> {
+  await page.getByTestId('btn-add').click();
   await page.getByTestId('btn-paste').click();
   await page.getByTestId('paste-text').fill(text);
   await page.getByTestId('import-go').click();

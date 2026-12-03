@@ -60,6 +60,7 @@ test('first-run tour: offered once, walks through the screen, and stays in Help'
     a = await launch(profile);
     page = a.page;
     await expect(page.getByTestId('tour-banner')).toHaveCount(0);
+    await page.getByTestId('btn-help-menu').click();
     await page.getByTestId('btn-help').click();
     await page.getByTestId('help-tour').click();
     await expect(page.getByTestId('help-modal')).toHaveCount(0);
@@ -83,19 +84,32 @@ test('simple view, settings search, text size, high contrast and the problem rep
     await pasteList(page, TEAM);
 
     // Simple view hides the extra tools; full view brings them back.
-    await expect(page.getByTestId('btn-sheet')).toBeVisible();
+    await page.getByTestId('btn-add').click();
+    await expect(page.getByTestId('sheet-pull')).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.getByTestId('btn-snooze')).toBeVisible();
+    await page.getByTestId('btn-help-menu').click();
     await page.getByTestId('btn-mode').click();
-    await expect(page.getByTestId('btn-mode')).toHaveText('Full view');
-    for (const id of ['btn-sheet', 'btn-snooze', 'filter-tag', 'btn-tidy']) await expect(page.getByTestId(id)).toBeHidden();
-    for (const id of ['btn-paste', 'btn-start', 'notes', 'search', 'filter', 'btn-agenda', 'btn-dictate', 'btn-results']) await expect(page.getByTestId(id)).toBeVisible();
+    await expect(page.getByTestId('btn-mode')).toHaveText(/^Full view/);
+    for (const id of ['btn-snooze', 'filter-tag', 'btn-tidy']) await expect(page.getByTestId(id)).toBeHidden();
+    // The menus keep the basics and lose the extras.
+    await page.getByTestId('btn-add').click();
+    await expect(page.getByTestId('btn-paste')).toBeVisible();
+    await expect(page.getByTestId('sheet-pull')).toBeHidden();
+    await page.keyboard.press('Escape');
+    for (const id of ['btn-add', 'btn-export', 'btn-start', 'notes', 'search', 'filter', 'btn-agenda', 'btn-dictate', 'btn-results']) await expect(page.getByTestId(id)).toBeVisible();
     await page.getByTestId('list-options').click();
     await expect(page.getByTestId('open-dnc')).toBeHidden();
     await expect(page.getByTestId('open-stale')).toBeVisible();
     await page.keyboard.press('Escape');
+    await page.getByTestId('btn-help-menu').click();
     await page.getByTestId('btn-mode').click();
-    await expect(page.getByTestId('btn-mode')).toHaveText('Simple view');
-    await expect(page.getByTestId('btn-sheet')).toBeVisible();
+    await expect(page.getByTestId('btn-mode')).toHaveText(/^Simple view/);
+    await page.getByTestId('btn-export').click();
+    await expect(page.getByTestId('sheet-push')).toBeVisible();
+    await page.keyboard.press('Escape');
+    // The top bar is short: seven buttons.
+    await expect(page.locator('header.top .actions > button, header.top .actions > .dropdown')).toHaveCount(7);
 
     // Settings: find a setting by typing, jump to a section.
     await page.getByTestId('btn-settings').click();
@@ -133,6 +147,7 @@ test('simple view, settings search, text size, high contrast and the problem rep
     const file = join(profile, 'report.txt');
     await a.saveTo(file);
     await page.evaluate(() => setTimeout(() => { throw new Error('Boom for +359 88 412 7730'); }, 0));
+    await page.getByTestId('btn-help-menu').click();
     await page.getByTestId('btn-help').click();
     await page.getByTestId('help-report').click();
     await expect(toastText(page)).toContainText('Report saved');
@@ -411,6 +426,7 @@ test('an older version says so: in the header, in a bar at the top and in Settin
     // One click on it checks for a newer version (here, outside the installed app, it says it cannot).
     await page.getByTestId('app-version').click();
     await expect(toastText(page)).toContainText('Updates are only checked in the installed app.');
+    await page.getByTestId('btn-help-menu').click();
     await page.getByTestId('btn-help').click();
     await expect(page.getByTestId('help-updates')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -759,9 +775,10 @@ test('everything fits on one screen: the window does not scroll and the result b
 
     // Adding a lead by hand: the boxes open on request and close again.
     await expect(page.getByTestId('add-form')).toHaveCount(0);
+    await page.getByTestId('btn-add').click();
     await page.getByTestId('btn-add-lead').click();
     await expect(page.getByTestId('add-form').getByPlaceholder('Name')).toBeFocused();
-    await page.getByTestId('btn-add-lead').click();
+    await page.getByTestId('add-close').click();
     await expect(page.getByTestId('add-form')).toHaveCount(0);
   } finally {
     await a.close();
@@ -1017,6 +1034,7 @@ test('stars, hidden columns, the shortcut card and remembered import columns', a
 
     // Import: a sheet with its own headers is matched by hand once, and by itself the next time.
     const sheet = (rowsText: string[]) => ['Contact\tReach\tOffice\tRemarks', ...rowsText].join('\n');
+    await page.getByTestId('btn-add').click();
     await page.getByTestId('btn-paste').click();
     await page.getByTestId('paste-text').fill(sheet(['Petar Petrov\t0884127741\tAlpha Ltd\tfirst']));
     await expect(page.getByTestId('import-remembered')).toHaveCount(0);
@@ -1028,6 +1046,7 @@ test('stars, hidden columns, the shortcut card and remembered import columns', a
     await page.getByTestId('import-go').click();
     await expect(page.getByTestId('import-modal')).toHaveCount(0);
     await expect(rows(page).filter({ hasText: 'Petar Petrov' }).getByTestId('lead-company')).toHaveText('Alpha Ltd');
+    await page.getByTestId('btn-add').click();
     await page.getByTestId('btn-paste').click();
     await page.getByTestId('paste-text').fill(sheet(['Georgi Georgiev\t0884127742\tBeta Ltd\tsecond']));
     await expect(page.getByTestId('import-remembered')).toBeVisible();

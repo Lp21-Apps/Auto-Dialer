@@ -361,6 +361,7 @@ test('the import check shows problems before anything is added', async () => {
   await pasteList(page, 'Name\tCountry\tMobile\nMaria Koleva\tBulgaria\t0884127732\nGone Away\tBulgaria\t0884127740');
   await rows(page).filter({ hasText: 'Gone Away' }).getByTestId('row-call').click();
   await key(page, '6'); // Wrong Number: on the do-not-call list
+  await page.getByTestId('btn-add').click();
   await page.getByTestId('btn-paste').click();
   await page.getByTestId('paste-text').fill([
     'Name\tCountry\tMobile',
