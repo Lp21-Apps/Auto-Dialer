@@ -396,7 +396,7 @@ test('an older version says so: in the header, in a bar at the top and in Settin
   try {
     await page.getByTestId('tour-skip').click();
     // Up to date: just the version number next to the name.
-    await expect(page.getByTestId('app-version')).toHaveText(`Version ${VERSION}`);
+    await expect(page.getByTestId('app-version')).toHaveText(`v${VERSION}`);
     // One click on it checks for a newer version (here, outside the installed app, it says it cannot).
     await page.getByTestId('app-version').click();
     await expect(toastText(page)).toContainText('Updates are only checked in the installed app.');
@@ -706,6 +706,52 @@ test('Claude writes and improves the pitch, briefs before a call, and My results
     await expect(page.getByTestId('improve-hint')).toContainText('31 calls');
     await page.getByTestId('improve-hint-later').click();
     await expect(page.getByTestId('improve-hint')).toHaveCount(0);
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('everything fits on one screen: the window does not scroll and the result buttons stay in view', async () => {
+  const a = await launch();
+  const { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1366, 690));
+    await page.getByTestId('tour-skip').click();
+    const many = ['Industry\tCountry\tCompany\tJob Title\tName\tMobile\tEmail\tNotes']
+      .concat(Array.from({ length: 40 }, (_, i) => `Logistics\tBulgaria\tFirm ${i}\tCEO\tLead ${i}\t08841277${String(i).padStart(2, '0')}\tlead${i}@example.com\tA long note about this lead`))
+      .join('\n');
+    await pasteList(page, many);
+    await page.getByTestId('btn-settings').click();
+    await page.getByTestId('set-test').check();
+    await page.getByTestId('settings-save').click();
+    await page.getByTestId('setup-dismiss').click();
+    await key(page, 'p');
+    await expect(page.getByTestId('current-name')).toHaveText('Lead 0');
+
+    // The window itself has nothing to scroll: the columns scroll on their own.
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+    // The top bar is one row, and the lead, the notes box, the result buttons and the controls are all on screen.
+    expect(await page.locator('header.top').evaluate((el) => (el as HTMLElement).offsetHeight)).toBeLessThan(60);
+    for (const id of ['current-name', 'current-number', 'notes', 'status-na', 'status-mb', 'btn-start', 'btn-undo']) {
+      await expect(page.getByTestId(id)).toBeInViewport({ ratio: 0.99 });
+    }
+    // Scrolling the call column to its end shows the numbers, and the notes box and the result buttons are still there.
+    await page.getByTestId('stats').scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('btn-results')).toBeInViewport();
+    await expect(page.getByTestId('notes')).toBeInViewport({ ratio: 0.99 });
+    await expect(page.getByTestId('status-na')).toBeInViewport({ ratio: 0.99 });
+    // The list fills the height: its last row on screen is close to the bottom of the window.
+    const wrap = await page.locator('.tableWrap').boundingBox();
+    expect(wrap!.y + wrap!.height).toBeGreaterThan(690 - 40);
+
+    // Adding a lead by hand: the boxes open on request and close again.
+    await expect(page.getByTestId('add-form')).toHaveCount(0);
+    await page.getByTestId('btn-add-lead').click();
+    await expect(page.getByTestId('add-form').getByPlaceholder('Name')).toBeFocused();
+    await page.getByTestId('btn-add-lead').click();
+    await expect(page.getByTestId('add-form')).toHaveCount(0);
   } finally {
     await a.close();
   }

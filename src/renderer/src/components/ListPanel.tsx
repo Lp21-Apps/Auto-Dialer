@@ -99,6 +99,7 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, aut
 
 function AddLeadRow() {
   const firstRef = useRef<HTMLInputElement>(null);
+  useEffect(() => firstRef.current?.focus(), []);
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -110,12 +111,12 @@ function AddLeadRow() {
   };
   return (
     <form className="addRow" data-testid="add-form" autoComplete="off" onSubmit={(e) => void onSubmit(e)}>
-      <input name="timezone" ref={firstRef} placeholder="Timezone" aria-label="Timezone vs Skopje" />
+      <input name="timezone" placeholder="Timezone" aria-label="Timezone vs Skopje" />
       <input name="industry" placeholder="Industry" aria-label="Industry" />
       <input name="country" placeholder="Country" list="countryList" aria-label="Country" />
       <input name="company" placeholder="Company" aria-label="Company" />
       <input name="title" placeholder="Job title" aria-label="Job title" />
-      <input name="name" placeholder="Name" aria-label="Name" />
+      <input name="name" ref={firstRef} placeholder="Name" aria-label="Name" />
       <input name="mobile" placeholder="Mobile" aria-label="Mobile" />
       <input name="work" placeholder="Work number" aria-label="Work number" />
       <input name="email" placeholder="Email" aria-label="Email" />
@@ -141,6 +142,8 @@ export function ListPanel() {
   const focus = useApp((s) => s.focus);
   const view = useApp((s) => s.view);
   const wrapRef = useRef<HTMLDivElement>(null);
+  // Adding a lead by hand is rare next to pasting a list, so its row of boxes stays folded away until asked for.
+  const [addOpen, setAddOpen] = useState(false);
 
   const { leads, state } = engine;
   const list = lists.find((l) => l.id === activeListId);
@@ -295,11 +298,12 @@ export function ListPanel() {
             <input type="checkbox" data-testid="warm-first" checked={view.warmFirst} onChange={(e) => setView({ warmFirst: e.target.checked })} /> Warm first ({warm.size})
           </label>
         )}
-        <select data-testid="filter" title="Filter by status" value={f} onChange={(e) => useApp.setState({ filter: e.target.value })}>
+        <select data-testid="filter" className={f !== 'all' ? 'on' : ''} title="Filter by status" value={f} onChange={(e) => useApp.setState({ filter: e.target.value })}>
           {filterOptions.map(([v, label]) => (
             <option key={v} value={v}>{label}</option>
           ))}
         </select>
+        <button data-testid="btn-add-lead" className={addOpen ? 'primary' : ''} aria-expanded={addOpen} title="Add one lead by hand" onClick={() => setAddOpen((o) => !o)}>+ Add lead</button>
       </div>
       {(isNarrowed(view) || view.sort || view.warmFirst) && (
         <div className="viewBar" data-testid="view-bar">
@@ -311,7 +315,7 @@ export function ListPanel() {
           <button className="ghost" data-testid="view-reset" onClick={() => setView({ sort: null, country: '', industry: '', tag: '', warmFirst: false })}>Back to the full list</button>
         </div>
       )}
-      <AddLeadRow />
+      {addOpen && <AddLeadRow />}
       <div className="tableWrap" ref={wrapRef}>
         {leads.length > 0 && (
           <table className="leads" style={{ minWidth: COL_WIDTHS.reduce((a, b) => a + b, 0) }}>
@@ -351,10 +355,11 @@ export function ListPanel() {
         {!leads.length && (
           <div className="empty" data-testid="empty-state">
             <div className="big">This list is empty</div>
-            <div>Copy rows from Excel or Google Sheets (with or without a header row) and paste them in, import a file, or add a lead above.</div>
+            <div>Copy rows from Excel or Google Sheets (with or without a header row) and paste them in, import a file, or add a lead by hand.</div>
             <div className="row">
               <button className="primary" onClick={() => openModal({ type: 'import' })}>Paste list</button>
               <button onClick={() => void importFile()}>Import file</button>
+              <button onClick={() => setAddOpen(true)}>Add one by hand</button>
               <button data-testid="btn-sample" onClick={loadSample}>Try with sample leads</button>
             </div>
           </div>

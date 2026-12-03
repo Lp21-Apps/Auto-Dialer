@@ -63,20 +63,20 @@ export function Header() {
     <header className="top" ref={top}>
       <div className="brand">
         <span className="dot" />
-        Auto-Next Dialer
+        <span className="name">Auto-Next Dialer</span>
         <button
           className="ver"
           data-testid="app-version"
           title={newer ? `You are on version ${version}. Version ${newer} is newer. Click to check again.` : `Version ${version}. Click to check for a newer one.`}
           onClick={() => void checkUpdates()}
         >
-          Version {version}
+          v{version}
         </button>
         {newer && <span className="tag old" data-testid="old-version">Older version</span>}
         {testMode && <span className="tag" data-testid="test-mode-badge">Test mode</span>}
       </div>
       <div className="campaign">
-        <label htmlFor="listSel" className="muted small">List</label>
+        <label htmlFor="listSel" className="sr">List</label>
         <select id="listSel" data-testid="list-select" title="Switch call list" value={activeListId} onChange={(e) => void switchList(e.target.value)}>
           {lists.map((l) => (
             <option key={l.id} value={l.id}>{l.name} ({l.leadCount})</option>

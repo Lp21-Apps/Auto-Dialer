@@ -163,3 +163,13 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - **Claude**: `writePitch`, `improvePitch` and `briefLead` in `src/main/claude.ts`, prompts in `src/shared/assist.ts`.
   The numbers and notes for an improvement are read from the database in the main process, not taken from the page.
 - **Keeps improving**: `PitchScript.reviewedCalls` and `IMPROVE_EVERY_CALLS` decide when the Pitch panel offers it.
+
+## One-screen layout (1.13.0)
+
+- From 901px wide the window is an app shell: `#root` is a flex column, `body` does not scroll, and `.grid` takes the
+  height left under the header and banners. `.callPanel`, `.tableWrap` and `.pitch` scroll on their own. Below 901px
+  the old single-column page scroll is kept.
+- In the call column `.callScroll` (lead, numbers) scrolls and `.actBar` (notes box, result buttons, call controls) sits
+  under it and never moves. Below 901px `.callScroll` is `display: contents` and `order` puts the numbers last.
+- The add-lead form is folded behind `btn-add-lead` (local state in `ListPanel`).
+- CSS only for the toasts: `.toast:nth-last-child(n+3)` hides all but the two newest. Their text is still in the DOM.

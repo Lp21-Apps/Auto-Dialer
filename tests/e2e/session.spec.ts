@@ -235,6 +235,7 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   await expect(page.getByTestId('status-buttons').locator('button')).toHaveCount(7);
 
   // Add lead row: Enter submits, the default country fills in the code.
+  await page.getByTestId('btn-add-lead').click();
   const form = page.getByTestId('add-form');
   await form.getByPlaceholder('Name').fill('Late Lead');
   await form.getByPlaceholder('Mobile').fill('071 222 333');

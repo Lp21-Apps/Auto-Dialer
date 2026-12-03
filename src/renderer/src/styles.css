@@ -457,3 +457,95 @@ td.st .pill.warm{margin:2px 0 0;display:inline-block}
 .fStep b{text-align:right}
 @media (max-width:700px){.fStep{grid-template-columns:70px 1fr 36px}.fRate{display:none}}
 table.mini tr.best td{font-weight:600}
+
+/* ---------- 1.13: everything on one screen ---------- */
+/* The window no longer scrolls as a whole. The top bar stays, and the call column, the list and the pitch each fill the
+   height that is left and scroll on their own, so the lead being called and the result buttons never slide out of view. */
+.top{gap:10px;padding:8px 14px}
+.top button{padding:6px 10px}
+.actions{gap:4px}
+.campaign select{max-width:200px}
+.brand{margin-right:2px;white-space:nowrap}
+.banner{align-items:center;padding:8px 12px;margin:10px 14px 0}
+@media (min-width:901px){
+  html,body,#root{height:100%}
+  body{overflow:hidden}
+  #root{display:flex;flex-direction:column}
+  .top{position:static;flex:none}
+  .banner{flex:none}
+  .grid{flex:1;min-height:0;align-items:stretch;padding:12px 14px;gap:14px;overflow:hidden}
+  .callPanel{position:static;min-height:0;overflow:hidden;gap:10px}
+  .callPanel .callScroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:0 4px 2px 0}
+  .listPanel{min-height:0}
+  .tableWrap{flex:1;min-height:0;max-height:none}
+  .pitch{position:static;height:auto;min-height:0}
+  /* The result buttons and the call controls stay at the bottom of the call column, whatever is above them. */
+  .actBar{flex:none}
+}
+/* On a narrow window the page scrolls as one, in the old order: lead, notes, result buttons, controls, numbers. */
+.callScroll{display:contents}
+.callPanel .stats{order:3}
+.callPanel .actBar{order:2}
+.actBar{display:flex;flex-direction:column;gap:8px}
+.sbtn{padding:8px 6px;gap:3px;font-size:14px;line-height:1.2}
+.sbtn.mb{padding:8px 6px}
+.statusBtns{gap:6px}
+.statusBtns.two .sbtn.extra{padding:8px 6px;font-size:14px}
+.controls{gap:5px}
+.controls button{padding:8px 10px;flex:1 1 auto}
+.controls .primary{flex:2 1 110px;padding:8px 10px}
+.current{padding:14px}
+.notesCard{padding:10px 12px}
+.notesHead{flex-wrap:wrap;gap:6px;justify-content:flex-start}
+.notesHead .spacer{flex:1}
+.notesCard textarea{min-height:58px}
+.quickNotes{margin-top:6px;gap:5px}
+.stats{padding:12px}
+/* List header: one tidy row, and the boxes for adding a lead by hand only when asked for. */
+.listHead{padding:8px 12px;gap:6px}
+.listHead input[type=search]{flex:1 1 150px;max-width:240px;width:auto}
+.listHead select{max-width:150px}
+.addRow{grid-template-columns:repeat(9,minmax(0,1fr)) auto;padding:8px 12px}
+@container (max-width:980px){.addRow{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@container (max-width:560px){.addRow{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Only the two newest messages show, so a run of quick taps does not pile up over the list. */
+.toast:nth-last-child(n+3){display:none}
+/* Result buttons: the key sits next to the name, so each row is lower and the notes box stays in view above them. */
+.sbtn{flex-direction:row;flex-wrap:wrap;justify-content:center;align-items:center;gap:2px 6px;padding:10px 4px}
+.statusBtns.two .sbtn.extra{padding:10px 4px}
+.sbtn.mb{padding:9px 6px}
+.current{padding:12px 14px}
+.current .state{margin-bottom:6px}
+.current .sub{margin-bottom:6px}
+.current dl{gap:1px 12px}
+.current dd button.small{padding:2px 8px}
+.emailRow{margin-top:8px}
+.callScroll::-webkit-scrollbar{width:8px}
+.callScroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
+.callScroll::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+/* Country, industry and the lead's local time on one line under the name, instead of three rows. */
+.facts{display:flex;flex-wrap:wrap;gap:4px 6px;margin:0 0 8px}
+.facts>span{background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:0 8px;font-size:12.5px;line-height:1.7}
+.facts i{font-style:normal;color:var(--muted);font-size:12px}
+.current .sub{margin-bottom:6px}
+/* Call controls: Start, Stop and End call on the first row, the four smaller actions in a row under it. */
+.controls{display:grid;grid-template-columns:repeat(4,1fr)}
+.controls .primary{grid-column:span 2}
+.controls:not(:has([data-testid=btn-stop])) .primary{grid-column:span 3}
+.simple .controls{grid-template-columns:repeat(3,1fr)}
+.simple .controls .primary{grid-column:span 1}
+.simple .controls:not(:has([data-testid=btn-stop])) .primary{grid-column:span 2}
+.controls button{white-space:nowrap;padding:8px 4px}
+.notesHead button{padding:3px 8px;font-size:12px}
+/* Messages appear over the list, not over the call buttons. */
+@media (min-width:901px){#toasts{left:calc(50% + 200px)}}
+/* The notes box sits with the result buttons. On a low window its quick phrases take one row that slides sideways. */
+@media (min-width:901px) and (max-height:820px){
+  .quickNotes{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;mask-image:linear-gradient(90deg,#000 88%,transparent)}
+  .quickNotes::-webkit-scrollbar{display:none}
+  .quickNotes .chip{flex:none}
+  .notesCard textarea{min-height:48px;height:48px}
+}
+/* On a laptop-wide window the app name gives its place to the buttons, so the top bar stays one row whatever the
+   font. The name is still in the window title. */
+@media (max-width:1500px){.brand .name{display:none}}

@@ -188,8 +188,19 @@ function CurrentCard() {
       </div>
       <h2 data-testid="current-name">{l.name || 'Unnamed lead'}</h2>
       <div className="sub">{sub || ' '}</div>
+      {(l.country || l.industry || zone.from !== 'none') && (
+        <div className="facts">
+          {l.country && <span>{l.country}</span>}
+          {l.industry && <span data-testid="current-industry">{l.industry}</span>}
+          {zone.from === 'written' && <span data-testid="current-tz">{leadTime(l)} there now <i>({l.timezone} vs Skopje)</i></span>}
+          {zone.from === 'auto' && (
+            <span data-testid="current-tz">
+              {zone.approx ? 'about ' : ''}{leadTime(l)} there now <i>({offsetText(zone.minutes || 0)}h, worked out from the {l.country ? 'country' : 'number'}{zone.approx ? ': it has several time zones' : ''})</i>
+            </span>
+          )}
+        </div>
+      )}
       {advice && <div className="timeWarn" data-testid="time-warn">{advice}</div>}
-      <Brief lead={l} />
       <dl>
         <dt>{viaWork ? 'Work number' : 'Mobile'}</dt>
         <dd>
@@ -218,13 +229,10 @@ function CurrentCard() {
         )}
         {l.email && (<><dt>Email</dt><dd data-testid="current-email"><button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button></dd></>)}
         {linkedinUrl(l.linkedin) && (<><dt>LinkedIn</dt><dd><button className="linkBtn" data-testid="current-linkedin" title={linkedinUrl(l.linkedin)} onClick={() => void openLink('linkedin', l.linkedin)}>Open profile</button></dd></>)}
-        {l.country && (<><dt>Country</dt><dd>{l.country}</dd></>)}
-        {zone.from === 'written' && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje, {leadTime(l)} there now</span></dd></>)}
-        {zone.from === 'auto' && (<><dt>Local time</dt><dd data-testid="current-tz">{zone.approx ? 'about ' : ''}{leadTime(l)} <span className="muted small">there now ({offsetText(zone.minutes || 0)}h, worked out from the {l.country ? 'country' : 'number'}{zone.approx ? ': it has several time zones' : ''})</span></dd></>)}
-        {l.industry && (<><dt>Industry</dt><dd data-testid="current-industry">{l.industry}</dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
         {warm && (<><dt>Warm lead</dt><dd className="small" data-testid="warm-why"><span className="pill warm">Warm</span> {warm.reasons.join('. ')}.</dd></>)}
       </dl>
+      <Brief lead={l} />
       {isOnDnc(l.number) && <div className="dncWarn" data-testid="dnc-warn">This number is on the do-not-call list.</div>}
       {l.email && (
         <div className="emailRow adv">
@@ -284,7 +292,12 @@ function NotesCard() {
   return (
     <div className="card notesCard">
       <div className="notesHead">
-        <label htmlFor="notes">Notes from the conversation</label>
+        <label htmlFor="notes">Notes</label>
+        <span className="spacer" />
+        <button className="small" data-testid="btn-dictate" disabled={!engine.current} title="Speak your note: opens Windows voice typing in the notes box (the same as the Windows key with H)" onClick={speak}>🎤 Dictate</button>
+        <button className="small adv" data-testid="btn-tidy" disabled={!engine.current || !engine.state.notes.trim() || assist !== ''} title="Claude rewrites the note as two short lines and a next step" onClick={() => void tidyNotes()}>
+          {assist === 'tidy' ? 'Tidying…' : 'Tidy with Claude'}
+        </button>
         <button
           className="small"
           data-testid="save-note"
@@ -295,17 +308,12 @@ function NotesCard() {
           Save note
         </button>
       </div>
-      <div className="notesTools">
-        <button className="small" data-testid="btn-dictate" disabled={!engine.current} title="Speak your note: opens Windows voice typing in the notes box (the same as the Windows key with H)" onClick={speak}>🎤 Dictate</button>
-        <button className="small adv" data-testid="btn-tidy" disabled={!engine.current || !engine.state.notes.trim() || assist !== ''} title="Claude rewrites the note as two short lines and a next step" onClick={() => void tidyNotes()}>
-          {assist === 'tidy' ? 'Tidying…' : 'Tidy with Claude'}
-        </button>
-      </div>
       <textarea
         id="notes"
         ref={ref}
         data-testid="notes"
-        placeholder="Optional. Saved with the status you tap, or press Save note."
+        placeholder="Type during the call. Saved with the result you tap."
+        title="While typing, Alt with 1, 2, 3... tags the call. Or press Esc, then the number."
         value={engine.state.notes}
         onChange={(e) => engine.setNotes(e.target.value)}
       />
@@ -316,9 +324,6 @@ function NotesCard() {
           ))}
         </div>
       )}
-      <div className="hint small muted">
-        While typing, use <kbd>Alt</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>, or press <kbd>Esc</kbd> then <kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>.
-      </div>
     </div>
   );
 }
@@ -425,11 +430,16 @@ export function CallPanel() {
   useApp((s) => s.v);
   return (
     <section className="callPanel" aria-label="Current call">
-      <CurrentCard />
-      <NotesCard />
-      <StatusButtons />
-      <Controls />
-      <Stats />
+      {/* The lead and the numbers scroll. The notes box, the result buttons and the controls under them never move. */}
+      <div className="callScroll">
+        <CurrentCard />
+        <Stats />
+      </div>
+      <div className="actBar">
+        <NotesCard />
+        <StatusButtons />
+        <Controls />
+      </div>
     </section>
   );
 }
