@@ -208,12 +208,13 @@ export async function writePitch(req: WritePitchRequest, source: PitchSource | n
 }
 
 /** Ask Claude for answers to the objections this pitch is likely to meet. */
-export async function writeObjections(req: WriteObjectionsRequest): Promise<{ title: string; answer: string }[]> {
-  if (!String(req.pitch || '').trim()) throw new Error('Write your pitch first: Claude works out the objections from it.');
+export async function writeObjections(req: WriteObjectionsRequest, source: PitchSource | null = null): Promise<{ title: string; answer: string }[]> {
+  if (!String(req.pitch || '').trim() && !source) throw new Error('Write your pitch first, or attach a document: Claude works out the objections from it.');
   const list = parseObjections(
     await ask({
       system: objectionsSystem({ repName: String(req.repName || ''), rules: String(req.rules || '') }),
-      user: objectionsUser(req),
+      user: objectionsUser(req, source ? { name: source.name, text: source.text } : null),
+      pdf: source?.pdf,
       maxTokens: 6000,
       declined: 'Claude declined to write these answers. Check your pitch for anything it might object to.',
       tooLong: 'The answer was cut off because it was too long. Try again.',
@@ -224,12 +225,13 @@ export async function writeObjections(req: WriteObjectionsRequest): Promise<{ ti
 }
 
 /** Ask Claude for voicemail scripts that go with this pitch. */
-export async function writeVoicemail(req: WriteVoicemailRequest): Promise<string> {
-  if (!String(req.pitch || '').trim()) throw new Error('Write your pitch first: Claude writes the voicemails from it.');
+export async function writeVoicemail(req: WriteVoicemailRequest, source: PitchSource | null = null): Promise<string> {
+  if (!String(req.pitch || '').trim() && !source) throw new Error('Write your pitch first, or attach a document: Claude writes the voicemails from it.');
   const text = cleanTailored(
     await ask({
       system: voicemailSystem({ repName: String(req.repName || ''), rules: String(req.rules || '') }),
-      user: voicemailUser(req),
+      user: voicemailUser(req, source ? { name: source.name, text: source.text } : null),
+      pdf: source?.pdf,
       maxTokens: 4000,
       declined: 'Claude declined to write these voicemails. Check your pitch for anything it might object to.',
       tooLong: 'The answer was cut off because it was too long. Try again.',

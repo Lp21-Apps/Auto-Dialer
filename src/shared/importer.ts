@@ -120,6 +120,36 @@ export interface MappingGuess {
   map: FieldKey[];
 }
 
+/** Column choices the rep made before, by the header row they were made for. */
+export type ImportMaps = Record<string, string[]>;
+const IMPORT_MAPS_MAX = 20;
+
+/** What tells one sheet layout from another: its header cells, in order. Empty when there are fewer than two. */
+export function headerKey(row: string[]): string {
+  const cells = (row || []).map((c) => normKey(String(c ?? '')));
+  return cells.filter(Boolean).length >= 2 ? cells.join('|').slice(0, 600) : '';
+}
+
+/** The column choices remembered for a sheet with this header row, or null. */
+export function recallMapping(maps: ImportMaps | undefined, row: string[]): FieldKey[] | null {
+  const saved = maps?.[headerKey(row)];
+  if (!saved || saved.length !== row.length) return null;
+  const known = new Set(FIELDS.map((f) => f[0]));
+  return saved.every((f) => known.has(f as FieldKey)) ? (saved as FieldKey[]) : null;
+}
+
+/** Remember the column choices for this header row. The oldest layout goes when there are too many. */
+export function rememberMapping(maps: ImportMaps | undefined, row: string[], map: FieldKey[]): ImportMaps {
+  const key = headerKey(row);
+  if (!key || map.length !== row.length) return maps || {};
+  const next: ImportMaps = { ...(maps || {}) };
+  delete next[key];
+  next[key] = [...map];
+  const keys = Object.keys(next);
+  for (const k of keys.slice(0, Math.max(0, keys.length - IMPORT_MAPS_MAX))) delete next[k];
+  return next;
+}
+
 /** Guess what each column holds, from a header row when there is one, otherwise from the values. */
 export function guessMapping(rows: string[][]): MappingGuess {
   const first = rows[0] || [];

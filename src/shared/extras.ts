@@ -79,6 +79,15 @@ export function pickupScore(stats: PickupStats, country: string, hour: number): 
   return (cell.answered + overall * MIN_SAMPLE) / (cell.calls + MIN_SAMPLE);
 }
 
+/**
+ * The same for aiming a retry, but only where the rep has real numbers: an hour with fewer than MIN_SAMPLE calls
+ * counts as the overall rate, so retries are not moved around on a guess.
+ */
+export function provenPickup(stats: PickupStats, country: string, hour: number): number {
+  const cell = stats[pickupKey(country, hour)];
+  return pickupScore(stats, country, cell && cell.calls >= MIN_SAMPLE ? hour : -1);
+}
+
 /** Order leads so those most likely to pick up right now come first. Equal chances keep their order. */
 export function smartOrder(leads: Lead[], stats: PickupStats, now = Date.now()): Lead[] {
   const hour = new Date(now).getHours();

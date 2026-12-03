@@ -9,15 +9,18 @@ const autoText = (lead: Lead): string => {
 };
 import { dialsWorkNumber } from '../../../shared/phone';
 import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
-import type { Lead } from '../../../shared/types';
+import { LIST_COLUMNS, LIST_COLUMN_LABELS, type Lead, type ListColumn } from '../../../shared/types';
 import { arrange, BLANK, describeView, distinct, isNarrowed, nextSort, type SortKey } from '../../../shared/view';
 import { noteTags, warmFirst, type Warmth } from '../../../shared/insights';
-import { addLead, addNoteTo, callLead, engine, importFile, isOnDnc, loadSample, openModal, setView, useApp, warmNow } from '../store';
+import { addLead, addNoteTo, callLead, engine, importFile, isOnDnc, loadSample, openModal, setView, showAllColumns, toggleColumn, toggleStar, useApp, warmNow } from '../store';
+import { Dropdown } from './Header';
 
 // Fixed column widths keep the table fast with thousands of rows (the browser does not re-measure every row).
 // #, Timezone, Industry, Country, Company, Job Title, Name, Mobile, Work Number, Email, Notes, Status, Calls, actions
 // Status, Calls and the action buttons stay pinned on the right while the other columns scroll sideways.
-const COL_WIDTHS = [40, 70, 106, 100, 150, 140, 150, 128, 128, 170, 170, 150, 46, 142];
+const COL_W: Record<ListColumn, number> = { timezone: 70, industry: 106, country: 100, company: 150, title: 140, name: 150, mobile: 128, work: 128, email: 170, notes: 170 };
+/** The widths of the columns on screen: #, the ones not hidden, then Status, Calls and the buttons. */
+const colWidths = (hidden: string): number[] => [40, ...LIST_COLUMNS.filter((c) => !hidden.includes(c)).map((c) => COL_W[c]), 150, 46, 168];
 
 const SORT_LABELS: Record<SortKey, string> = {
   timezone: 'Timezone', industry: 'Industry', country: 'Country', company: 'Company', title: 'Job Title', name: 'Name', status: 'Status', calls: 'Calls',
@@ -36,7 +39,9 @@ const C = ({ children, title }: { children: ReactNode; title?: string }) => (
 );
 
 // `due` is passed in so a row redraws when its callback time comes, even though the lead itself did not change.
-const Row = memo(function Row({ lead, index, current, countdown, due, clock, auto, closed, blocked, warm }: {
+const Row = memo(function Row({ lead, index, current, countdown, due, clock, auto, closed, blocked, warm, hidden }: {
+  /** The hidden columns, as one string ("email,notes"). */
+  hidden: string;
   /** Why this lead is marked warm. Empty when it is not. */
   warm: string;
   lead: Lead; index: number; current: boolean; countdown: boolean; due: boolean;
@@ -52,6 +57,7 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, aut
   const removed = isHidden(lead);
   const viaWork = dialsWorkNumber(lead);
   const upNext = current && countdown;
+  const on = (c: ListColumn) => !hidden.includes(c);
   return (
     <tr
       data-id={lead.id}
@@ -62,27 +68,27 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, aut
       }}
     >
       <td className="num">{index + 1}</td>
-      <td className={'tz' + (closed ? ' closed' : '')} data-testid="lead-tz" title={clock ? `${clock} for this lead now${closed ? ', outside calling hours' : ''}` : auto ? `${auto}h, worked out from the country or number` : lead.timezone}>
+      {on('timezone') && <td className={'tz' + (closed ? ' closed' : '')} data-testid="lead-tz" title={clock ? `${clock} for this lead now${closed ? ', outside calling hours' : ''}` : auto ? `${auto}h, worked out from the country or number` : lead.timezone}>
         <div className={'c' + (auto ? ' muted' : '')}>{auto || lead.timezone}</div>
         {clock && <div className="clock" data-testid="lead-clock">{clock}{closed ? ' ⏾' : ''}</div>}
-      </td>
-      <td data-testid="lead-industry"><C title={lead.industry}>{lead.industry}</C></td>
-      <td><C title={lead.country}>{lead.country}</C></td>
-      <td data-testid="lead-company"><C title={lead.company}>{lead.company}</C></td>
-      <td data-testid="lead-title"><C title={lead.title}>{lead.title}</C></td>
-      <td>
+      </td>}
+      {on('industry') && <td data-testid="lead-industry"><C title={lead.industry}>{lead.industry}</C></td>}
+      {on('country') && <td><C title={lead.country}>{lead.country}</C></td>}
+      {on('company') && <td data-testid="lead-company"><C title={lead.company}>{lead.company}</C></td>}
+      {on('title') && <td data-testid="lead-title"><C title={lead.title}>{lead.title}</C></td>}
+      {on('name') && <td>
         <div className="c nm" title={lead.name}>{lead.name || <span className="muted">No name</span>}</div>
-      </td>
-      <td className="mob" data-testid="lead-mobile">
+      </td>}
+      {on('mobile') && <td className="mob" data-testid="lead-mobile">
         {viaWork ? '' : lead.number || lead.mobileRaw}
         {!viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
-      </td>
-      <td className={'mob work' + (viaWork ? '' : ' unused')} data-testid="lead-work" title={viaWork ? 'No mobile: the dialer calls this work number' : lead.workRaw ? 'Not dialed: the mobile is called' : ''}>
+      </td>}
+      {on('work') && <td className={'mob work' + (viaWork ? '' : ' unused')} data-testid="lead-work" title={viaWork ? 'No mobile: the dialer calls this work number' : lead.workRaw ? 'Not dialed: the mobile is called' : ''}>
         {viaWork ? lead.number : lead.workRaw}
         {viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
-      </td>
-      <td className="email" data-testid="lead-email"><C title={lead.email}>{lead.email}</C></td>
-      <td className="notes"><C title={lead.notes}>{lead.notes}</C></td>
+      </td>}
+      {on('email') && <td className="email" data-testid="lead-email"><C title={lead.email}>{lead.email}</C></td>}
+      {on('notes') && <td className="notes"><C title={lead.notes}>{lead.notes}</C></td>}
       <td className="st">
         <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status)) + (due && !upNext ? ' due' : '')} data-testid="lead-status" title={statusLabel(lead)}>
           {upNext ? 'Up next' : blocked ? 'Do not call' : statusLabel(lead)}
@@ -91,6 +97,7 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, aut
       </td>
       <td className="calls" data-testid="lead-calls">{lead.attempts || ''}</td>
       <td className="act">
+        <button className={'ghost star' + (lead.starred ? ' on' : '')} data-testid="row-star" aria-pressed={!!lead.starred} aria-label={lead.starred ? 'Remove the star' : 'Star this lead'} title={lead.starred ? 'Starred: called first. Click to remove the star.' : 'Star this lead: it is called first and shows under Starred'} onClick={() => toggleStar(lead.id)}>{lead.starred ? '★' : '☆'}</button>{' '}
         {!removed && <button data-testid="row-call" title="Call this lead now" onClick={() => void callLead(lead.id)}>Call</button>}{' '}
         <button className="ghost" data-testid="row-note" title="Add a note to this lead" onClick={() => void addNoteTo(lead.id)}>Note</button>{' '}
         <button className="ghost" data-testid="row-edit" title="Edit" onClick={() => openModal({ type: 'edit', leadId: lead.id })}>Edit</button>
@@ -145,6 +152,9 @@ export function ListPanel() {
   const view = useApp((s) => s.view);
   const wrapRef = useRef<HTMLDivElement>(null);
   const rowH = hours.compactRows ? ROW_H_COMPACT : ROW_H;
+  const hidden = hours.hiddenColumns.join(',');
+  const COL_WIDTHS = colWidths(hidden);
+  const col = (c: ListColumn) => !hidden.includes(c);
   // Adding a lead by hand is rare next to pasting a list, so its row of boxes stays folded away until asked for.
   const [addOpen, setAddOpen] = useState(false);
 
@@ -163,6 +173,7 @@ export function ListPanel() {
       ['all', 'All statuses'], ['open', 'To call'], ['done', 'Done'], ['Queued', 'Queued'], ['retry', 'Retry queued'],
       ['hold', 'On hold (2 weeks after 5 calls)'],
       ['cbdue', 'Callbacks and follow-ups due now'],
+      ['starred', 'Starred'],
       ['warm', 'Warm leads'],
       ['closed', 'Outside calling hours now'],
       ...activeStatuses(extra).map((s) => [s.key, s.removes ? `${s.key} (removed)` : s.key] as [string, string]),
@@ -188,7 +199,8 @@ export function ListPanel() {
       if (f === 'done' && !isDone(l)) return;
       if (f === 'retry' && !l.pendingRetry) return;
       if (f === 'warm' && !warm.has(l.id)) return;
-      if (!['all', 'open', 'done', 'retry', 'hold', 'cbdue', 'closed', 'warm'].includes(f) && l.status !== f) return;
+      if (f === 'starred' && !l.starred) return;
+      if (!['all', 'open', 'done', 'retry', 'hold', 'cbdue', 'closed', 'warm', 'starred'].includes(f) && l.status !== f) return;
       if (q || qDigits) {
         const text = normKey([l.name, l.company, l.title, l.industry, l.country, l.timezone, l.mobileRaw, l.workRaw, l.email, l.number, l.notes].join(' '));
         const textHit = !!q && text.includes(q);
@@ -306,6 +318,17 @@ export function ListPanel() {
             <option key={v} value={v}>{label}</option>
           ))}
         </select>
+        <Dropdown label={hours.hiddenColumns.length ? `Columns (${hours.hiddenColumns.length} hidden)` : 'Columns'} testId="btn-columns">
+          <div className="colMenu" data-testid="columns-menu" onClick={(e) => e.stopPropagation()}>
+            <div className="small muted">Untick what you do not need to see. Nothing is deleted: the details stay with the lead and in your exports.</div>
+            {LIST_COLUMNS.map((c) => (
+              <label key={c} className="check">
+                <input type="checkbox" data-testid={'col-' + c} checked={col(c)} onChange={() => toggleColumn(c)} /> {LIST_COLUMN_LABELS[c]}
+              </label>
+            ))}
+            {hours.hiddenColumns.length > 0 && <button className="ghost small" data-testid="col-all" onClick={showAllColumns}>Show all columns</button>}
+          </div>
+        </Dropdown>
         <button data-testid="btn-add-lead" className={addOpen ? 'primary' : ''} aria-expanded={addOpen} title="Add one lead by hand" onClick={() => setAddOpen((o) => !o)}>+ Add lead</button>
       </div>
       {(isNarrowed(view) || view.sort || view.warmFirst) && (
@@ -328,13 +351,13 @@ export function ListPanel() {
             <thead>
               <tr>
                 <th>#</th>
-                {sortHead('timezone', 'Timezone', 'Timezone vs Skopje')}
-                {sortHead('industry', 'Industry')}
-                {sortHead('country', 'Country')}
-                {sortHead('company', 'Company')}
-                {sortHead('title', 'Job Title')}
-                {sortHead('name', 'Name')}
-                <th>Mobile</th><th>Work Number</th><th>Email</th><th>Notes</th>
+                {col('timezone') && sortHead('timezone', 'Timezone', 'Timezone vs Skopje')}
+                {col('industry') && sortHead('industry', 'Industry')}
+                {col('country') && sortHead('country', 'Country')}
+                {col('company') && sortHead('company', 'Company')}
+                {col('title') && sortHead('title', 'Job Title')}
+                {col('name') && sortHead('name', 'Name')}
+                {col('mobile') && <th>Mobile</th>}{col('work') && <th>Work Number</th>}{col('email') && <th>Email</th>}{col('notes') && <th>Notes</th>}
                 {sortHead('status', 'Status', '', 'st')}
                 {sortHead('calls', 'Calls', 'Number of calls made to this lead', 'calls')}
                 <th className="act" />
@@ -346,6 +369,7 @@ export function ListPanel() {
                 <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)}
                   clock={hours.callingHours && parseOffset(lead) != null ? leadTime(lead) : ''}
                   auto={autoText(lead)}
+                  hidden={hidden}
                   blocked={isOpen(lead) && isOnDnc(lead.number)}
                   warm={warm.get(lead.id)?.reasons.join('. ') || ''}
                   closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead, hours)}

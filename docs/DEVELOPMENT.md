@@ -190,3 +190,21 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
   gets its name and size. Word and PowerPoint are read to text with JSZip; a PDF is sent to Claude as a `document`
   block (base64, up to 10 MB). It is dropped after the request, or when the dialog closes.
 - The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.
+
+
+## Stars, columns, one document for everything (1.16.0)
+
+- `Lead.starred` (database schema 9: `leads.starred`). `engine.setStar`; a star is a warm reason in `warmLeads`
+  (also past the cold-words check) and the store's `priority` hook puts a starred lead first without "Warm first".
+- `settings.hiddenColumns` (names from `LIST_COLUMNS` in `types.ts`) only removes cells from the list table. The
+  column widths come from `colWidths(hidden)`; Status, Calls and the buttons cannot be hidden.
+- `splitVoicemails` / `voicemailFor` in `src/shared/pitch.ts` pick the voicemail by `lead.attempts`.
+- `ClaudeWriteModal` (`Extras.tsx`) serves the pitch, the objection answers and the voicemails. The attached document
+  stays in the main process until the box closes (`clearPitchSource`), so "write everything" can use it three times.
+  `objectionsUser` / `voicemailUser` take the document and work without a pitch.
+- `results().industries`; `resultRows` selects the lead's industry.
+- `retryTime(lead, hours, chance)`: with the host's `pickupChance` (`provenPickup` in `extras.ts`, only hours with
+  `MIN_SAMPLE` calls) the retry moves to the best whole hour in the other half of the day when it beats the first
+  possible moment by `RETRY_BETTER_BY`.
+- `settings.importMaps`: `rememberMapping` / `recallMapping` in `importer.ts`, keyed by `headerKey(firstRow)`, 20 layouts.
+- The `?` key opens `KeysModal`.

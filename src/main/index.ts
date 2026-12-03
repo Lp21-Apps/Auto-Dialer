@@ -654,18 +654,18 @@ function registerIpc(): void {
     return { ok: true, path: dir };
   });
 
-  handle('claudeWritePitch', async (r: WritePitchRequest) => {
-    const text = await writePitch({ brief: String(r?.brief ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? '') }, r?.useDocument ? pitchSource : null);
-    pitchSource = null; // used: the next pitch starts without it
-    return text;
+  handle('claudeWritePitch', (r: WritePitchRequest) => {
+    // The attached document stays until the box it was attached in closes (clearPitchSource), so one document can
+    // serve the pitch, the objection answers and the voicemails written in one go.
+    return writePitch({ brief: String(r?.brief ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? '') }, r?.useDocument ? pitchSource : null);
   });
   handle('claudeWriteObjections', (r: WriteObjectionsRequest) =>
     writeObjections({
       pitch: String(r?.pitch ?? ''), wish: String(r?.wish ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? ''),
       have: Array.isArray(r?.have) ? r.have.map((t) => String(t)).slice(0, 30) : [],
-    }));
+    }, r?.useDocument ? pitchSource : null));
   handle('claudeWriteVoicemail', (r: WriteVoicemailRequest) =>
-    writeVoicemail({ pitch: String(r?.pitch ?? ''), wish: String(r?.wish ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? '') }));
+    writeVoicemail({ pitch: String(r?.pitch ?? ''), wish: String(r?.wish ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? '') }, r?.useDocument ? pitchSource : null));
   // The results and notes for the pitch are read here, from the database, not taken from the page.
   handle('claudeImprovePitch', (r: { script: string; pitch: string; repName: string; rules: string; wish: string }) => {
     const script = String(r?.script ?? '');

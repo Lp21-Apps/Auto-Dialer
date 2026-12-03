@@ -148,3 +148,36 @@ export function pptxSlideXmlToText(xml: string): string {
   }
   return lines.join('\n');
 }
+
+/** One voicemail out of the Voicemail text, when it is written as several under headings. */
+export interface VoicemailPart { label: string; text: string }
+
+/**
+ * The voicemail text cut into its messages. A message starts at a heading on its own line that ends with a colon and
+ * has the word "voicemail" in it ("First voicemail:", "Second voicemail:", "Last voicemail:"). Text with fewer than
+ * two such headings is one message: an empty list is returned.
+ */
+export function splitVoicemails(text: string): VoicemailPart[] {
+  const out: VoicemailPart[] = [];
+  let cur: { label: string; lines: string[] } | null = null;
+  for (const line of String(text || '').replace(/\r\n?/g, '\n').split('\n')) {
+    const m = /^\s*(?:\*\*)?([^:\n]{0,40}\bvoice\s?mail\b[^:\n]{0,20}):(?:\*\*)?\s*$/i.exec(line);
+    if (m) {
+      if (cur) out.push({ label: cur.label, text: cur.lines.join('\n').trim() });
+      cur = { label: m[1].trim(), lines: [] };
+    } else if (cur) cur.lines.push(line);
+    else if (line.trim()) return []; // text before the first heading: the rep wrote it their own way
+  }
+  if (cur) out.push({ label: cur.label, text: cur.lines.join('\n').trim() });
+  const full = out.filter((p) => p.text);
+  return full.length >= 2 ? full : [];
+}
+
+/**
+ * Which voicemail fits this lead: the first one on the first call, the next on the next, the last from then on.
+ * `callsBefore` is how many calls were made to the lead before this one.
+ */
+export function voicemailFor(parts: VoicemailPart[], callsBefore: number): number {
+  if (!parts.length) return -1;
+  return Math.min(Math.max(0, Math.floor(callsBefore) || 0), parts.length - 1);
+}

@@ -56,6 +56,11 @@ function useHotkeys(): void {
         tag(st.key);
         return;
       }
+      if (e.key === '?') {
+        e.preventDefault();
+        openModal({ type: 'keys' });
+        return;
+      }
       const k = e.key.toLowerCase();
       if (k === 'p') { e.preventDefault(); startOrPause(); }
       else if (k === 's') { e.preventDefault(); skip(); }

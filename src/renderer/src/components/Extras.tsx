@@ -3,8 +3,8 @@ import { fmtDur } from '../../../shared/format';
 import { MAILTO_BODY_LIMIT } from '../../../shared/extras';
 import { bestScript, funnel, isArchiveName, lastTouch, results, resultsSince, SCRIPT_MIN_CONVERSATIONS, scriptResults, STALE_DAYS, stepRate, trend, type Funnel, type ResultRow } from '../../../shared/insights';
 import type { ImprovedPitch, SourceDoc } from '../../../shared/assist';
-import { statusLabel, statusToken } from '../../../shared/statuses';
-import { archiveStale, closeModal, endTour, engine, improvePitchWithClaude, keepImprovedPitch, requeueStale, sendDraft, staleNow, startTour, toast, tourStep, useApp, writePitchWithClaude } from '../store';
+import { activeStatuses, statusLabel, statusToken } from '../../../shared/statuses';
+import { archiveStale, closeModal, endTour, engine, improvePitchWithClaude, keepImprovedPitch, requeueStale, sendDraft, staleNow, startTour, toast, tourStep, useApp, activePitchText, writeObjectionsWithClaude, writePitchWithClaude, writeVoicemailWithClaude } from '../store';
 import { Modal } from './Modals';
 
 /* ---------- Guided tour ------------------------------------------------------------ */
@@ -175,6 +175,19 @@ export function ResultsModal() {
               </table>
             </div>
           </div>
+          {r.industries.some((c) => c.industry !== 'No industry') && (
+            <>
+              <h4 className="resTitle">By industry</h4>
+              <table className="mini" data-testid="res-industries">
+                <thead><tr><th>Industry</th><th>Calls</th><th>Picked up</th><th>Pitched</th><th>Meetings</th></tr></thead>
+                <tbody>
+                  {r.industries.map((c) => (
+                    <tr key={c.industry}><td>{c.industry}</td><td>{c.calls}</td><td>{pct(c.rate)}</td><td>{c.pitches}</td><td>{c.meetings}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
           <h4 className="resTitle">From called to meeting <span className="small muted">(people, each counted once)</span></h4>
           <FunnelBars f={fun.all} testId="res-funnel" />
           {fun.lists.length > 1 && (
@@ -347,11 +360,48 @@ function FunnelBars({ f, testId }: { f: Funnel; testId: string }) {
 
 /* ---------- Pitch written and improved by Claude ------------------------------------------------- */
 
-export function WritePitchModal() {
-  const busy = useApp((s) => s.assist === 'write');
+type WriteKind = 'pitch' | 'objections' | 'voicemail';
+const WRITE_TEXT: Record<WriteKind, { title: string; go: string; intro: string; placeholder: string; foot: string; withDoc: string; noDoc: string }> = {
+  pitch: {
+    title: 'Write a pitch with Claude',
+    go: 'Write the pitch',
+    intro: 'Tell Claude in your own words what you sell, who you call, and what you want from the call. A few sentences are enough. You can also attach a document and let Claude take the facts from it. Claude only uses what you give it here: it does not make up prices or results.',
+    placeholder: 'For example:\nWe sell freight management software to logistics companies with 20 to 200 trucks. It cuts empty kilometres. I call operations directors and want a 20-minute demo.',
+    foot: 'It is added as a new pitch. Your other pitches stay as they are.',
+    withDoc: 'Claude reads it and writes the pitch about it. Add above what you want from the call, if you like. The document is sent to Claude for this one request and is not stored in the app.',
+    noDoc: 'Optional: an agenda, a brochure or a one-pager. Claude reads it and writes the pitch about it.',
+  },
+  objections: {
+    title: 'Objection answers by Claude',
+    go: 'Write the answers',
+    intro: 'Claude works out the objections you are likely to hear and writes a short answer to each, from your pitch, from a document you attach, or from both.',
+    placeholder: 'Which objections do you hear most? For example:\nThey say they already have a supplier.\n\nLeave it empty and Claude picks the likely ones.',
+    foot: 'They are added to your list. Answers you already have are not changed.',
+    withDoc: 'Claude takes the facts from it. The document is sent to Claude for this one request and is not stored in the app.',
+    noDoc: 'Optional: an agenda, a brochure or a one-pager. With a document this works without a pitch too.',
+  },
+  voicemail: {
+    title: 'Voicemails by Claude',
+    go: 'Write the voicemails',
+    intro: 'Claude writes three short voicemails: a first one, a second one and a last one, from your pitch, from a document you attach, or from both.',
+    placeholder: 'Anything you want in them? For example:\nMention the event date.\n\nYou can leave this empty.',
+    foot: 'They replace the voicemail text you have now.',
+    withDoc: 'Claude takes the facts from it. The document is sent to Claude for this one request and is not stored in the app.',
+    noDoc: 'Optional: an agenda, a brochure or a one-pager. With a document this works without a pitch too.',
+  },
+};
+
+/** The box where Claude is asked to write a pitch, objection answers or voicemails, with a document if the rep has one. */
+export function ClaudeWriteModal({ kind }: { kind: WriteKind }) {
+  const assist = useApp((s) => s.assist);
+  const busy = assist !== '';
   const [brief, setBrief] = useState('');
   const [doc, setDoc] = useState<SourceDoc | null>(null);
-  // The attached file is kept by the app, not by this window. Closing the box without writing lets go of it.
+  const [all, setAll] = useState(false);
+  const [step, setStep] = useState('');
+  const t = WRITE_TEXT[kind];
+  const id = kind === 'pitch' ? 'write-pitch' : 'claude-write';
+  // The attached file is kept by the app, not by this window. Closing the box lets go of it.
   useEffect(() => () => void window.api.clearPitchSource(), []);
   const attach = async () => {
     const d = await window.api.pickPitchSource();
@@ -367,51 +417,114 @@ export function WritePitchModal() {
     setDoc(null);
     void window.api.clearPitchSource();
   };
+  const ready = kind === 'pitch' ? !!brief.trim() || !!doc : !!doc || !!activePitchText().trim();
   const go = async () => {
-    if (await writePitchWithClaude(brief, !!doc)) closeModal();
+    if (kind === 'objections') {
+      if (await writeObjectionsWithClaude(brief, !!doc)) closeModal();
+      return;
+    }
+    if (kind === 'voicemail') {
+      if (await writeVoicemailWithClaude(brief, !!doc)) closeModal();
+      return;
+    }
+    setStep(all ? 'Writing the pitch…' : '');
+    if (!(await writePitchWithClaude(brief, !!doc))) return setStep('');
+    if (all) {
+      // The new pitch is the selected one now: the answers and voicemails are written from it and from the document.
+      setStep('Writing the objection answers…');
+      await writeObjectionsWithClaude('', !!doc);
+      setStep('Writing the voicemails…');
+      await writeVoicemailWithClaude('', !!doc, true);
+    }
+    closeModal();
   };
   return (
     <Modal
-      title="Write a pitch with Claude"
-      testId="write-pitch-modal"
+      title={t.title}
+      testId={id + '-modal'}
       onClose={closeModal}
       footer={
         <>
-          <span className="muted small left">It is added as a new pitch. Your other pitches stay as they are.</span>
+          <span className="muted small left" data-testid={id + '-foot'}>{step || (kind === 'pitch' && all ? 'A new pitch is added, new objection answers are added to your list, and the voicemails are replaced.' : t.foot)}</span>
           <button onClick={closeModal}>Cancel</button>
-          <button className="primary" data-testid="write-pitch-go" disabled={busy || (!brief.trim() && !doc)} onClick={() => void go()}>{busy ? (doc ? 'Reading and writing…' : 'Writing…') : 'Write the pitch'}</button>
+          <button className="primary" data-testid={id + '-go'} disabled={busy || !ready} onClick={() => void go()}>
+            {busy ? (doc ? 'Reading and writing…' : 'Writing…') : kind === 'pitch' && all ? 'Write everything' : t.go}
+          </button>
         </>
       }
     >
-      <p className="small muted" style={{ marginTop: 0 }}>
-        Tell Claude in your own words what you sell, who you call, and what you want from the call. A few sentences are enough.
-        You can also attach a document and let Claude take the facts from it. Claude only uses what you give it here: it does not
-        make up prices or results.
-      </p>
+      <p className="small muted" style={{ marginTop: 0 }}>{t.intro}</p>
       <textarea
-        data-testid="write-pitch-brief"
+        data-testid={kind === 'pitch' ? 'write-pitch-brief' : 'claude-write-wish'}
         data-autofocus
-        rows={8}
+        rows={kind === 'pitch' ? 8 : 4}
         style={{ width: '100%' }}
-        placeholder={'For example:\nWe sell freight management software to logistics companies with 20 to 200 trucks. It cuts empty kilometres. I call operations directors and want a 20-minute demo.'}
+        placeholder={t.placeholder}
         value={brief}
         onChange={(e) => setBrief(e.target.value)}
       />
-      <div className="sourceDoc" data-testid="write-pitch-doc">
+      {kind !== 'pitch' && !ready && <p className="small warnText" data-testid="claude-write-need">You have no pitch yet: attach a document, or write your pitch first.</p>}
+      <div className="sourceDoc" data-testid={id + '-doc'}>
         {doc ? (
           <>
-            <span className="docChip" data-testid="write-pitch-doc-name" title={doc.name}>📎 {doc.name} <i>({doc.kind === 'pdf' ? `PDF, ${(doc.size / 1024 / 1024).toFixed(1)} MB` : `${doc.size.toLocaleString()} characters`})</i></span>
-            <button className="ghost small" data-testid="write-pitch-detach" disabled={busy} onClick={detach}>Remove</button>
+            <span className="docChip" data-testid={id + '-doc-name'} title={doc.name}>📎 {doc.name} <i>({doc.kind === 'pdf' ? `PDF, ${(doc.size / 1024 / 1024).toFixed(1)} MB` : `${doc.size.toLocaleString()} characters`})</i></span>
+            <button className="ghost small" data-testid={id + '-detach'} disabled={busy} onClick={detach}>Remove</button>
           </>
         ) : (
-          <button data-testid="write-pitch-attach" disabled={busy} title="PDF, Word (.docx), PowerPoint (.pptx) or a text file, for example an event agenda or a brochure" onClick={() => void attach()}>📎 Attach a document</button>
+          <button data-testid={id + '-attach'} disabled={busy} title="PDF, Word (.docx), PowerPoint (.pptx) or a text file, for example an event agenda or a brochure" onClick={() => void attach()}>📎 Attach a document</button>
         )}
-        <span className="small muted">
-          {doc
-            ? 'Claude reads it and writes the pitch about it. Add above what you want from the call, if you like. The document is sent to Claude for this one request and is not stored in the app.'
-            : 'Optional: an agenda, a brochure or a one-pager. Claude reads it and writes the pitch about it.'}
-        </span>
+        <span className="small muted">{doc ? t.withDoc : t.noDoc}</span>
       </div>
+      {kind === 'pitch' && (
+        <label className="check" style={{ marginTop: 10 }} title="One click: the pitch, the objection answers and the three voicemails, all from what you give here">
+          <input type="checkbox" data-testid="write-pitch-all" checked={all} disabled={busy} onChange={(e) => setAll(e.target.checked)} /> Write everything in one go: the pitch, the objection answers and the voicemails
+        </label>
+      )}
+    </Modal>
+  );
+}
+
+const KEY_ROWS: [string, string][] = [
+  ['P', 'Start, pause or resume the session'],
+  ['S', 'Skip this lead'],
+  ['R', 'Call the same lead again'],
+  ['H', 'Hang up'],
+  ['U', 'Undo the last result'],
+  ['Z', 'Call back later (snooze)'],
+  ['T', 'Show or hide your pitch'],
+  ['V', 'Show the voicemail to leave'],
+  ['A', 'Agenda: what is due'],
+  ['F', 'Find a person in any list'],
+  ['?', 'This card'],
+  ['Esc', 'Close a box, or leave a text field'],
+];
+
+/** Every key on one card. Opens with the ? key. */
+export function KeysModal() {
+  const extra = useApp((s) => s.settings.extraStatuses);
+  const statuses = activeStatuses(extra).filter((s) => s.hotkey);
+  return (
+    <Modal title="Keyboard shortcuts" testId="keys-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+      <div className="keysGrid">
+        <div>
+          <h4 className="resTitle" style={{ marginTop: 0 }}>Result of the call</h4>
+          <table className="mini keys" data-testid="keys-statuses">
+            <tbody>
+              {statuses.map((s) => (<tr key={s.key}><td><kbd>{s.hotkey}</kbd></td><td>{s.key}</td></tr>))}
+            </tbody>
+          </table>
+          <p className="small muted">While you type a note, hold <kbd>Alt</kbd> with the number.</p>
+        </div>
+        <div>
+          <h4 className="resTitle" style={{ marginTop: 0 }}>Everything else</h4>
+          <table className="mini keys">
+            <tbody>
+              {KEY_ROWS.map(([k, what]) => (<tr key={k}><td><kbd>{k}</kbd></td><td>{what}</td></tr>))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p className="small muted">The keys work while the dialer window is in front and you are not typing in a text field.</p>
     </Modal>
   );
 }

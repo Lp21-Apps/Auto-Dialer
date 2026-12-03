@@ -11,7 +11,7 @@ import {
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS leads (
   work_raw TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
   linkedin TEXT NOT NULL DEFAULT '',
+  starred INTEGER NOT NULL DEFAULT 0,
   prior_calls TEXT NOT NULL DEFAULT '[]',
   number TEXT NOT NULL DEFAULT '',
   number_warning TEXT NOT NULL DEFAULT '',
@@ -85,7 +86,7 @@ CREATE TABLE IF NOT EXISTS settings (
 interface LeadRow {
   id: string; list_id: string; position: number; name: string; company: string; title: string; country: string;
   timezone: string; industry: string; work_raw: string; email: string; linkedin: string; prior_calls: string;
-  mobile_raw: string; number: string; number_warning: string; dial_work?: number; status: string; prev_status: string | null;
+  mobile_raw: string; number: string; number_warning: string; dial_work?: number; starred?: number; status: string; prev_status: string | null;
   pending_retry: number; attempts: number; notes: string; last_called_at: number | null; hold_until: number | null; callback_at: number | null; total_call_seconds: number; created_at: number;
 }
 interface RecordRow {
@@ -107,14 +108,14 @@ const toLead = (r: LeadRow): Lead => ({
   timezone: r.timezone || '', industry: r.industry || '', workRaw: r.work_raw || '', email: r.email || '', linkedin: r.linkedin || '', priorCalls: parseStamps(r.prior_calls),
   mobileRaw: r.mobile_raw, number: r.number, numberWarning: r.number_warning, dialWork: !!r.dial_work, status: r.status as StatusKey,
   prevStatus: (r.prev_status as StatusKey | null) || null, pendingRetry: !!r.pending_retry, attempts: r.attempts, notes: r.notes,
-  lastCalledAt: r.last_called_at || null, holdUntil: r.hold_until || null, callbackAt: r.callback_at || null, totalCallSeconds: r.total_call_seconds, createdAt: r.created_at,
+  lastCalledAt: r.last_called_at || null, holdUntil: r.hold_until || null, callbackAt: r.callback_at || null, totalCallSeconds: r.total_call_seconds, createdAt: r.created_at, starred: !!r.starred,
 });
 const fromLead = (l: Lead) => ({
   id: l.id, list_id: l.listId, position: l.position, name: l.name, company: l.company, title: l.title, country: l.country,
   timezone: l.timezone || '', industry: l.industry || '', work_raw: l.workRaw || '', email: l.email || '', linkedin: l.linkedin || '', prior_calls: JSON.stringify(l.priorCalls || []),
   mobile_raw: l.mobileRaw, number: l.number, number_warning: l.numberWarning, dial_work: l.dialWork ? 1 : 0, status: l.status, prev_status: l.prevStatus,
   pending_retry: l.pendingRetry ? 1 : 0, attempts: l.attempts, notes: l.notes, last_called_at: l.lastCalledAt, hold_until: l.holdUntil ?? null, callback_at: l.callbackAt ?? null,
-  total_call_seconds: l.totalCallSeconds, created_at: l.createdAt,
+  total_call_seconds: l.totalCallSeconds, created_at: l.createdAt, starred: l.starred ? 1 : 0,
 });
 const toRecord = (r: RecordRow): CallRecord => ({
   id: r.id, leadId: r.lead_id, listId: r.list_id, startedAt: r.started_at, endedAt: r.ended_at, durationSec: r.duration_sec,
@@ -200,7 +201,11 @@ export class Store {
         // 1.12: which pitch was showing during a call.
         this.db.exec('ALTER TABLE call_records ADD COLUMN script TEXT;');
       }
-      // Future schema changes: add "if (v < 9) { ... }" steps here.
+      if (v < 9) {
+        // 1.16: a star on a lead.
+        this.db.exec('ALTER TABLE leads ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;');
+      }
+      // Future schema changes: add "if (v < 10) { ... }" steps here.
     }
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
@@ -319,15 +324,15 @@ export class Store {
     if (!leads.length) return;
     const stmt = this.db.prepare(
       `INSERT INTO leads (id, list_id, position, name, company, title, country, timezone, industry, mobile_raw, work_raw, email, linkedin, prior_calls, number, number_warning, dial_work, status,
-         prev_status, pending_retry, attempts, notes, last_called_at, hold_until, callback_at, total_call_seconds, created_at)
+         prev_status, pending_retry, attempts, notes, last_called_at, hold_until, callback_at, total_call_seconds, created_at, starred)
        VALUES (@id, @list_id, @position, @name, @company, @title, @country, @timezone, @industry, @mobile_raw, @work_raw, @email, @linkedin, @prior_calls, @number, @number_warning, @dial_work, @status,
-         @prev_status, @pending_retry, @attempts, @notes, @last_called_at, @hold_until, @callback_at, @total_call_seconds, @created_at)
+         @prev_status, @pending_retry, @attempts, @notes, @last_called_at, @hold_until, @callback_at, @total_call_seconds, @created_at, @starred)
        ON CONFLICT(id) DO UPDATE SET
          list_id = excluded.list_id, position = excluded.position, name = excluded.name, company = excluded.company,
          title = excluded.title, country = excluded.country, timezone = excluded.timezone, industry = excluded.industry, mobile_raw = excluded.mobile_raw, work_raw = excluded.work_raw, email = excluded.email, linkedin = excluded.linkedin, prior_calls = excluded.prior_calls, number = excluded.number,
          number_warning = excluded.number_warning, dial_work = excluded.dial_work, status = excluded.status, prev_status = excluded.prev_status,
          pending_retry = excluded.pending_retry, attempts = excluded.attempts, notes = excluded.notes,
-         last_called_at = excluded.last_called_at, hold_until = excluded.hold_until, callback_at = excluded.callback_at, total_call_seconds = excluded.total_call_seconds`,
+         last_called_at = excluded.last_called_at, hold_until = excluded.hold_until, callback_at = excluded.callback_at, total_call_seconds = excluded.total_call_seconds, starred = excluded.starred`,
     );
     this.db.transaction(() => {
       for (const l of leads) stmt.run(fromLead(l));
@@ -413,13 +418,13 @@ export class Store {
   resultRows(since: number): ResultRow[] {
     return (this.db
       .prepare(
-        `SELECT r.started_at AS started_at, r.duration_sec AS duration_sec, r.status AS status, l.country AS country,
+        `SELECT r.started_at AS started_at, r.duration_sec AS duration_sec, r.status AS status, l.country AS country, l.industry AS industry,
                 r.lead_id AS lead_id, s.name AS list_name, r.script AS script
          FROM call_records r JOIN leads l ON l.id = r.lead_id JOIN lists s ON s.id = r.list_id
          WHERE r.started_at >= ? ORDER BY r.started_at`,
       )
-      .all(Number(since) || 0) as { started_at: number; duration_sec: number; status: string; country: string; lead_id: string; list_name: string; script: string | null }[])
-      .map((r) => ({ startedAt: r.started_at, durationSec: r.duration_sec, status: r.status, country: r.country, leadId: r.lead_id, listName: r.list_name, script: r.script || '' }));
+      .all(Number(since) || 0) as { started_at: number; duration_sec: number; status: string; country: string; industry: string; lead_id: string; list_name: string; script: string | null }[])
+      .map((r) => ({ startedAt: r.started_at, durationSec: r.duration_sec, status: r.status, country: r.country, industry: r.industry || '', leadId: r.lead_id, listName: r.list_name, script: r.script || '' }));
   }
 
   /** The notes written on calls made with one pitch, newest first, for improving that pitch. */

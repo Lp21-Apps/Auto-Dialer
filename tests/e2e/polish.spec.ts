@@ -223,6 +223,8 @@ test('my results, warm leads, note tags and cleaning up old leads', async () => 
     await expect(page.getByTestId('res-time')).toContainText('4:30');
     await expect(page.getByTestId('res-day')).toHaveCount(14);
     await expect(page.getByTestId('res-countries')).toContainText('Bulgaria');
+    await expect(page.getByTestId('res-industries').locator('thead th')).toHaveText(['Industry', 'Calls', 'Picked up', 'Pitched', 'Meetings']);
+    await expect(page.getByTestId('res-industries').locator('tbody tr')).not.toHaveCount(0);
     await page.getByTestId('res-days-7').click();
     await expect(page.getByTestId('res-day')).toHaveCount(7);
     await page.getByTestId('res-days-30').click();
@@ -833,13 +835,32 @@ test('Claude writes objection answers and voicemails, and a pitch from an attach
     await page.getByTestId('claude-save').click();
     await expect(page.getByTestId('claude-modal')).toHaveCount(0);
 
-    // Without a pitch there is nothing to work from.
-    await page.getByTestId('vm-write').click();
-    await expect(toastText(page)).toContainText('Write your pitch first');
-
-    // A text document: Claude gets its text, and the description is optional.
+    // Without a pitch there is nothing to work from, until a document is attached: then it works without a pitch.
     const agenda = join(profile, 'Summit agenda.txt');
     writeFileSync(agenda, 'Logistics Summit 2027\nDay 1: keynote on empty kilometres\nDay 2: workshops');
+    await page.getByTestId('vm-write').click();
+    await expect(page.getByTestId('claude-write-need')).toBeVisible();
+    await expect(page.getByTestId('claude-write-go')).toBeDisabled();
+    await a.openFrom(agenda);
+    await page.getByTestId('claude-write-attach').click();
+    await expect(page.getByTestId('claude-write-doc-name')).toContainText('Summit agenda.txt');
+    await page.getByTestId('claude-write-wish').fill('Mention the date.');
+    await page.getByTestId('claude-write-go').click();
+    await expect(page.getByTestId('claude-write-modal')).toHaveCount(0);
+    expect(claude.seen.at(-1)!.system).toContain('You write voicemail scripts');
+    expect(claude.seen.at(-1)!.user).toContain('There is no pitch yet');
+    expect(claude.seen.at(-1)!.user).toContain('<document name="Summit agenda.txt">\nLogistics Summit 2027');
+    expect(claude.seen.at(-1)!.user).toContain('Mention the date.');
+    expect(claude.seen.at(-1)!.user).not.toContain('<pitch>');
+    // The voicemail that fits the lead shows by itself: nobody was called yet, so it is the first one.
+    await expect(page.getByTestId('vm-which')).toContainText('First voicemail');
+    await expect(page.getByTestId('vm-read')).toContainText('I am calling about freight costs');
+    await expect(page.getByTestId('vm-read')).not.toContainText('my last try');
+    await page.getByTestId('vm-all').click();
+    await expect(page.getByTestId('vm-read').locator('.pLine.h')).toHaveText(['First voicemail:', 'Second voicemail:', 'Last voicemail:']);
+    await page.getByTestId('vm-all').click();
+
+    // A text document: Claude gets its text, and the description is optional.
     await page.getByTestId('tab-pitch').click();
     await page.getByTestId('pitch-write').click();
     await expect(page.getByTestId('write-pitch-go')).toBeDisabled();
@@ -882,8 +903,14 @@ test('Claude writes objection answers and voicemails, and a pitch from an attach
     await page.getByTestId('tab-objections').click();
     await expect(page.getByTestId('objection')).toHaveCount(4);
     await page.getByTestId('objections-write').click();
-    await page.getByTestId('ask-input').fill('They say they use Excel');
-    await page.getByTestId('ask-ok').click();
+    await page.getByTestId('claude-write-wish').fill('They say they use Excel');
+    await a.openFrom(pdf);
+    await page.getByTestId('claude-write-attach').click();
+    await expect(page.getByTestId('claude-write-doc-name')).toContainText('agenda.pdf');
+    await page.getByTestId('claude-write-go').click();
+    await expect(page.getByTestId('claude-write-modal')).toHaveCount(0);
+    expect(Buffer.from(claude.seen.at(-1)!.pdf, 'base64').toString()).toContain('%PDF-1.4'); // the document went along
+    expect(claude.seen.at(-1)!.user).toContain('<pitch>');
     await expect(page.getByTestId('objection')).toHaveCount(6);
     await expect(toastText(page)).toContainText('Claude added 2 objection answers.');
     expect(claude.seen.at(-1)!.user).toContain('They say they use Excel');
@@ -891,17 +918,118 @@ test('Claude writes objection answers and voicemails, and a pitch from an attach
     await page.getByTestId('objection').filter({ hasText: 'We use Excel' }).click();
     await expect(page.getByTestId('objection-answer')).toContainText('Many of our clients did');
 
-    // Voicemails: three of them, laid out with headings.
+    // Voicemails from the pitch: writing again asks before it replaces the ones that are there.
     await page.getByTestId('tab-voicemail').click();
     await page.getByTestId('vm-write').click();
-    await expect(page.getByTestId('vm-read').locator('.pLine.h')).toHaveText(['First voicemail:', 'Second voicemail:', 'Last voicemail:']);
-    // Writing again asks before it replaces them.
-    await page.getByTestId('vm-write').click();
+    await page.getByTestId('claude-write-go').click();
     await expect(page.getByTestId('ask-dialog')).toContainText('replaces the voicemail text');
     await page.getByTestId('ask-cancel').click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('claude-write-modal')).toHaveCount(0);
+
+    // Everything in one go: the pitch, then the objection answers and the voicemails written from it.
+    await page.getByTestId('tab-pitch').click();
+    await page.getByTestId('pitch-write').click();
+    await page.getByTestId('write-pitch-brief').fill('We sell tickets to the Logistics Summit.');
+    await page.getByTestId('write-pitch-all').check();
+    await expect(page.getByTestId('write-pitch-foot')).toContainText('the voicemails are replaced');
+    const before = claude.seen.length;
+    await page.getByTestId('write-pitch-go').click();
+    await expect(page.getByTestId('write-pitch-modal')).toHaveCount(0);
+    expect(claude.seen.slice(before).map((r) => r.system.split('\n')[0].slice(0, 40))).toEqual([
+      'You write cold-call pitch scripts for a ', 'You write short answers to common object', 'You write voicemail scripts for a sales ',
+    ]);
+    expect(claude.seen.at(-1)!.user).toContain('<pitch>\nOpening:'); // written from the pitch Claude just made
   } finally {
     await a.close();
     await claude.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('stars, hidden columns, the shortcut card and remembered import columns', async () => {
+  const profile = newProfile();
+  let a = await launch(profile);
+  let { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+
+    // A star: the lead is marked, shows under Starred, counts as warm, and is called first.
+    const elena = rows(page).filter({ hasText: 'Elena Petrova' });
+    await expect(elena.getByTestId('row-star')).toHaveAttribute('aria-pressed', 'false');
+    await elena.getByTestId('row-star').click();
+    await expect(elena.getByTestId('row-star')).toHaveAttribute('aria-pressed', 'true');
+    await expect(elena.getByTestId('lead-warm')).toHaveAttribute('title', /You starred this lead/);
+    await page.getByTestId('filter').selectOption('starred');
+    expect(await rowNames(page)).toEqual(['Elena Petrova']);
+    await page.getByTestId('filter').selectOption('all');
+    await expect(rows(page)).toHaveCount(3);
+    await key(page, 'p');
+    await expect(page.getByTestId('current-name')).toHaveText('Elena Petrova'); // third in the list, first to be called
+    await key(page, 'p');
+
+    // Columns: hiding takes the column off the screen, not out of the lead.
+    await expect(page.getByTestId('lead-email').first()).toBeVisible();
+    await page.getByTestId('btn-columns').click();
+    await page.getByTestId('col-email').uncheck();
+    await expect(page.getByTestId('columns-menu')).toBeVisible(); // ticking does not close the menu
+    await page.getByTestId('col-industry').uncheck();
+    await expect(page.getByTestId('lead-email')).toHaveCount(0);
+    await expect(page.getByTestId('lead-industry')).toHaveCount(0);
+    await expect(page.locator('table.leads thead th')).toHaveText([/^#$/, /Timezone/, /Country/, /Company/, /Job Title/, /Name/, 'Mobile', 'Work Number', 'Notes', /Status/, /Calls/, '']);
+    await expect(page.getByTestId('btn-columns')).toContainText('Columns (2 hidden)');
+    await page.keyboard.press('Escape');
+    await expect(rows(page).first().getByTestId('lead-status')).toBeVisible();
+    // The hidden details are still there: search finds them, and the edit box shows them.
+    await page.getByTestId('search').fill('maria@example.com');
+    expect(await rowNames(page)).toEqual(['Maria Koleva']);
+    await page.getByTestId('search').fill('');
+
+    // The shortcut card opens on the ? key.
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Shift+?');
+    await expect(page.getByTestId('keys-modal')).toContainText('Skip this lead');
+    await expect(page.getByTestId('keys-statuses').locator('tr')).not.toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('keys-modal')).toHaveCount(0);
+    await a.close();
+
+    // After a restart the star and the hidden columns are as they were left.
+    a = await launch(profile);
+    page = a.page;
+    await expect(rows(page).filter({ hasText: 'Elena Petrova' }).getByTestId('row-star')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('lead-email')).toHaveCount(0);
+    await page.getByTestId('btn-columns').click();
+    await page.getByTestId('col-all').click();
+    await expect(page.getByTestId('lead-email').filter({ hasText: 'maria@example.com' })).toHaveCount(1); // nothing was lost
+    await expect(page.getByTestId('lead-industry').first()).toHaveText('Logistics');
+    await page.keyboard.press('Escape');
+
+    // Import: a sheet with its own headers is matched by hand once, and by itself the next time.
+    const sheet = (rowsText: string[]) => ['Contact\tReach\tOffice\tRemarks', ...rowsText].join('\n');
+    await page.getByTestId('btn-paste').click();
+    await page.getByTestId('paste-text').fill(sheet(['Petar Petrov\t0884127741\tAlpha Ltd\tfirst']));
+    await expect(page.getByTestId('import-remembered')).toHaveCount(0);
+    await page.getByTestId('import-header').check();
+    await page.getByTestId('import-col-0').selectOption('name');
+    await page.getByTestId('import-col-1').selectOption('mobile');
+    await page.getByTestId('import-col-2').selectOption('company');
+    await page.getByTestId('import-col-3').selectOption('notes');
+    await page.getByTestId('import-go').click();
+    await expect(page.getByTestId('import-modal')).toHaveCount(0);
+    await expect(rows(page).filter({ hasText: 'Petar Petrov' }).getByTestId('lead-company')).toHaveText('Alpha Ltd');
+    await page.getByTestId('btn-paste').click();
+    await page.getByTestId('paste-text').fill(sheet(['Georgi Georgiev\t0884127742\tBeta Ltd\tsecond']));
+    await expect(page.getByTestId('import-remembered')).toBeVisible();
+    await expect(page.getByTestId('import-header')).toBeChecked();
+    await expect(page.getByTestId('import-col-2')).toHaveValue('company');
+    await expect(page.getByTestId('import-col-3')).toHaveValue('notes');
+    await page.getByTestId('import-go').click();
+    await expect(rows(page).filter({ hasText: 'Georgi Georgiev' }).getByTestId('lead-company')).toHaveText('Beta Ltd');
+  } finally {
+    await a.close();
   }
   expect(errors).toEqual([]);
 });
