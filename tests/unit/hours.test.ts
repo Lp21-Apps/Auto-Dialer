@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inCallingHours, leadTime, nextOpening, parseOffset, type HoursSettings } from '../../src/shared/hours';
+import { inCallingHours, leadTime, nextOpening, offsetText, parseOffset, zoneOf, type HoursSettings } from '../../src/shared/hours';
 import { makeLead } from '../../src/shared/importer';
 import { SessionEngine, type EngineHost } from '../../src/shared/session';
 import { DEFAULT_SETTINGS, normalizeSettings, type Settings } from '../../src/shared/types';
@@ -111,5 +111,53 @@ describe('the session respects calling hours', () => {
     off.engine.start();
     expect(off.engine.current?.name).toBe('Lead 0');
     expect(off.engine.waitingForHours()).toEqual({ count: 0, opensAt: null });
+  });
+});
+
+describe('lead time worked out from the country', () => {
+  it('knows a time zone for every country in the list, and the computer knows each zone', async () => {
+    const { ZONE_CODES, zoneName, utcOffsetMin, isoFor } = await import('../../src/shared/zones');
+    const { COUNTRIES } = await import('../../src/shared/countries');
+    const now = Date.UTC(2026, 11, 3, 12, 0);
+    for (const iso of ZONE_CODES) expect(utcOffsetMin(zoneName(iso), now), iso).not.toBeNull();
+    for (const c of COUNTRIES) expect(zoneName(isoFor(c[1], '')?.iso || ''), c[1]).not.toBe('');
+  });
+
+  it('works out the difference to the rep, summer and winter', async () => {
+    const { autoOffset, utcOffsetMin } = await import('../../src/shared/zones');
+    const winter = new Date(2026, 11, 3, 12, 0).getTime();
+    const summer = new Date(2026, 6, 3, 12, 0).getTime();
+    expect(utcOffsetMin('Europe/Skopje', winter)).toBe(60);
+    expect(utcOffsetMin('Europe/Skopje', summer)).toBe(120);
+    expect(utcOffsetMin('No/Such_Zone', winter)).toBeNull();
+    expect(autoOffset('Bulgaria', '', winter)).toEqual({ minutes: 60, approx: false, iso: 'BG' });
+    expect(autoOffset('UK', '', winter)?.minutes).toBe(-60);
+    expect(autoOffset('india', '', winter)?.minutes).toBe(270);
+    // Dubai has no summer time: 3 hours ahead in winter, 2 in summer.
+    expect(autoOffset('UAE', '', winter)?.minutes).toBe(180);
+    expect(autoOffset('UAE', '', summer)?.minutes).toBe(120);
+    // A country with several zones is "about".
+    expect(autoOffset('USA', '', winter)).toEqual({ minutes: -360, approx: true, iso: 'US' });
+    // No country: the dialing code of the number is used.
+    expect(autoOffset('', '+4915112345678', winter)).toEqual({ minutes: 0, approx: false, iso: 'DE' });
+    expect(autoOffset('', '+12125550100', winter)?.approx).toBe(true);
+    expect(autoOffset('Atlantis', '0884127730', winter)).toBeNull();
+  });
+
+  it('prefers what the CRM wrote, and falls back to the country', () => {
+    const now = new Date(2026, 11, 3, 12, 0).getTime();
+    expect(zoneOf({ timezone: '-6', country: 'Bulgaria' }, now)).toEqual({ minutes: -360, from: 'written', approx: false });
+    expect(zoneOf({ timezone: '', country: 'Bulgaria' }, now)).toEqual({ minutes: 60, from: 'auto', approx: false });
+    expect(zoneOf({ timezone: 'unknown', country: 'Bulgaria' }, now).from).toBe('auto');
+    expect(zoneOf({ timezone: '', country: '' }, now)).toEqual({ minutes: 0, from: 'none', approx: false });
+    expect(zoneOf({ timezone: 'unknown' }, now)).toEqual({ minutes: null, from: 'none', approx: false });
+    expect(leadTime({ timezone: '', country: 'Bulgaria' }, now)).toBe('13:00');
+    expect(offsetText(60)).toBe('+1');
+    expect(offsetText(-360)).toBe('-6');
+    expect(offsetText(330)).toBe('+5:30');
+    // Calling hours follow the worked-out time: 12:00 in Skopje is 18:00 in Singapore.
+    const hours = { callingHours: true, callFrom: '09:00', callTo: '17:00', skipWeekends: false };
+    expect(inCallingHours({ timezone: '', country: 'Bulgaria' }, hours, now)).toBe(true);
+    expect(inCallingHours({ timezone: '', country: 'Singapore' }, hours, now)).toBe(false);
   });
 });

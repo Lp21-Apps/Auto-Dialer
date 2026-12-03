@@ -209,7 +209,7 @@ export class SessionEngine {
     // 1 and 2. Queued leads, then retries, but only those whose own local time is inside calling hours.
     const s = this.host.settings();
     // Not while a lead is on hold or snoozed, outside its calling hours, or on the do-not-call list.
-    const ok = (l: Lead) => l.holdUntil == null && inCallingHours(l.timezone, s, now) && !this.host.isBlocked?.(l);
+    const ok = (l: Lead) => l.holdUntil == null && inCallingHours(l, s, now) && !this.host.isBlocked?.(l);
     const first = this.host.priority ? pool.find((l) => (l.status === 'Queued' || l.pendingRetry) && ok(l) && this.host.priority!(l)) : null;
     return first || pool.find((l) => l.status === 'Queued' && ok(l)) || pool.find((l) => l.pendingRetry && ok(l)) || null;
   }
@@ -235,7 +235,7 @@ export class SessionEngine {
     for (const l of this.leads) {
       if (l.id === excludeId || !(l.status === 'Queued' || l.pendingRetry) || l.holdUntil != null || this.host.isBlocked?.(l)) continue;
       if (inside && !inside.has(l.id)) continue;
-      const t = nextOpening(l.timezone, s, now);
+      const t = nextOpening(l, s, now);
       if (t == null) continue;
       count++;
       if (opensAt == null || t < opensAt) opensAt = t;

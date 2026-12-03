@@ -5,7 +5,7 @@ import { parseHotkey } from '../../../shared/hotkey';
 import { buildLeads, FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
 import { dayRecap, dayStart, groupAgenda, recapText, type AgendaItem, type Objection, type SearchHit } from '../../../shared/daily';
 import { fmtStamp } from '../../../shared/exporter';
-import { leadTime } from '../../../shared/hours';
+import { leadTime, zoneOf } from '../../../shared/hours';
 import { statusDef, statusToken } from '../../../shared/statuses';
 import { bestHours, type EmailTemplate } from '../../../shared/extras';
 import { MAX_LEADS_PER_LIST, TEXT_SIZES, uid } from '../../../shared/types';
@@ -702,8 +702,8 @@ function SettingsModal() {
             </label>
           </div>
           <div className="small muted" style={{ marginTop: 3 }}>
-            Uses the "Timezone vs Skopje" column: +1 means the lead is one hour ahead of you, -6 six hours behind. An empty cell
-            means the same time as you. Leads outside their hours are skipped and come back when their hours open. Callbacks and
+            Uses the "Timezone vs Skopje" column: +1 means the lead is one hour ahead of you, -6 six hours behind. When that cell
+            is empty the time is worked out from the lead's country, or from the country code of the number. Leads outside their hours are skipped and come back when their hours open. Callbacks and
             follow-ups you scheduled are always called at the agreed time.
           </div>
         </div>
@@ -1055,7 +1055,7 @@ function AgendaModal() {
               <span className="who">
                 <b>{i.name || i.number}</b>{i.company ? `, ${i.company}` : ''}
                 {i.listId !== activeListId && <span className="muted small"> in "{i.listName}"</span>}
-                {i.timezone && <span className="muted small"> ({leadTime(i.timezone)} there now)</span>}
+                {zoneOf(i).from !== 'none' && <span className="muted small"> ({leadTime(i)} there now)</span>}
               </span>
               <span className="btns">
                 <button className="small" data-testid="agenda-show" onClick={() => void goToLead(i.listId, i.id)}>Show</button>

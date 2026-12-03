@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { fmtDur, ordinal } from '../../../shared/format';
 import { bestHours, colleagues, leadHistory } from '../../../shared/extras';
 import { fmtStamp } from '../../../shared/exporter';
-import { leadTime } from '../../../shared/hours';
+import { leadTime, offsetText, zoneOf } from '../../../shared/hours';
 import { outsideHoursText } from '../../../shared/session';
 import { dialsWorkNumber, hasBothNumbers } from '../../../shared/phone';
 import { dayRecap, dayStart, timeAdvice } from '../../../shared/daily';
@@ -118,7 +118,7 @@ function CurrentCard() {
             {next.company ? ' at ' + next.company : ''}
             {isCallbackDue(next) ? (next.status === 'Pitched' ? ' (follow-up due)' : ' (callback due)') : next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
           </div>
-          {timeAdvice(next.timezone) && !isCallbackDue(next) && <div className="timeWarn" data-testid="time-warn">{timeAdvice(next.timezone)}</div>}
+          {timeAdvice(next) && !isCallbackDue(next) && <div className="timeWarn" data-testid="time-warn">{timeAdvice(next)}</div>}
           <BestTime country={next.country} />
           <div className="muted small" style={{ marginTop: 6 }}>
             {done} of {leads.length} done. Press <b>{state.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.
@@ -132,7 +132,8 @@ function CurrentCard() {
   const history = leadHistory(l, engine.records);
   const peers = colleagues(l, leads);
   const counting = state.countdown != null;
-  const advice = timeAdvice(l.timezone);
+  const advice = timeAdvice(l);
+  const zone = zoneOf(l);
   const warm = warmNow().get(l.id);
   const both = hasBothNumbers(l);
   const viaWork = dialsWorkNumber(l);
@@ -193,7 +194,8 @@ function CurrentCard() {
         {l.email && (<><dt>Email</dt><dd data-testid="current-email"><button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button></dd></>)}
         {linkedinUrl(l.linkedin) && (<><dt>LinkedIn</dt><dd><button className="linkBtn" data-testid="current-linkedin" title={linkedinUrl(l.linkedin)} onClick={() => void openLink('linkedin', l.linkedin)}>Open profile</button></dd></>)}
         {l.country && (<><dt>Country</dt><dd>{l.country}</dd></>)}
-        {l.timezone && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje, {leadTime(l.timezone)} there now</span></dd></>)}
+        {zone.from === 'written' && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje, {leadTime(l)} there now</span></dd></>)}
+        {zone.from === 'auto' && (<><dt>Local time</dt><dd data-testid="current-tz">{zone.approx ? 'about ' : ''}{leadTime(l)} <span className="muted small">there now ({offsetText(zone.minutes || 0)}h, worked out from the {l.country ? 'country' : 'number'}{zone.approx ? ': it has several time zones' : ''})</span></dd></>)}
         {l.industry && (<><dt>Industry</dt><dd data-testid="current-industry">{l.industry}</dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
         {warm && (<><dt>Warm lead</dt><dd className="small" data-testid="warm-why"><span className="pill warm">Warm</span> {warm.reasons.join('. ')}.</dd></>)}

@@ -559,10 +559,10 @@ export async function callLead(id: string): Promise<void> {
     if (!ok) return;
   }
   // A manual call outside the lead's calling hours is allowed, but the rep is told what time it is there.
-  if (target && !isCallbackDue(target) && !inCallingHours(target.timezone, s) && engine.current?.id !== id) {
+  if (target && !isCallbackDue(target) && !inCallingHours(target, s) && engine.current?.id !== id) {
     const ok = await confirmBox(
       'Outside calling hours',
-      `It is ${leadTime(target.timezone)} for ${leadName(id)} right now, outside the calling hours (${s.callFrom} to ${s.callTo}${s.skipWeekends ? ', weekdays' : ''}). Call anyway?`,
+      `It is ${leadTime(target)} for ${leadName(id)} right now, outside the calling hours (${s.callFrom} to ${s.callTo}${s.skipWeekends ? ', weekdays' : ''}). Call anyway?`,
       'Call anyway',
     );
     if (!ok) return;

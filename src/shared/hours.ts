@@ -1,4 +1,5 @@
 import { parseTime } from './format';
+import { autoOffset } from './zones';
 
 /** The part of the settings that describes calling hours. */
 export interface HoursSettings {
@@ -14,7 +15,8 @@ export interface HoursSettings {
  * Understands "+1", "-6", "1", "+5.5", "+5:30", "2h", "3 hours ahead", "2h behind", "UTC+2", "GMT-5".
  * Returns minutes. An empty cell or "same" is 0. Null when it cannot be read.
  */
-export function parseOffset(text: unknown): number | null {
+export function parseOffset(text: unknown, now = Date.now()): number | null {
+  if (text && typeof text === 'object') return zoneOf(text as ZoneSource, now).minutes;
   const raw = String(text ?? '').trim().toLowerCase();
   if (!raw || /^(same|0+|none|-)$/.test(raw)) return 0;
   const behind = /behind|earlier|minus/.test(raw);
@@ -31,6 +33,41 @@ export function parseOffset(text: unknown): number | null {
   return (negative ? -1 : 1) * (hours * 60 + minutes);
 }
 
+/** What the time difference is read from: the CRM's Timezone cell, or else the lead's country and number. */
+export interface ZoneSource {
+  timezone?: unknown;
+  country?: unknown;
+  number?: unknown;
+}
+
+export interface Zone {
+  /** Minutes ahead of the rep. Null when nothing is known and the cell could not be read. */
+  minutes: number | null;
+  /** written: from the Timezone cell. auto: worked out from the country or number. none: not known (taken as the rep's own time). */
+  from: 'written' | 'auto' | 'none';
+  /** The country has several time zones: the time is the main zone's. */
+  approx: boolean;
+}
+
+/**
+ * The lead's time difference to the rep. The Timezone cell wins when it is filled in and readable;
+ * otherwise it is worked out from the country, or from the dialing code of the number.
+ */
+export function zoneOf(src: ZoneSource | null | undefined, now = Date.now()): Zone {
+  const cell = String(src?.timezone ?? '').trim();
+  const written = parseOffset(cell);
+  if (cell && written != null) return { minutes: written, from: 'written', approx: false };
+  const auto = autoOffset(src?.country, src?.number, now);
+  if (auto) return { minutes: auto.minutes, from: 'auto', approx: auto.approx };
+  return { minutes: written, from: 'none', approx: false };
+}
+
+/** "+1", "-6", "+5:30": a time difference the way the CRM writes it. */
+export function offsetText(minutes: number): string {
+  const a = Math.abs(minutes);
+  return `${minutes < 0 ? '-' : '+'}${Math.floor(a / 60)}${a % 60 ? ':' + String(a % 60).padStart(2, '0') : ''}`;
+}
+
 const minutesOf = (hhmm: string, fallback: number): number => {
   const t = parseTime(hhmm);
   return t ? +t.slice(0, 2) * 60 + +t.slice(3) : fallback;
@@ -38,7 +75,7 @@ const minutesOf = (hhmm: string, fallback: number): number => {
 
 /** The lead's wall clock, as a Date whose local fields (getHours, getDay...) read the lead's time. */
 export function leadClock(timezone: unknown, now = Date.now()): Date {
-  return new Date(now + (parseOffset(timezone) ?? 0) * 60_000);
+  return new Date(now + (parseOffset(timezone, now) ?? 0) * 60_000);
 }
 
 /** "14:32" in the lead's local time. */

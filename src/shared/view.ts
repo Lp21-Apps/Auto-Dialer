@@ -49,7 +49,7 @@ export function distinct(leads: Lead[], field: 'country' | 'industry'): { value:
 
 function keyOf(l: Lead, key: SortKey): string | number {
   switch (key) {
-    case 'timezone': return parseOffset(l.timezone) ?? 0;
+    case 'timezone': return parseOffset(l) ?? 0;
     case 'calls': return l.attempts || 0;
     case 'status': return statusLabel(l).toLowerCase();
     default: return normKey(l[key]);
