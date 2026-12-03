@@ -161,6 +161,10 @@ export interface Settings {
   agendaOnStart: boolean;
   /** Show today's recap when a calling session of some length finishes by itself. */
   recapOnDone: boolean;
+  /** A lead that did not answer is tried again in the other half of the day, not minutes later. */
+  retrySpread: boolean;
+  /** Lower rows in the list, so more leads fit on the screen. */
+  compactRows: boolean;
 }
 
 export const THEMES = ['system', 'light', 'dark'] as const;
@@ -209,6 +213,8 @@ export const DEFAULT_SETTINGS: Settings = {
   doubleDial: false,
   agendaOnStart: true,
   recapOnDone: true,
+  retrySpread: true,
+  compactRows: false,
 };
 
 /** Clamp and fill a settings object that came from storage or the UI. */
@@ -260,6 +266,8 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     doubleDial: !!s.doubleDial,
     agendaOnStart: !!s.agendaOnStart,
     recapOnDone: !!s.recapOnDone,
+    retrySpread: !!s.retrySpread,
+    compactRows: !!s.compactRows,
   };
 }
 

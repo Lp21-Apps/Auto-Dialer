@@ -24,10 +24,11 @@ export interface Launched {
 
 export const newProfile = () => mkdtempSync(join(tmpdir(), 'auto-dialer-e2e-'));
 
+// Most tests were written for retries at the end of the list, so a fresh profile starts with "another time of day" off.
 export async function launch(userData = newProfile(), extraEnv: Record<string, string> = {}): Promise<Launched> {
   const app = await electron.launch({
     args: ['.', '--no-sandbox'],
-    env: { ...process.env, AUTO_DIALER_USER_DATA: userData, AUTO_DIALER_FAKE_HOTKEYS: '1', AUTO_DIALER_SHEETS_TEST: '1', ...extraEnv, ELECTRON_RENDERER_URL: '' },
+    env: { ...process.env, AUTO_DIALER_USER_DATA: userData, AUTO_DIALER_FAKE_HOTKEYS: '1', AUTO_DIALER_SHEETS_TEST: '1', AUTO_DIALER_TEST_SETTINGS: '{"retrySpread":false}', ...extraEnv, ELECTRON_RENDERER_URL: '' },
   });
   // Fake dialer: record what would be handed to Windows instead of opening Linkus.
   await app.evaluate(({ shell }) => {

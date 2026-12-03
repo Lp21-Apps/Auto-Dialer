@@ -173,3 +173,11 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
   under it and never moves. Below 901px `.callScroll` is `display: contents` and `order` puts the numbers last.
 - The add-lead form is folded behind `btn-add-lead` (local state in `ListPanel`).
 - CSS only for the toasts: `.toast:nth-last-child(n+3)` hides all but the two newest. Their text is still in the DOM.
+
+## Retry timing and compact rows (1.14.0)
+
+- `src/shared/retry.ts`: `retryTime(lead, hours)` is the first moment, 3 hours or more after `lastCalledAt`, inside
+  calling hours and in the other half (split at noon) of the lead's own day. It depends only on the last call, so the
+  engine caches it per lead (`retryAt`). `pickNext` leaves out pending retries whose time has not come when
+  `settings.retrySpread` is on; `waitingForRetry()` feeds the toast and the `retry-wait` call card.
+- `settings.compactRows` switches the list's row height (52 to 34) for the virtual scroll and adds `table.leads.compact`.

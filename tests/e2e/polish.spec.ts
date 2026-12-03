@@ -757,3 +757,54 @@ test('everything fits on one screen: the window does not scroll and the result b
   }
   expect(errors).toEqual([]);
 });
+
+test('retries wait for another time of day, and the list can have lower rows', async () => {
+  const a = await launch(newProfile(), { AUTO_DIALER_TEST_SETTINGS: '' }); // the settings a new user gets
+  const { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+    await page.getByTestId('btn-settings').click();
+    await expect(page.getByTestId('set-retry-spread')).toBeChecked(); // on from the start
+    await page.getByTestId('set-compact').check();
+    await page.getByTestId('settings-save').click();
+
+    // Lower rows: one line each.
+    const row = await rows(page).first().boundingBox();
+    expect(Math.round(row!.height)).toBe(34);
+
+    await key(page, 'p');
+    await expect(page.getByTestId('current-name')).toHaveText('Ivan Ivanov');
+    await key(page, '1'); // No Answer
+    await expect(toastText(page)).toContainText('Ivan Ivanov: No Answer (will retry at another time of day)');
+    await expect(page.getByTestId('current-name')).toHaveText('Maria Koleva');
+    await key(page, '3'); // Voicemail
+    await expect(page.getByTestId('current-name')).toHaveText('Elena Petrova');
+    await key(page, '4'); // Not Interested
+
+    // Only the two that did not answer are left: they are not dialed again now.
+    await expect(page.getByTestId('current-card')).toHaveAttribute('data-state', 'retry-wait');
+    await expect(page.getByTestId('retry-text')).toContainText('2 leads did not answer and wait for another time of day. The next one is back at');
+    await expect(page.getByTestId('btn-start')).toHaveText('Start');
+    await key(page, 'p');
+    expect(await a.dialed()).toHaveLength(3);
+
+    // A row can still be called by hand.
+    await rows(page).first().getByTestId('row-call').click();
+    await expect(page.getByTestId('current-name')).toHaveText('Ivan Ivanov');
+    expect(await a.dialed()).toHaveLength(4);
+    await key(page, '4');
+
+    // Switched off, the lead that is left is next again right away.
+    await page.getByTestId('btn-settings').click();
+    await page.getByTestId('set-retry-spread').uncheck();
+    await page.getByTestId('set-compact').uncheck();
+    await page.getByTestId('settings-save').click();
+    await expect(page.getByTestId('next-up')).toHaveText('Maria Koleva');
+    expect(Math.round((await rows(page).first().boundingBox())!.height)).toBe(52);
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});

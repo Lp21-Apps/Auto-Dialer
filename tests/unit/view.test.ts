@@ -67,7 +67,7 @@ describe('the dialer follows the view', () => {
     const toasts: string[] = [];
     const state = { view };
     const host: EngineHost = {
-      settings: () => ({ ...DEFAULT_SETTINGS, maxAttempts: 2 }), dial: async () => {}, dialSource: () => 'uri', toast: (m) => toasts.push(m),
+      settings: () => ({ ...DEFAULT_SETTINGS, maxAttempts: 2, retrySpread: false }), dial: async () => {}, dialSource: () => 'uri', toast: (m) => toasts.push(m),
       saveLeads: () => {}, deleteLeads: () => {}, clearList: () => {}, addRecord: () => {}, deleteRecords: () => {}, deleteRecordsForList: () => {}, changed: () => {},
       callOrder: (ls) => arrange(ls, state.view),
     };

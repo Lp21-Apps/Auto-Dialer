@@ -1,5 +1,6 @@
 import { cleanDial, hasBothNumbers, recleanLead } from './phone';
 import { inCallingHours, nextOpening } from './hours';
+import { retryTime, retryWaitText } from './retry';
 import { isCallbackDue, isOnHold, isOpen, statusDef } from './statuses';
 import { HOLD_AFTER_CALLS, HOLD_DAYS, HOLD_MS, uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
 
@@ -137,6 +138,8 @@ export class SessionEngine {
   private undoStack: UndoEntry[] = [];
   /** Leads already called a second time in a row (double dial), by the day it happened. */
   private doubled = new Map<string, number>();
+  /** When each waiting lead may be retried, worked out once per call made to it. */
+  private retryCache = new Map<string, { key: string; at: number }>();
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Short wait between hanging up and dialing the next lead. */
   private advanceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -211,7 +214,8 @@ export class SessionEngine {
     // 1 and 2. Queued leads, then retries, but only those whose own local time is inside calling hours.
     const s = this.host.settings();
     // Not while a lead is on hold or snoozed, outside its calling hours, or on the do-not-call list.
-    const ok = (l: Lead) => l.holdUntil == null && inCallingHours(l, s, now) && !this.host.isBlocked?.(l);
+    // Nor, when retries are spread over the day, a lead that did not answer a short while ago.
+    const ok = (l: Lead) => l.holdUntil == null && inCallingHours(l, s, now) && !this.host.isBlocked?.(l) && this.retryAt(l, now) == null;
     const first = this.host.priority ? pool.find((l) => (l.status === 'Queued' || l.pendingRetry) && ok(l) && this.host.priority!(l)) : null;
     return first || pool.find((l) => l.status === 'Queued' && ok(l)) || pool.find((l) => l.pendingRetry && ok(l)) || null;
   }
@@ -243,6 +247,43 @@ export class SessionEngine {
       if (opensAt == null || t < opensAt) opensAt = t;
     }
     return { count, opensAt };
+  }
+
+  /** When a lead waiting for another try may be called again, or null when that is now. Remembered per lead and call. */
+  private retryAt(l: Lead, now: number): number | null {
+    const s = this.host.settings();
+    if (!s.retrySpread || !l.pendingRetry || !l.lastCalledAt) return null;
+    const key = `${l.lastCalledAt}|${l.timezone}|${l.country}|${l.number}|${s.callingHours}|${s.callFrom}|${s.callTo}|${s.skipWeekends}`;
+    const hit = this.retryCache.get(l.id);
+    let at: number | null;
+    if (hit && hit.key === key) at = hit.at;
+    else {
+      at = retryTime(l, s);
+      if (at != null) this.retryCache.set(l.id, { key, at });
+    }
+    return at != null && at > now ? at : null;
+  }
+
+  /**
+   * Leads that did not answer and are waiting for another time of day, and when the first of them is back
+   * (in the rep's time). Only with "another time of day" switched on.
+   */
+  waitingForRetry(excludeId?: string | null): { count: number; readyAt: number | null } {
+    const s = this.host.settings();
+    if (!s.retrySpread) return { count: 0, readyAt: null };
+    const now = this.now();
+    const inside = this.host.callOrder ? new Set(this.host.callOrder(this.leads).map((l) => l.id)) : null;
+    let count = 0;
+    let readyAt: number | null = null;
+    for (const l of this.leads) {
+      if (l.id === excludeId || !l.pendingRetry || l.holdUntil != null || this.host.isBlocked?.(l)) continue;
+      if (inside && !inside.has(l.id)) continue;
+      const t = this.retryAt(l, now);
+      if (t == null) continue;
+      count++;
+      if (readyAt == null || t < readyAt) readyAt = t;
+    }
+    return { count, readyAt };
   }
 
   /** Callbacks whose time has come, most overdue first. */
@@ -375,15 +416,18 @@ export class SessionEngine {
         const waiting = excludeId ? this.leads.find((l) => l.id === excludeId && isOpen(l, this.now())) : null;
         const hours = this.waitingForHours(excludeId);
         const outside = this.waitingOutsideSelection();
+        const later = this.waitingForRetry();
         this.host.toast(
           hours.count
             ? outsideHoursText(hours)
+            : later.count
+            ? retryWaitText(later)
             : outside
               ? `This selection is done. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: press "Back to the full list" above the list to carry on.`
               : waiting
               ? `No other leads to call. ${label(waiting)} is still waiting: press Start to call again.`
               : 'List complete.',
-          hours.count || waiting || outside ? 6000 : undefined,
+          hours.count || waiting || outside || later.count ? 6000 : undefined,
         );
         this.host.finished?.(this.state.sessionCalls);
       }
@@ -418,13 +462,16 @@ export class SessionEngine {
       this.state.running = false;
       const hours = this.waitingForHours();
       const outside = this.waitingOutsideSelection();
+      const later = this.waitingForRetry();
       this.host.toast(
         hours.count
           ? outsideHoursText(hours)
+          : later.count
+          ? retryWaitText(later)
           : outside
             ? `Nothing left to call in this selection. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: press "Back to the full list" above the list.`
             : 'Nothing left to call. Use List options to re-queue leads.',
-        hours.count || outside ? 6000 : undefined,
+        hours.count || outside || later.count ? 6000 : undefined,
       );
       this.host.changed();
       return;
@@ -637,8 +684,8 @@ export class SessionEngine {
       ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${word} moved to ${fmtWhen(tagged.callbackAt)}` : `, no ${word} set`})`
       : retry
         ? tagged.dialWork && !l.dialWork
-          ? ' (will retry at the end, on the work number)'
-          : ' (will retry at the end)'
+          ? settings.retrySpread ? ' (will retry at another time of day, on the work number)' : ' (will retry at the end, on the work number)'
+          : settings.retrySpread ? ' (will retry at another time of day)' : ' (will retry at the end)'
         : hold
           ? ` (${HOLD_AFTER_CALLS} calls: on hold for ${HOLD_DAYS} days)`
           : def.removes

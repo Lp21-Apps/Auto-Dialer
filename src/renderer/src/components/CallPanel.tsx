@@ -4,6 +4,7 @@ import { bestHours, colleagues, leadHistory } from '../../../shared/extras';
 import { fmtStamp } from '../../../shared/exporter';
 import { leadTime, offsetText, zoneOf } from '../../../shared/hours';
 import { outsideHoursText } from '../../../shared/session';
+import { retryWaitText } from '../../../shared/retry';
 import { dialsWorkNumber, hasBothNumbers } from '../../../shared/phone';
 import { dayRecap, dayStart, timeAdvice } from '../../../shared/daily';
 import { listStats, sessionRate } from '../../../shared/stats';
@@ -96,6 +97,20 @@ function CurrentCard() {
             <div className="muted" data-testid="hours-text">{outsideHoursText(hours)}</div>
             <div className="muted small" style={{ marginTop: 6 }}>
               {done} of {leads.length} done. You can still press Call on a row, or change the hours in Settings.
+            </div>
+          </div>
+        </div>
+      );
+    }
+    const later = next ? { count: 0, readyAt: null } : engine.waitingForRetry();
+    if (!next && later.count) {
+      return (
+        <div className="card current" data-testid="current-card" data-state="retry-wait" aria-live="polite">
+          <div className="idle">
+            <div className="big">Waiting for another time of day</div>
+            <div className="muted" data-testid="retry-text">{retryWaitText(later)}</div>
+            <div className="muted small" style={{ marginTop: 6 }}>
+              {done} of {leads.length} done. You can still press Call on a row, or switch this off in Settings under Call again.
             </div>
           </div>
         </div>
