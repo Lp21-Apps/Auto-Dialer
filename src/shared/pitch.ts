@@ -137,3 +137,14 @@ export function pitchHighlights(lead: Lead | null): string[] {
   if (!lead) return [];
   return [lead.name, lead.name.trim().split(/\s+/)[0] || '', lead.company];
 }
+
+/** The text of one PowerPoint slide (the XML inside a .pptx): one line per paragraph. */
+export function pptxSlideXmlToText(xml: string): string {
+  const unesc = (t: string) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const lines: string[] = [];
+  for (const para of xml.match(/<a:p[ >][\s\S]*?<\/a:p>/g) || []) {
+    const text = (para.match(/<a:t(?: [^>]*)?>([\s\S]*?)<\/a:t>/g) || []).map((t) => unesc(t.replace(/<[^>]+>/g, ''))).join('');
+    if (text.trim()) lines.push(text.trim());
+  }
+  return lines.join('\n');
+}

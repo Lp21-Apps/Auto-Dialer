@@ -1554,6 +1554,7 @@ function HelpModal() {
           <li><b>Easy-to-read pitch:</b> a line starting with # or a short line ending with a colon becomes a heading, lines starting with - become points, **stars** make bold, and the lead's name and company are highlighted. &quot;Bigger&quot; in the Pitch panel makes it large.</li>
           <li><b>Voicemail:</b> key <kbd>V</kbd> shows what to say after the beep (the Voicemail tab of the Pitch panel), with one button to log the call as Voicemail.</li>
           <li><b>Double dial</b> (Settings): a first No Answer calls the same number once more before it is saved.</li>
+          <li><b>Claude writes more:</b> objection answers (Objections tab) and three voicemails (Voicemail tab) from your pitch, and a pitch from a document you attach under Write with Claude (PDF, Word, PowerPoint or text).</li>
           <li><b>Another time of day</b> (Settings, under Call again): a lead that did not answer is tried again at least 3 hours later, in the other half of its day, and not at the end of the list.</li>
           <li><b>Lower rows</b> (Settings, under Look): one line per lead, so more fit on the screen.</li>
           <li><b>Dark colours:</b> Settings &gt; Look &gt; Colours.</li>

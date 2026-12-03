@@ -181,3 +181,12 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
   engine caches it per lead (`retryAt`). `pickNext` leaves out pending retries whose time has not come when
   `settings.retrySpread` is on; `waitingForRetry()` feeds the toast and the `retry-wait` call card.
 - `settings.compactRows` switches the list's row height (52 to 34) for the virtual scroll and adds `table.leads.compact`.
+
+## Objections, voicemails and a source document (1.15.0)
+
+- Prompts and parsers are in `src/shared/assist.ts` (`objectionsSystem/User`, `parseObjections`, `voicemailSystem/User`,
+  `writePitchUser(brief, doc)`); the calls are in `src/main/claude.ts`.
+- A source document is picked in the main process (`pickPitchSource`) and kept there in `pitchSource`: the window only
+  gets its name and size. Word and PowerPoint are read to text with JSZip; a PDF is sent to Claude as a `document`
+  block (base64, up to 10 MB). It is dropped after the request, or when the dialog closes.
+- The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.

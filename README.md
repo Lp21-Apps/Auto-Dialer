@@ -192,6 +192,22 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+## More that Claude writes for you (1.15)
+
+All three need the Claude API key (Pitch > Claude setup) and work from the pitch that is selected.
+
+- **A pitch from a document.** In Pitch > Write with Claude, press **Attach a document** and choose an agenda, a
+  brochure or a one-pager: PDF, Word (.docx), PowerPoint (.pptx) or a text file. Claude reads it and writes the
+  pitch about it. You can add what you want from the call, or leave the description empty. The document is sent to
+  Claude for that one request and is not stored in the app. A PDF may be up to 10 MB.
+- **Objection answers.** In the Objections tab, **Write with Claude** works out the objections your pitch is likely
+  to meet and writes a short answer to each. You can name the ones you hear most. They are added to your list;
+  the answers you already have are never changed.
+- **Voicemails.** In the Voicemail tab, **Write with Claude** writes three short messages from your pitch: a first
+  one, a second one and a last one. It asks before replacing a text you already have.
+
+Read what Claude writes before you use it, and fill in anything it left in [brackets].
+
 ## Better timed retries and lower rows (1.14)
 
 - **Try again at another time of day** (on by itself; Settings > Calling > Call again switches it off). Someone who does not pick up at 10:00

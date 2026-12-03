@@ -563,3 +563,10 @@ table.leads.compact td.st .pill{white-space:nowrap;max-width:100%;overflow:hidde
 table.leads.compact td.st .pill.warm{margin:0 0 0 3px;max-width:none}
 table.leads.compact td.st:has(.warm) .pill:first-child{max-width:calc(100% - 46px)}
 table.leads.compact td.act button{padding:2px 7px}
+
+/* ---------- 1.15: a document for Claude to read ---------- */
+.sourceDoc{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.sourceDoc .small{flex:1 1 260px}
+.docChip{display:inline-block;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 10px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--line);font-weight:600;font-size:13px}
+.docChip i{font-style:normal;font-weight:400;color:var(--muted)}
+.objections .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}

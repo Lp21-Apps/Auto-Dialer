@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched } from './harness';
@@ -297,16 +297,23 @@ test('my results, warm leads, note tags and cleaning up old leads', async () => 
 
 /** A stand-in for the Claude API that answers a notes request and an email request differently, and records what it was sent. */
 async function fakeClaude() {
-  const seen: { system: string; user: string }[] = [];
+  const seen: { system: string; user: string; pdf: string }[] = [];
   const server = createServer((req, res) => {
     let data = '';
     req.on('data', (c) => (data += c));
     req.on('end', () => {
       const body = JSON.parse(data || '{}');
       const system = String(body.system?.[0]?.text || '');
-      seen.push({ system, user: String(body.messages?.[0]?.content || '') });
+      const content = body.messages?.[0]?.content;
+      // A message is plain text, or a PDF followed by the text.
+      const part = (type: string) => (Array.isArray(content) ? content.find((c: { type: string }) => c.type === type) : null);
+      seen.push({ system, user: String(Array.isArray(content) ? part('text')?.text || '' : content || ''), pdf: String(part('document')?.source?.data || '') });
       const text = system.includes('You write cold-call pitch scripts')
         ? 'Opening:\nHi {first name}, this is {my name}. Do you have a minute?\n\nClose:\n- Book a **demo**'
+        : system.includes('You write short answers to common objections')
+        ? 'OBJECTION: We use Excel\nANSWER: Many of our clients did, {first name}. What takes the most time in it?\n\nOBJECTION: Too expensive\nANSWER: A repeat of one that is there.\n\nOBJECTION: Call me next year\nANSWER: Happy to. What changes for {company} by then?'
+        : system.includes('You write voicemail scripts')
+        ? 'First voicemail:\nHi {first name}, this is {my name}. I am calling about freight costs at {company}.\n\nSecond voicemail:\nHi {first name}, {my name} again.\n\nLast voicemail:\nHi {first name}, my last try for now.'
         : system.includes('You improve a cold-call pitch')
         ? 'Changes:\n- Shorter opening, because people hung up early.\n- Added an answer about suppliers.\n---\nOpening:\nHi {first name}, quick question.\n\nIf they hesitate:\n- Many of our customers kept their supplier.'
         : system.includes('You brief a sales rep')
@@ -805,6 +812,96 @@ test('retries wait for another time of day, and the list can have lower rows', a
     expect(Math.round((await rows(page).first().boundingBox())!.height)).toBe(52);
   } finally {
     await a.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('Claude writes objection answers and voicemails, and a pitch from an attached document', async () => {
+  const claude = await fakeClaude();
+  const profile = newProfile();
+  const a = await launch(profile, { AUTO_DIALER_CLAUDE_TEST_URL: claude.url });
+  const { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+    await key(page, 't');
+    // Without a key the button leads to the setup.
+    await page.getByTestId('tab-voicemail').click();
+    await page.getByTestId('vm-write').click();
+    await page.getByTestId('claude-key').fill('sk-ant-test-key');
+    await page.getByTestId('claude-save').click();
+    await expect(page.getByTestId('claude-modal')).toHaveCount(0);
+
+    // Without a pitch there is nothing to work from.
+    await page.getByTestId('vm-write').click();
+    await expect(toastText(page)).toContainText('Write your pitch first');
+
+    // A text document: Claude gets its text, and the description is optional.
+    const agenda = join(profile, 'Summit agenda.txt');
+    writeFileSync(agenda, 'Logistics Summit 2027\nDay 1: keynote on empty kilometres\nDay 2: workshops');
+    await page.getByTestId('tab-pitch').click();
+    await page.getByTestId('pitch-write').click();
+    await expect(page.getByTestId('write-pitch-go')).toBeDisabled();
+    await a.openFrom(agenda);
+    await page.getByTestId('write-pitch-attach').click();
+    await expect(page.getByTestId('write-pitch-doc-name')).toContainText('Summit agenda.txt');
+    await expect(page.getByTestId('write-pitch-go')).toBeEnabled();
+    await page.getByTestId('write-pitch-go').click();
+    await expect(page.getByTestId('write-pitch-modal')).toHaveCount(0);
+    expect(claude.seen.at(-1)!.user).toContain('<document name="Summit agenda.txt">\nLogistics Summit 2027');
+    expect(claude.seen.at(-1)!.user).not.toContain('<offer>');
+    expect(claude.seen.at(-1)!.pdf).toBe('');
+    await expect(page.getByTestId('pitch-select').locator('option:checked')).toHaveText('Pitch by Claude');
+
+    // A PDF goes to Claude as the file itself. Removing it sends nothing.
+    const pdf = join(profile, 'agenda.pdf');
+    writeFileSync(pdf, '%PDF-1.4\n% a stand-in for a real file\n');
+    await page.getByTestId('pitch-write').click();
+    await a.openFrom(pdf);
+    await page.getByTestId('write-pitch-attach').click();
+    await expect(page.getByTestId('write-pitch-doc-name')).toContainText('agenda.pdf');
+    await expect(page.getByTestId('write-pitch-doc-name')).toContainText('PDF');
+    await page.getByTestId('write-pitch-brief').fill('I want them to buy a ticket.');
+    await page.getByTestId('write-pitch-go').click();
+    await expect(page.getByTestId('write-pitch-modal')).toHaveCount(0);
+    expect(Buffer.from(claude.seen.at(-1)!.pdf, 'base64').toString()).toContain('%PDF-1.4');
+    expect(claude.seen.at(-1)!.user).toContain('I want them to buy a ticket.');
+    // Something that is not a document is refused with a reason.
+    const bad = join(profile, 'old.doc');
+    writeFileSync(bad, 'x');
+    await page.getByTestId('pitch-write').click();
+    await a.openFrom(bad);
+    await page.getByTestId('write-pitch-attach').click();
+    await expect(toastText(page)).toContainText('Old DOC files cannot be read');
+    await expect(page.getByTestId('write-pitch-doc-name')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('pitch-edit').click(); // Done: reading view
+
+    // Objection answers: the new ones are added, the one that is already there is not doubled.
+    await page.getByTestId('tab-objections').click();
+    await expect(page.getByTestId('objection')).toHaveCount(4);
+    await page.getByTestId('objections-write').click();
+    await page.getByTestId('ask-input').fill('They say they use Excel');
+    await page.getByTestId('ask-ok').click();
+    await expect(page.getByTestId('objection')).toHaveCount(6);
+    await expect(toastText(page)).toContainText('Claude added 2 objection answers.');
+    expect(claude.seen.at(-1)!.user).toContain('They say they use Excel');
+    expect(claude.seen.at(-1)!.user).toContain('- Too expensive');
+    await page.getByTestId('objection').filter({ hasText: 'We use Excel' }).click();
+    await expect(page.getByTestId('objection-answer')).toContainText('Many of our clients did');
+
+    // Voicemails: three of them, laid out with headings.
+    await page.getByTestId('tab-voicemail').click();
+    await page.getByTestId('vm-write').click();
+    await expect(page.getByTestId('vm-read').locator('.pLine.h')).toHaveText(['First voicemail:', 'Second voicemail:', 'Last voicemail:']);
+    // Writing again asks before it replaces them.
+    await page.getByTestId('vm-write').click();
+    await expect(page.getByTestId('ask-dialog')).toContainText('replaces the voicemail text');
+    await page.getByTestId('ask-cancel').click();
+  } finally {
+    await a.close();
+    await claude.close();
   }
   expect(errors).toEqual([]);
 });

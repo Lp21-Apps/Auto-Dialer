@@ -108,7 +108,7 @@ interface AppState {
   /** The step of the guided tour that is showing. Null when the tour is not running. */
   tour: number | null;
   /** Claude is working on the notes or on an email. */
-  assist: '' | 'tidy' | 'email' | 'write' | 'improve';
+  assist: '' | 'tidy' | 'email' | 'write' | 'improve' | 'objections' | 'voicemail';
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
@@ -890,20 +890,76 @@ function freshName(base: string): string {
 }
 
 /** Have Claude write a first pitch from a description of the offer. It is added as a new pitch for the rep to read. */
-export async function writePitchWithClaude(brief: string): Promise<boolean> {
+export async function writePitchWithClaude(brief: string, useDocument = false): Promise<boolean> {
   const data = get().pitch;
   if (!data || needKey() || get().assist) return false;
-  if (!brief.trim()) {
-    toast('Say in a few words what you sell and to whom.');
+  if (!brief.trim() && !useDocument) {
+    toast('Say in a few words what you sell and to whom, or attach a document.');
     return false;
   }
   set({ assist: 'write' });
   try {
-    const text = await window.api.claudeWritePitch({ brief, repName: get().settings.repName, rules: get().settings.tailorRules });
+    const text = await window.api.claudeWritePitch({ brief, repName: get().settings.repName, rules: get().settings.tailorRules, useDocument });
     const id = uid();
     setPitch({ ...(get().pitch || data), scripts: [...(get().pitch || data).scripts, { id, name: freshName('Pitch by Claude'), text }], activeId: id }, true);
     set({ pitchTab: 'pitch' });
     toast('Claude wrote a pitch. Read it through and fill in anything in [brackets].', 7000);
+    return true;
+  } catch (e) {
+    toast(errText(e), 8000);
+    return false;
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/**
+ * Have Claude write answers to the objections the selected pitch is likely to meet. They are added to the rep's
+ * list: answers already there are never changed.
+ */
+export async function writeObjectionsWithClaude(wish = ''): Promise<number> {
+  if (needKey() || get().assist) return 0;
+  const pitch = activePitchText().trim();
+  if (!pitch) {
+    toast('Write your pitch first: Claude works out the objections from it.', 6000);
+    return 0;
+  }
+  set({ assist: 'objections' });
+  try {
+    const have = get().objections;
+    const found = await window.api.claudeWriteObjections({ pitch, wish, have: have.map((o) => o.title), repName: get().settings.repName, rules: get().settings.tailorRules });
+    const known = new Set(have.map((o) => o.title.trim().toLowerCase()));
+    const fresh = found.filter((o) => !known.has(o.title.trim().toLowerCase())).slice(0, Math.max(0, 30 - have.length));
+    if (!fresh.length) {
+      toast(have.length >= 30 ? 'The list is full (30 answers). Delete some first.' : 'Claude had nothing new to add.', 6000);
+      return 0;
+    }
+    await saveObjections([...get().objections, ...fresh.map((o) => ({ id: uid(), title: o.title, answer: o.answer }))]);
+    toast(`Claude added ${fresh.length} objection answer${fresh.length === 1 ? '' : 's'}. Read them through and fill in anything in [brackets].`, 7000);
+    return fresh.length;
+  } catch (e) {
+    toast(errText(e), 8000);
+    return 0;
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/** Have Claude write voicemail scripts from the selected pitch. They replace what is in the Voicemail tab. */
+export async function writeVoicemailWithClaude(wish = ''): Promise<boolean> {
+  const data = get().pitch;
+  if (!data || needKey() || get().assist) return false;
+  const pitch = activePitchText().trim();
+  if (!pitch) {
+    toast('Write your pitch first: Claude writes the voicemails from it.', 6000);
+    return false;
+  }
+  if (data.voicemail.trim() && !(await confirmBox('Write voicemails with Claude', 'This replaces the voicemail text you have now.', 'Replace it'))) return false;
+  set({ assist: 'voicemail' });
+  try {
+    const text = await window.api.claudeWriteVoicemail({ pitch, wish, repName: get().settings.repName, rules: get().settings.tailorRules });
+    setPitch({ ...(get().pitch || data), voicemail: text }, true);
+    toast('Claude wrote three voicemails. Read them through and fill in anything in [brackets].', 7000);
     return true;
   } catch (e) {
     toast(errText(e), 8000);

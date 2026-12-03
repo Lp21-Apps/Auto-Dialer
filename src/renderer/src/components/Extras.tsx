@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { fmtDur } from '../../../shared/format';
 import { MAILTO_BODY_LIMIT } from '../../../shared/extras';
 import { bestScript, funnel, isArchiveName, lastTouch, results, resultsSince, SCRIPT_MIN_CONVERSATIONS, scriptResults, STALE_DAYS, stepRate, trend, type Funnel, type ResultRow } from '../../../shared/insights';
-import type { ImprovedPitch } from '../../../shared/assist';
+import type { ImprovedPitch, SourceDoc } from '../../../shared/assist';
 import { statusLabel, statusToken } from '../../../shared/statuses';
 import { archiveStale, closeModal, endTour, engine, improvePitchWithClaude, keepImprovedPitch, requeueStale, sendDraft, staleNow, startTour, toast, tourStep, useApp, writePitchWithClaude } from '../store';
 import { Modal } from './Modals';
@@ -350,8 +350,25 @@ function FunnelBars({ f, testId }: { f: Funnel; testId: string }) {
 export function WritePitchModal() {
   const busy = useApp((s) => s.assist === 'write');
   const [brief, setBrief] = useState('');
+  const [doc, setDoc] = useState<SourceDoc | null>(null);
+  // The attached file is kept by the app, not by this window. Closing the box without writing lets go of it.
+  useEffect(() => () => void window.api.clearPitchSource(), []);
+  const attach = async () => {
+    const d = await window.api.pickPitchSource();
+    if (!d) return;
+    if (d.error) {
+      setDoc(null);
+      return toast(d.error, 8000);
+    }
+    setDoc(d);
+    if (d.cut) toast('That document is long: Claude reads the first part of it.', 6000);
+  };
+  const detach = () => {
+    setDoc(null);
+    void window.api.clearPitchSource();
+  };
   const go = async () => {
-    if (await writePitchWithClaude(brief)) closeModal();
+    if (await writePitchWithClaude(brief, !!doc)) closeModal();
   };
   return (
     <Modal
@@ -362,13 +379,14 @@ export function WritePitchModal() {
         <>
           <span className="muted small left">It is added as a new pitch. Your other pitches stay as they are.</span>
           <button onClick={closeModal}>Cancel</button>
-          <button className="primary" data-testid="write-pitch-go" disabled={busy || !brief.trim()} onClick={() => void go()}>{busy ? 'Writing…' : 'Write the pitch'}</button>
+          <button className="primary" data-testid="write-pitch-go" disabled={busy || (!brief.trim() && !doc)} onClick={() => void go()}>{busy ? (doc ? 'Reading and writing…' : 'Writing…') : 'Write the pitch'}</button>
         </>
       }
     >
       <p className="small muted" style={{ marginTop: 0 }}>
         Tell Claude in your own words what you sell, who you call, and what you want from the call. A few sentences are enough.
-        Claude only uses what you write here: it does not make up prices or results.
+        You can also attach a document and let Claude take the facts from it. Claude only uses what you give it here: it does not
+        make up prices or results.
       </p>
       <textarea
         data-testid="write-pitch-brief"
@@ -379,6 +397,21 @@ export function WritePitchModal() {
         value={brief}
         onChange={(e) => setBrief(e.target.value)}
       />
+      <div className="sourceDoc" data-testid="write-pitch-doc">
+        {doc ? (
+          <>
+            <span className="docChip" data-testid="write-pitch-doc-name" title={doc.name}>📎 {doc.name} <i>({doc.kind === 'pdf' ? `PDF, ${(doc.size / 1024 / 1024).toFixed(1)} MB` : `${doc.size.toLocaleString()} characters`})</i></span>
+            <button className="ghost small" data-testid="write-pitch-detach" disabled={busy} onClick={detach}>Remove</button>
+          </>
+        ) : (
+          <button data-testid="write-pitch-attach" disabled={busy} title="PDF, Word (.docx), PowerPoint (.pptx) or a text file, for example an event agenda or a brochure" onClick={() => void attach()}>📎 Attach a document</button>
+        )}
+        <span className="small muted">
+          {doc
+            ? 'Claude reads it and writes the pitch about it. Add above what you want from the call, if you like. The document is sent to Claude for this one request and is not stored in the app.'
+            : 'Optional: an agenda, a brochure or a one-pager. Claude reads it and writes the pitch about it.'}
+        </span>
+      </div>
     </Modal>
   );
 }
