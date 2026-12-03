@@ -556,3 +556,45 @@ test('the pitch is laid out for reading: headings, points, the lead marked, and 
   }
   expect(errors).toEqual([]);
 });
+
+test('a Wrong Number lead comes back only when its number is changed', async () => {
+  const a = await launch();
+  const { page } = a;
+  const errors = errorsOf(a);
+  const editIvan = async () => {
+    await page.getByTestId('filter').selectOption('Wrong Number');
+    await rows(page).filter({ hasText: 'Ivan Ivanov' }).getByRole('button', { name: 'Edit' }).click();
+    await expect(page.getByTestId('edit-modal')).toBeVisible();
+  };
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+    await page.getByTestId('btn-start').click();
+    await key(page, '6');
+    await expect(toastText(page)).toContainText('Ivan Ivanov: Wrong Number (removed from the list)');
+    await key(page, 'p');
+
+    // Setting it back to Queued by hand does nothing while the number is the same.
+    await editIvan();
+    await expect(page.getByTestId('edit-wrong-hint')).toBeVisible();
+    await page.getByTestId('edit-status').selectOption('Queued');
+    await page.getByTestId('edit-save').click();
+    await expect(toastText(page)).toContainText('Ivan Ivanov stays Wrong Number until the mobile or work number is changed.');
+    await expect(rows(page).filter({ hasText: 'Ivan Ivanov' })).toContainText('Wrong Number');
+
+    // A new mobile number: back in the queue, and called on that number.
+    await editIvan();
+    await page.locator('#e_mobile').fill('0884127799');
+    await page.getByTestId('edit-save').click();
+    await expect(toastText(page)).toContainText('Ivan Ivanov has a new number and is back in the queue.');
+    await expect(rows(page)).toHaveCount(0); // nobody is Wrong Number any more
+    await page.getByTestId('filter').selectOption('all');
+    await expect(rows(page).filter({ hasText: 'Ivan Ivanov' })).toContainText('Queued');
+    await rows(page).filter({ hasText: 'Ivan Ivanov' }).getByRole('button', { name: 'Edit' }).click();
+    await expect(page.getByTestId('edit-clean')).toContainText('+359884127799');
+    await expect(page.getByTestId('edit-wrong-hint')).toHaveCount(0);
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});
