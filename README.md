@@ -192,6 +192,17 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+## Everything on one screen (1.13)
+
+- **No more scrolling the window.** The top bar stays put. The call column, the list and the pitch each fill the
+  height of the window and scroll on their own.
+- **Notes and result buttons always in reach.** The notes box, No Answer, Pitched, Voicemail and the rest, with
+  Pause, Stop and End call, stay at the bottom of the call column, whatever is above them.
+- **A shorter call card.** Country, industry and the lead's local time sit on one line under the name.
+- **A one-row top bar** on a normal laptop screen, and a one-row list header.
+- **Add lead** is a button above the list. The boxes for typing a lead by hand open when you press it.
+- **Fewer pop-up messages.** Only the two newest show, over the list and not over the call buttons.
+
 ## Smarter with every call (1.12)
 
 - **Lead time by itself.** When the CRM has no "Timezone" for a lead, the app works out the lead's local time from the

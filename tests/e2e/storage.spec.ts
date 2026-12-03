@@ -210,6 +210,7 @@ test('a full 9,999 lead list: quick paste, the size limit, and a fast session', 
   expect(await a.dialed()).toEqual(['tel:+359884000000', 'tel:+359884000001']);
 
   // The list is full: one more lead is refused.
+  await page.getByTestId('btn-add-lead').click();
   const form = page.getByTestId('add-form');
   await form.getByPlaceholder('Mobile').fill('+359 88 999 0000');
   await form.getByPlaceholder('Mobile').press('Enter');

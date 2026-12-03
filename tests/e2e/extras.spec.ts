@@ -134,6 +134,7 @@ test('do-not-call list: filled by Not Interested, blocks imports and dialing in 
   await pasteList(page, 'Name\tCountry\tMobile\nElena Petrova\tBulgaria\t0884127730\nNew Person\tBulgaria\t0884 999 000');
   await expect(toastText(page)).toContainText('Added 1 lead, 1 on the do-not-call list.');
   expect(await rowNames(page)).toEqual(['New Person']);
+  await page.getByTestId('btn-add-lead').click();
   const form = page.getByTestId('add-form');
   await form.getByPlaceholder('Mobile', { exact: true }).fill('+359884127732');
   await form.getByPlaceholder('Mobile', { exact: true }).press('Enter');
