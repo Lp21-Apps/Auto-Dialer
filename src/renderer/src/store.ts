@@ -17,6 +17,7 @@ import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead,
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
 import { applyUpdates, planPush } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
+import type { DayTotal, MeetingOutcome } from '../../shared/streaks';
 import { isArchiveName, requeued, scriptResults, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
 import type { EmailDraft, ImprovedPitch } from '../../shared/assist';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
@@ -93,6 +94,8 @@ interface AppState {
   emailTemplates: EmailTemplate[];
   /** Every call made today, in every list. */
   today: CallRecord[];
+  /** Calls and pitches per day, for streaks and personal bests. */
+  history: DayTotal[];
   /** Scheduled callbacks, follow-ups and meetings in every list. */
   agenda: AgendaItem[];
   objections: Objection[];
@@ -122,6 +125,8 @@ interface AppState {
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
   taggedTick: number;
+  /** Bumped when a meeting got an outcome, so lists of meetings are read again. */
+  meetingTick: number;
 }
 
 export const useApp = create<AppState>(() => ({
@@ -144,6 +149,7 @@ export const useApp = create<AppState>(() => ({
   pickup: {},
   emailTemplates: [],
   today: [],
+  history: [],
   agenda: [],
   objections: [],
   pitchTab: 'pitch',
@@ -159,6 +165,7 @@ export const useApp = create<AppState>(() => ({
   assist: '',
   focus: null,
   taggedTick: 0,
+  meetingTick: 0,
 }));
 
 const set = useApp.setState;
@@ -224,8 +231,22 @@ const testDialer: Dialer = {
   capabilities: { detectsHangup: false, accurateDuration: false },
 };
 
+/** A practice list: nothing is dialed, whatever the settings say. */
+const practiceDialer: Dialer = {
+  id: 'test',
+  async dial(number) {
+    toast('Practice: would dial ' + number);
+  },
+  async hangup() {
+    /* nothing to hang up in a practice list */
+  },
+  capabilities: { detectsHangup: false, accurateDuration: false },
+};
+/** The open list is the practice list. */
+export const inPractice = (): boolean => !!get().lists.find((l) => l.id === get().activeListId)?.practice;
+
 // Option B (Yeastar API) will be a third Dialer here. Nothing else needs to change.
-export const activeDialer = (): Dialer => (get().settings.testMode ? testDialer : uriDialer);
+export const activeDialer = (): Dialer => (inPractice() ? practiceDialer : get().settings.testMode ? testDialer : uriDialer);
 
 /* ---------- Engine -------------------------------------------------------------- */
 
@@ -267,7 +288,7 @@ export const engine = new SessionEngine({
     if (calls >= RECAP_MIN_CALLS && get().settings.recapOnDone && !get().modal && !get().tour) setTimeout(() => { if (!get().modal) openModal({ type: 'recap' }); }, 400);
   },
   isBlocked: (lead) => dncSet.has(lead.number),
-  block: (lead, reason) => void dncAdd([{ number: lead.number, name: lead.name, reason, addedAt: Date.now() }], true),
+  block: (lead, reason) => !inPractice() && void dncAdd([{ number: lead.number, name: lead.name, reason, addedAt: Date.now() }], true),
   unblock: (lead) => void dncRemove([lead.number], true),
   toast,
   saveLeads: (leads) => {
@@ -284,6 +305,8 @@ export const engine = new SessionEngine({
   },
   addRecord: (r) => {
     void saved(window.api.addRecord(r));
+    // A practice call teaches the app nothing and counts for nothing.
+    if (inPractice()) return;
     // Keep learning which hours get picked up.
     const lead = engine.leads.find((l) => l.id === r.leadId);
     const pickup = { ...get().pickup };
@@ -329,8 +352,8 @@ export function refreshDay(): void {
   if (dayTimer) clearTimeout(dayTimer);
   dayTimer = setTimeout(() => {
     dayTimer = null;
-    void Promise.all([window.api.recordsSince(dayStart()), window.api.agenda()])
-      .then(([today, agenda]) => set({ today, agenda }))
+    void Promise.all([window.api.recordsSince(dayStart()), window.api.agenda(), window.api.dayTotals()])
+      .then(([today, agenda, history]) => set({ today, agenda, history }))
       .catch(() => {});
   }, 250);
 }
@@ -339,7 +362,8 @@ export function refreshDay(): void {
 export function agendaNow(): AgendaItem[] {
   const { agenda, activeListId, lists } = get();
   const listName = lists.find((l) => l.id === activeListId)?.name || '';
-  const here = engine.leads
+  // What is agreed in the practice list is not a real appointment.
+  const here = inPractice() ? [] : engine.leads
     .filter((l) => l.callbackAt != null && !!statusDef(l.status === 'Calling' ? l.prevStatus || '' : l.status)?.schedules)
     .map((l) => ({
       id: l.id, listId: l.listId, listName, name: l.name, company: l.company, number: l.number,
@@ -1488,7 +1512,7 @@ let sendFailed = false;
 function tagAndSend(run: () => void): void {
   const id = engine.current?.id;
   run();
-  if (!id || !get().settings.sheetAutoSend || !sheetReady()) return;
+  if (!id || !get().settings.sheetAutoSend || !sheetReady() || inPractice()) return;
   pendingSend.add(id);
   if (sendTimer) clearTimeout(sendTimer);
   sendTimer = setTimeout(() => void flushSheetSend(), 1200);
@@ -1728,13 +1752,45 @@ export async function importFile(): Promise<void> {
   openModal({ type: 'import', sourceName: file.name, rows: file.rows });
 }
 
-export function loadSample(): void {
-  const leads = SAMPLE_ROWS.map((r, i) =>
-    makeLead({ name: r[0], company: r[1], title: r[2], country: r[3], mobile: r[4] }, engine.listId, engine.nextPosition() + i),
-  );
-  engine.addLeads(leads);
-  void saveSettings({ ...get().settings, testMode: true }, true);
-  toast('Sample leads added and Test mode turned on, so nothing really dials. Turn it off in Settings.', 6000);
+export const PRACTICE_LIST_NAME = 'Practice list';
+const sampleLeads = (listId: string, from: number) =>
+  SAMPLE_ROWS.map((r, i) => makeLead({ name: r[0], company: r[1], title: r[2], country: r[3], mobile: r[4] }, listId, from + i));
+
+/**
+ * Open the practice list, made the first time with a few invented leads. Nothing is dialed in it and its calls do not
+ * count in today's numbers, the results or the streak.
+ */
+export async function startPractice(): Promise<void> {
+  if (!(await confirmLeaveCall('Switch list'))) return;
+  let list = get().lists.find((l) => l.practice);
+  if (!list) {
+    const made = { id: uid(), name: PRACTICE_LIST_NAME, createdAt: Date.now(), archived: false, practice: true };
+    await saved(window.api.saveList(made));
+    list = { ...made, leadCount: 0 };
+    set((s) => ({ lists: [...s.lists, list!] }));
+  }
+  set({ bulkUndo: null });
+  if (list.id !== get().activeListId) await showList(list.id);
+  if (!engine.leads.length) engine.addLeads(sampleLeads(list.id, engine.nextPosition()));
+  toast('Practice list: press Start and try everything. Nothing is really dialed and nothing counts.', 6000);
+}
+
+/** Put the practice list back as it was at the start. */
+export async function restartPractice(): Promise<void> {
+  const list = activeList();
+  if (!list?.practice) return;
+  if (!(await confirmLeaveCall('Start over'))) return;
+  engine.unload();
+  await saved(window.api.clearList(list.id));
+  await showList(list.id);
+  engine.addLeads(sampleLeads(list.id, 1));
+  toast('The practice list is fresh again.');
+}
+
+/** Note how a booked meeting went, then read the agenda again. */
+export async function setMeetingOutcome(item: AgendaItem, outcome: MeetingOutcome, amount: number | null = null): Promise<void> {
+  await saved(window.api.setMeetingOutcome({ leadId: item.id, meetingAt: item.callbackAt, outcome, amount }));
+  set((s) => ({ meetingTick: s.meetingTick + 1 }));
 }
 
 /** Save what is in the notes box to the current lead now, without tagging a status. */

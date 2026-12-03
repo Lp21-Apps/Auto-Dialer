@@ -192,6 +192,23 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.
 
 
+## Filter menu, practice list, meeting outcomes, talk time, streaks (1.18.0)
+
+- **Schema 11**: `lists.practice` and the table `meeting_outcomes (lead_id, meeting_at, outcome, amount, at)`, keyed by
+  lead and meeting time so a second meeting with the same person is asked about again.
+- **Practice list**: `startPractice` / `restartPractice` in the store, `inPractice()` picks `practiceDialer` before
+  Test mode is looked at. Every statistics query in `db.ts` leaves practice lists out (`NOT_PRACTICE`, `s.practice = 0`);
+  in the renderer `addRecord` returns early, the do-not-call list is not fed and auto-send to Sheets is skipped.
+- **Meeting outcomes**: `db.meetingsToClose` (last 30 days, status Meeting Booked, no outcome for that time),
+  `setMeetingOutcome`, `meetingOutcomes`; `meetingStats` in `src/shared/streaks.ts`. The Agenda section is `agenda-past`.
+  Leads are not changed by an outcome, so the engine in the renderer stays the only writer of leads.
+- **Talk time**: `results().convSec / avgConvSec / longestSec`, `DayPoint.talkSec`, `ScriptResult.avgConvSec`.
+- **Streaks**: `db.dayTotals` (grouped by local day in SQL), `streak()` and `streakText()` in `src/shared/streaks.ts`.
+  The store keeps `history`, read again with today's calls; today's own count comes live from `today`.
+- **Filter menu**: the old selects moved into one `Dropdown` (`btn-filter`, `filter-menu`, `filter-clear`) with the
+  same test ids as before. Tests use `filterBy(page, id, value)` from the harness, which opens and closes the menu.
+- Tests: `tests/unit/batch118.test.ts`, and the e2e test "one Filter button, talk time, streaks and how the meetings went".
+
 ## Reasons, day plan, bulk actions, coach (1.17.0)
 
 - `CallRecord.reason` (database schema 10: `call_records.reason`). `store.tag` opens `ReasonModal` for Not Interested

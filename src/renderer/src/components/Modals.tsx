@@ -5,6 +5,7 @@ import { parseHotkey } from '../../../shared/hotkey';
 import { buildLeads, FIELDS, guessMapping, parseDelimited, type FieldKey, recallMapping } from '../../../shared/importer';
 import { dayRecap, dayStart, groupAgenda, recapText, type AgendaItem, type Objection, type SearchHit } from '../../../shared/daily';
 import { fmtStamp } from '../../../shared/exporter';
+import { streak, streakText } from '../../../shared/streaks';
 import { leadTime, zoneOf } from '../../../shared/hours';
 import { statusDef, statusToken } from '../../../shared/statuses';
 import { bestHours, type EmailTemplate } from '../../../shared/extras';
@@ -15,6 +16,7 @@ import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
 import { STATUSES } from '../../../shared/statuses';
 import type { Settings, StatusKey } from '../../../shared/types';
+import { setMeetingOutcome } from '../store';
 import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
   dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
@@ -1087,6 +1089,14 @@ function AgendaModal() {
     void window.api.starredIdle(Date.now() - starDays * 86_400_000).then(setStars).catch(() => setStars([]));
   }, [starDays, items]);
   const daysAgo = (t: number) => Math.max(1, Math.floor((Date.now() - t) / 86_400_000));
+  // Meetings whose time has passed: one click says how they went.
+  const meetingTick = useApp((s) => s.meetingTick);
+  const [past, setPast] = useState<AgendaItem[]>([]);
+  useEffect(() => {
+    void window.api.meetingsToClose().then(setPast).catch(() => setPast([]));
+  }, [meetingTick, items]);
+  // The meeting that is being marked as a deal, and the amount typed for it.
+  const [deal, setDeal] = useState<{ id: string; amount: string } | null>(null);
   const kind = (i: AgendaItem) => {
     const w = statusDef(i.status)?.scheduleWord;
     return w === 'meeting' ? 'Meeting' : w === 'follow-up' ? 'Follow-up' : 'Callback';
@@ -1120,7 +1130,40 @@ function AgendaModal() {
         Callbacks, follow-ups and meetings you agreed, from all your lists. Overdue callbacks and follow-ups in the open list are
         dialed first when you press Start.
       </p>
-      {total === 0 && stars.length === 0 && <div className="empty" data-testid="agenda-empty">Nothing scheduled. Times you set with Pitched, Callback or Meeting Booked show up here.</div>}
+      {past.length > 0 && (
+        <div className="agendaSection" data-testid="agenda-past">
+          <h4>How did the meeting go? ({past.length})</h4>
+          <ul className="agendaList">
+            {past.slice(0, 50).map((i) => (
+              <li key={i.id} data-testid="agenda-past-item">
+                <span className="when">{dayLabel(i.callbackAt)} {clock(i.callbackAt)}</span>
+                <span className="who">
+                  <b>{i.name || i.number}</b>{i.company ? `, ${i.company}` : ''}
+                  {i.listId !== activeListId && <span className="muted small"> in "{i.listName}"</span>}
+                </span>
+                {deal?.id === i.id ? (
+                  <span className="btns">
+                    <input type="number" min="0" step="any" data-testid="deal-amount" data-autofocus aria-label="Deal value" placeholder="Value (optional)" style={{ width: 130 }} value={deal.amount} onChange={(e) => setDeal({ id: i.id, amount: e.target.value })}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { void setMeetingOutcome(i, 'won', deal.amount.trim() ? Number(deal.amount) : null); setDeal(null); } }} />
+                    <button className="small primary" data-testid="deal-save" onClick={() => { void setMeetingOutcome(i, 'won', deal.amount.trim() ? Number(deal.amount) : null); setDeal(null); }}>Save deal</button>
+                    <button className="small ghost" onClick={() => setDeal(null)}>Back</button>
+                  </span>
+                ) : (
+                  <span className="btns">
+                    <button className="small" data-testid="meet-held" title="The meeting took place" onClick={() => void setMeetingOutcome(i, 'held')}>Held</button>
+                    <button className="small" data-testid="meet-noshow" title="The person did not turn up" onClick={() => void setMeetingOutcome(i, 'noshow')}>No-show</button>
+                    <button className="small primary" data-testid="meet-won" title="The meeting ended in a deal" onClick={() => setDeal({ id: i.id, amount: '' })}>Deal won</button>
+                    <button className="small ghost" data-testid="meet-skip" title="Do not ask about this meeting again" onClick={() => void setMeetingOutcome(i, 'skip')}>Skip</button>
+                    <button className="small ghost" title="Show this lead in its list" onClick={() => void goToLead(i.listId, i.id)}>Show</button>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="small muted">Your answers show in My results: meetings held, no-shows and deals won.</p>
+        </div>
+      )}
+      {total === 0 && stars.length === 0 && past.length === 0 && <div className="empty" data-testid="agenda-empty">Nothing scheduled. Times you set with Pitched, Callback or Meeting Booked show up here.</div>}
       {section('Overdue', a.overdue, 'overdue', true)}
       {section('Today', a.today, 'today')}
       {section('Tomorrow', a.tomorrow, 'tomorrow')}
@@ -1219,6 +1262,8 @@ function RecapModal() {
   const agenda = agendaNow();
   const r = dayRecap(today, dayStart());
   const tomorrow = groupAgenda(agenda).tomorrow.length;
+  const history = useApp((x) => x.history);
+  const run = streak([...history.filter((t) => t.day !== dayStart()), { day: dayStart(), calls: r.calls, pitches: r.pitches }], { calls: s.goalCalls, pitches: s.goalPitches });
   const text = recapText(r, repName, Date.now(), tomorrow);
   const copy = async () => {
     try {
@@ -1251,6 +1296,13 @@ function RecapModal() {
         {row('Callbacks agreed', r.byStatus['Callback'] || 0, 'callbacks')}
         {row('Time on calls', fmtDur(r.talkSec), 'time')}
       </div>
+      {(streakText(run) || run.recordToday || run.bestMonth) && (
+        <p className="small" data-testid="recap-streak">
+          {run.recordToday && <b>A personal best: more calls today than on any day before. </b>}
+          {streakText(run) && <>🔥 {streakText(run)}{run.todayCounts ? '' : ' (today is still open)'}. </>}
+          {run.bestMonth && <span className="muted">Best day this month: {run.bestMonth.calls} calls. Longest streak: {run.longest} day{run.longest === 1 ? '' : 's'}.</span>}
+        </p>
+      )}
       <pre className="recapText" data-testid="recap-text">{text}</pre>
       <p className="small muted" style={{ marginBottom: 0 }}>
         Counts every call you made today, in all lists{r.lists > 1 ? ` (${r.lists} lists)` : ''}. Time on calls is from dialing to tapping the result.
@@ -1559,7 +1611,7 @@ function HelpModal() {
           <li>Install and sign in to <b>Linkus Desktop Client</b>.</li>
           <li>Windows: <b>Settings &gt; Apps &gt; Default apps</b>, search for <b>TEL</b> and pick <b>Linkus Desktop Client</b>.</li>
           <li>Press <b>Test dial</b> (in the setup banner or in Settings) and type your own mobile number. Linkus should open and call it.</li>
-          <li>Not sure it works yet? Turn on <b>Test mode</b> in Settings to practice without dialing.</li>
+          <li>Not sure it works yet? Open the <b>Practice list</b> from the Help menu: invented leads, nothing is dialed and nothing counts.</li>
         </ol>
         <h4>Calling session</h4>
         <ol>

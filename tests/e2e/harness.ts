@@ -111,3 +111,13 @@ export const currentName = (page: Page) => page.getByTestId('current-name');
 export async function key(page: Page, k: string): Promise<void> {
   await page.keyboard.press(k);
 }
+
+/** Choose something in the Filter menu above the list: a value of one of its boxes, or the "Warm first" tick. */
+export async function filterBy(page: Page, id: string, value: string | boolean): Promise<void> {
+  if (!(await page.getByTestId('filter-menu').isVisible())) await page.getByTestId('btn-filter').click();
+  const el = page.getByTestId(id);
+  if (typeof value === 'boolean') await el.setChecked(value);
+  else await el.selectOption(value);
+  await page.getByTestId('btn-filter').click();
+  await expect(page.getByTestId('filter-menu')).toBeHidden();
+}

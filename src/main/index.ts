@@ -451,6 +451,11 @@ function registerIpc(): void {
   });
   handle('recordsSince', (since: number) => store.recordsSince(Number(since) || 0));
   handle('agenda', () => store.agenda());
+  handle('dayTotals', () => store.dayTotals());
+  handle('meetingsToClose', () => store.meetingsToClose());
+  handle('setMeetingOutcome', (r: { leadId: string; meetingAt: number; outcome: string; amount?: number | null }) =>
+    store.setMeetingOutcome(String(r?.leadId || ''), Number(r?.meetingAt) || 0, String(r?.outcome || ''), r?.amount == null ? null : Number(r.amount)));
+  handle('meetingOutcomes', (since: number) => store.meetingOutcomes(Number(since) || 0));
   handle('starredIdle', (before: number) => store.starredIdle(Number(before) || 0));
   handle('searchLeads', (q: string) => store.searchLeads(String(q ?? '')));
   handle('getObjections', () => normalizeObjections(store.getJson('objections')));

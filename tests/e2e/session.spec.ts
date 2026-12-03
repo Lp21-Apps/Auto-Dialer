@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { currentName, key, launch, NUMBERS, pasteList, rowNames, rows, toastText, type Launched } from './harness';
+import { currentName, key, launch, NUMBERS, pasteList, rowNames, rows, toastText, type Launched, filterBy } from './harness';
 
 let a: Launched;
 const errors: string[] = [];
@@ -213,17 +213,36 @@ test('switching lists mid-call asks, stops the session and releases the lead', a
   expect(await a.dialed()).toEqual([NUMBERS.elena]);
 });
 
-test('test mode and sample leads: nothing is dialed', async () => {
+test('the practice list: nothing is dialed and nothing counts', async () => {
   const { page } = a;
   await page.getByTestId('btn-sample').click();
   await expect(rows(page)).toHaveCount(6);
-  await expect(page.getByTestId('test-mode-badge')).toBeVisible();
+  await expect(page.getByTestId('practice-badge')).toBeVisible();
+  await expect(page.getByTestId('practice-bar')).toContainText('Nothing is really dialed here');
+  await expect(page.getByTestId('list-title')).toContainText('Practice list');
   await key(page, 'p');
-  await expect(toastText(page)).toContainText('Test mode: would dial +359884127730');
+  await expect(toastText(page)).toContainText('Practice: would dial +359884127730');
   await key(page, '2');
   await page.getByTestId('cb-none').click();
   await expect(currentName(page)).toHaveText('Marko Jovanovski');
   expect(await a.dialed()).toEqual([]);
+  // The practice call is in the list's own counters, but not in today's numbers.
+  await expect(page.getByTestId('counter-pitched')).toContainText('1');
+  await expect(page.getByTestId('today-text')).toHaveText('Today: 0 calls, 0 pitched');
+  // Start over: the same leads, fresh.
+  await page.getByTestId('practice-restart').click();
+  await page.getByTestId('ask-ok').click();
+  await expect(rows(page)).toHaveCount(6);
+  await expect(page.getByTestId('counter-pitched')).toContainText('0');
+  // The first list is still there, and it is not a practice list.
+  await page.getByTestId('list-select').selectOption({ index: 0 });
+  await expect(page.getByTestId('practice-badge')).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(0);
+  // The Help menu leads back to the same practice list.
+  await page.getByTestId('btn-help-menu').click();
+  await page.getByTestId('menu-practice').click();
+  await expect(page.getByTestId('practice-bar')).toBeVisible();
+  await expect(page.getByTestId('list-select').locator('option')).toHaveCount(2);
 });
 
 test('extra statuses, add lead, edit lead, search and filter', async () => {
@@ -270,9 +289,9 @@ test('extra statuses, add lead, edit lead, search and filter', async () => {
   await page.getByTestId('search').fill('adria');
   expect(await rowNames(page)).toEqual(['Ana Kovač']);
   await page.getByTestId('search').fill('');
-  await page.getByTestId('filter').selectOption('Callback');
+  await filterBy(page, 'filter', 'Callback');
   expect(await rowNames(page)).toEqual(['Late Lead']);
-  await page.getByTestId('filter').selectOption('open');
+  await filterBy(page, 'filter', 'open');
   await expect(rows(page)).toHaveCount(4);
 });
 
@@ -306,13 +325,13 @@ test('Not Interested removes the lead from the dialer list but keeps it for expo
   await page.getByTestId('cb-none').click();
 
   // Still there under its own filter, without a Call button. Edit can bring it back.
-  await page.getByTestId('filter').selectOption('Not Interested');
+  await filterBy(page, 'filter', 'Not Interested');
   expect(await rowNames(page)).toEqual(['Elena Petrova']);
   await expect(rows(page).nth(0).getByTestId('row-call')).toHaveCount(0);
   await rows(page).nth(0).getByTestId('row-edit').click();
   await page.getByTestId('edit-status').selectOption('Queued');
   await page.getByTestId('edit-save').click();
-  await page.getByTestId('filter').selectOption('all');
+  await filterBy(page, 'filter', 'all');
   expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
 
   // Wrong Number (key 6) removes the lead the same way.
@@ -320,10 +339,10 @@ test('Not Interested removes the lead from the dialer list but keeps it for expo
   await key(page, '6');
   await expect(toastText(page)).toContainText('Stefan Nikolić: Wrong Number (removed from the list)');
   expect(await rowNames(page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač']);
-  await page.getByTestId('filter').selectOption('Wrong Number');
+  await filterBy(page, 'filter', 'Wrong Number');
   expect(await rowNames(page)).toEqual(['Stefan Nikolić']);
   await expect(rows(page).nth(0).getByTestId('row-call')).toHaveCount(0);
-  await page.getByTestId('filter').selectOption('all');
+  await filterBy(page, 'filter', 'all');
 
   // Undo also brings a removed lead back.
   await rows(page).nth(2).getByTestId('row-call').click();
@@ -443,7 +462,7 @@ test('after 5 calls without a pitch the lead is on hold for 2 weeks and leaves t
   // The session does not dial the lead on hold.
   await key(page, 'p');
   await expect(toastText(page)).toContainText('Nothing left to call');
-  await page.getByTestId('filter').selectOption('hold');
+  await filterBy(page, 'filter', 'hold');
   expect(await rowNames(page)).toEqual(['Rests Soon']);
   await expect(rows(page).nth(0).getByTestId('lead-status')).toContainText('No Answer, on hold until 20');
   await expect(rows(page).nth(0).getByTestId('row-call')).toHaveCount(0);
@@ -582,7 +601,7 @@ test('Callback asks when, shows the time, and the lead is dialed first once it i
   await expect(page.getByTestId('due-chip')).toHaveText('1 due now');
   await page.getByTestId('due-chip').click();
   expect(await rowNames(page)).toEqual(['Marko Jovanovski']);
-  await page.getByTestId('filter').selectOption('all');
+  await filterBy(page, 'filter', 'all');
 
   // Resume: the due callback is dialed before the Queued leads.
   await expect(page.getByTestId('next-up')).toHaveText('Marko Jovanovski');
@@ -691,9 +710,9 @@ test('calling hours: leads outside their own hours are skipped, shown, and can s
   await expect(page.getByTestId('btn-start')).toHaveText('Start');
   expect(await a.dialed()).toEqual(['tel:+359884127731']);
 
-  await page.getByTestId('filter').selectOption('closed');
+  await filterBy(page, 'filter', 'closed');
   expect(await rowNames(page)).toEqual(['Far East', 'Far West']);
-  await page.getByTestId('filter').selectOption('all');
+  await filterBy(page, 'filter', 'all');
 
   // Calling by hand warns first.
   await rows(page).nth(0).getByTestId('row-call').click();
@@ -738,7 +757,7 @@ test('sort by a column and work on one country: the dialer follows what the list
 
   // Work on Germany only, sorted by company.
   await expect(page.getByTestId('filter-country').locator('option')).toHaveText(['All countries', 'Bulgaria (2)', 'Germany (2)']);
-  await page.getByTestId('filter-country').selectOption('Germany');
+  await filterBy(page, 'filter-country', 'Germany');
   await page.getByTestId('sort-company').click();
   expect(await rowNames(page)).toEqual(['Jonas', 'Anja']); // Kaufhaus, Spedition Nord
   await expect(page.getByTestId('view-bar')).toContainText('The dialer is working on Germany only.');

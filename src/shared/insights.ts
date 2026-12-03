@@ -29,6 +29,8 @@ export interface DayPoint {
   calls: number;
   conversations: number;
   pitches: number;
+  /** Seconds on calls where the rep spoke to the person. */
+  talkSec: number;
 }
 
 export interface Results {
@@ -38,6 +40,10 @@ export interface Results {
   pitches: number;
   meetings: number;
   talkSec: number;
+  /** Seconds on the calls where the rep spoke to the person, their average, and the longest one. */
+  convSec: number;
+  avgConvSec: number;
+  longestSec: number;
   /** Share of calls where the rep spoke to the person, 0..1. */
   pickupRate: number;
   /** Pitches per 100 calls. */
@@ -78,14 +84,14 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
   for (let i = days - 1; i >= 0; i--) {
     const d = new Date(dayStart(now));
     d.setDate(d.getDate() - i); // by calendar day, so a clock change does not shift a day
-    const p = { day: d.getTime(), label: `${WEEKDAYS[d.getDay()]} ${d.getDate()}`, calls: 0, conversations: 0, pitches: 0 };
+    const p = { day: d.getTime(), label: `${WEEKDAYS[d.getDay()]} ${d.getDate()}`, calls: 0, conversations: 0, pitches: 0, talkSec: 0 };
     points.push(p);
     index.set(p.day, p);
   }
   const from = points[0].day;
   const prevFrom = resultsSince(days, now);
   const r: Results = {
-    days: points, calls: 0, conversations: 0, pitches: 0, meetings: 0, talkSec: 0, pickupRate: 0, pitchRate: 0,
+    days: points, calls: 0, conversations: 0, pitches: 0, meetings: 0, talkSec: 0, convSec: 0, avgConvSec: 0, longestSec: 0, pickupRate: 0, pitchRate: 0,
     prev: { calls: 0, conversations: 0, pitches: 0 }, bestHours: [], countries: [], industries: [], reasons: [], noReason: 0, bestDay: null, activeDays: 0,
   };
   const hours = new Map<number, { calls: number; conv: number }>();
@@ -112,6 +118,10 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
     if (conv) {
       p.conversations++;
       r.conversations++;
+      const sec = Math.max(0, row.durationSec || 0);
+      p.talkSec += sec;
+      r.convSec += sec;
+      if (sec > r.longestSec) r.longestSec = sec;
     }
     if (pitch) {
       p.pitches++;
@@ -142,6 +152,7 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
     if (row.status === 'Meeting Booked') ind.meetings++;
     industries.set(ik, ind);
   }
+  r.avgConvSec = r.conversations ? Math.round(r.convSec / r.conversations) : 0;
   r.pickupRate = r.calls ? r.conversations / r.calls : 0;
   r.pitchRate = r.calls ? (r.pitches / r.calls) * 100 : 0;
   r.bestHours = [...hours.entries()]
@@ -393,6 +404,8 @@ export interface ScriptResult {
   notInterested: number;
   /** Share of conversations that ended as Pitched or Meeting Booked, 0..1. */
   winRate: number;
+  /** Average length of a conversation with this pitch, in seconds. */
+  avgConvSec: number;
 }
 
 /** A pitch needs this many conversations before its numbers say something. */
@@ -401,19 +414,23 @@ export const SCRIPT_MIN_CONVERSATIONS = 10;
 /** How each pitch did, from the calls made while it was showing. Most conversations first. */
 export function scriptResults(rows: ResultRow[], since = 0): ScriptResult[] {
   const by = new Map<string, ScriptResult>();
+  const sec = new Map<string, number>();
   for (const r of rows) {
     const script = (r.script || '').trim();
     if (!script || r.startedAt < since) continue;
-    const s = by.get(script) || { script, calls: 0, conversations: 0, pitches: 0, meetings: 0, notInterested: 0, winRate: 0 };
+    const s = by.get(script) || { script, calls: 0, conversations: 0, pitches: 0, meetings: 0, notInterested: 0, winRate: 0, avgConvSec: 0 };
     s.calls++;
-    if (isConversation(r.status)) s.conversations++;
+    if (isConversation(r.status)) {
+      s.conversations++;
+      sec.set(script, (sec.get(script) || 0) + Math.max(0, r.durationSec || 0));
+    }
     if (isPitch(r.status)) s.pitches++;
     if (r.status === 'Meeting Booked') s.meetings++;
     if (r.status === 'Not Interested') s.notInterested++;
     by.set(script, s);
   }
   return [...by.values()]
-    .map((s) => ({ ...s, winRate: s.conversations ? s.pitches / s.conversations : 0 }))
+    .map((s) => ({ ...s, winRate: s.conversations ? s.pitches / s.conversations : 0, avgConvSec: s.conversations ? Math.round((sec.get(s.script) || 0) / s.conversations) : 0 }))
     .sort((a, b) => b.conversations - a.conversations || b.calls - a.calls || a.script.localeCompare(b.script));
 }
 

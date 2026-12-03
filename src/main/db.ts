@@ -5,20 +5,24 @@ import type { AgendaItem, SearchHit } from '../shared/daily';
 import type { DncEntry, Elsewhere } from '../shared/extras';
 import { ARCHIVE_LIST_NAME, isArchiveName, type ResultRow } from '../shared/insights';
 import { STATUSES } from '../shared/statuses';
+import { MEETING_OUTCOMES, type DayTotal, type MeetingOutcome, type MeetingOutcomeRow } from '../shared/streaks';
 import { recleanLead } from '../shared/phone';
 import {
   DEFAULT_SETTINGS, MAX_LEADS_PER_LIST, normalizeSettings, uid,
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
+/** Calls made in a practice list never count. */
+const NOT_PRACTICE = 'list_id NOT IN (SELECT id FROM lists WHERE practice = 1)';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  archived INTEGER NOT NULL DEFAULT 0
+  archived INTEGER NOT NULL DEFAULT 0,
+  practice INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS leads (
   id TEXT PRIMARY KEY,
@@ -77,6 +81,14 @@ CREATE TABLE IF NOT EXISTS lead_pitch (
   lead_id TEXT PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
   text TEXT NOT NULL,
   created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meeting_outcomes (
+  lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  meeting_at INTEGER NOT NULL,
+  outcome TEXT NOT NULL,
+  amount REAL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (lead_id, meeting_at)
 );
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -211,7 +223,20 @@ export class Store {
         // 1.17: why a lead said no.
         this.db.exec('ALTER TABLE call_records ADD COLUMN reason TEXT;');
       }
-      // Future schema changes: add "if (v < 11) { ... }" steps here.
+      if (v < 11) {
+        // 1.18: a practice list that never dials or counts, and how a booked meeting went.
+        this.db.exec(`ALTER TABLE lists ADD COLUMN practice INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS meeting_outcomes (
+  lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  meeting_at INTEGER NOT NULL,
+  outcome TEXT NOT NULL,
+  amount REAL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (lead_id, meeting_at)
+);
+`);
+      }
+      // Future schema changes: add "if (v < 12) { ... }" steps here.
     }
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
@@ -283,11 +308,11 @@ export class Store {
   getLists(): ListInfo[] {
     const rows = this.db
       .prepare(
-        `SELECT l.id, l.name, l.created_at, l.archived, (SELECT COUNT(*) FROM leads WHERE list_id = l.id) AS lead_count
+        `SELECT l.id, l.name, l.created_at, l.archived, l.practice, (SELECT COUNT(*) FROM leads WHERE list_id = l.id) AS lead_count
          FROM lists l ORDER BY l.created_at, l.rowid`,
       )
-      .all() as { id: string; name: string; created_at: number; archived: number; lead_count: number }[];
-    return rows.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, archived: !!r.archived, leadCount: r.lead_count }));
+      .all() as { id: string; name: string; created_at: number; archived: number; practice: number; lead_count: number }[];
+    return rows.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, archived: !!r.archived, leadCount: r.lead_count, ...(r.practice ? { practice: true } : {}) }));
   }
 
   getActiveListId(): string {
@@ -303,10 +328,10 @@ export class Store {
   saveList(list: CallList): void {
     this.db
       .prepare(
-        `INSERT INTO lists (id, name, created_at, archived) VALUES (@id, @name, @createdAt, @archived)
+        `INSERT INTO lists (id, name, created_at, archived, practice) VALUES (@id, @name, @createdAt, @archived, @practice)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, archived = excluded.archived`,
       )
-      .run({ id: list.id, name: list.name, createdAt: list.createdAt, archived: list.archived ? 1 : 0 });
+      .run({ id: list.id, name: list.name, createdAt: list.createdAt, archived: list.archived ? 1 : 0, practice: list.practice ? 1 : 0 });
   }
 
   deleteList(id: string): void {
@@ -409,7 +434,7 @@ export class Store {
 
   /** Every recorded call with the lead's country, for learning the best hours to call. */
   callStats(): { country: string; startedAt: number; status: string }[] {
-    return (this.db.prepare('SELECT l.country AS country, r.started_at AS started_at, r.status AS status FROM call_records r JOIN leads l ON l.id = r.lead_id').all() as
+    return (this.db.prepare('SELECT l.country AS country, r.started_at AS started_at, r.status AS status FROM call_records r JOIN leads l ON l.id = r.lead_id WHERE r.list_id NOT IN (SELECT id FROM lists WHERE practice = 1)').all() as
       { country: string; started_at: number; status: string }[]).map((r) => ({ country: r.country, startedAt: r.started_at, status: r.status }));
   }
 
@@ -427,7 +452,7 @@ export class Store {
         `SELECT r.started_at AS started_at, r.duration_sec AS duration_sec, r.status AS status, l.country AS country, l.industry AS industry,
                 r.lead_id AS lead_id, s.name AS list_name, r.script AS script, r.reason AS reason
          FROM call_records r JOIN leads l ON l.id = r.lead_id JOIN lists s ON s.id = r.list_id
-         WHERE r.started_at >= ? ORDER BY r.started_at`,
+         WHERE r.started_at >= ? AND s.practice = 0 ORDER BY r.started_at`,
       )
       .all(Number(since) || 0) as { started_at: number; duration_sec: number; status: string; country: string; industry: string; lead_id: string; list_name: string; script: string | null; reason: string | null }[])
       .map((r) => ({ startedAt: r.started_at, durationSec: r.duration_sec, status: r.status, country: r.country, industry: r.industry || '', leadId: r.lead_id, listName: r.list_name, script: r.script || '', reason: r.reason || '' }));
@@ -436,14 +461,14 @@ export class Store {
   /** The notes written on calls made with one pitch, newest first, for improving that pitch. */
   scriptNotes(script: string, limit = 40): { status: string; note: string }[] {
     return this.db
-      .prepare("SELECT status, note FROM call_records WHERE script = ? AND TRIM(note) <> '' ORDER BY started_at DESC LIMIT ?")
+      .prepare("SELECT status, note FROM call_records WHERE script = ? AND list_id NOT IN (SELECT id FROM lists WHERE practice = 1) AND TRIM(note) <> '' ORDER BY started_at DESC LIMIT ?")
       .all(String(script), Math.max(1, Math.min(200, Number(limit) || 40))) as { status: string; note: string }[];
   }
 
   /** Notes written on calls since a moment, newest first, with the result of the call. For the coach. */
   notesSince(since: number, limit = 50): { status: string; note: string }[] {
     return this.db
-      .prepare("SELECT status, note FROM call_records WHERE started_at >= ? AND TRIM(note) <> '' ORDER BY started_at DESC LIMIT ?")
+      .prepare("SELECT status, note FROM call_records WHERE started_at >= ? AND list_id NOT IN (SELECT id FROM lists WHERE practice = 1) AND TRIM(note) <> '' ORDER BY started_at DESC LIMIT ?")
       .all(Number(since) || 0, Math.max(1, Math.min(200, Number(limit) || 50))) as { status: string; note: string }[];
   }
 
@@ -521,7 +546,7 @@ export class Store {
   /* ---------- Today, agenda and search, across every list ---------- */
   /** Every call made since a moment, in every list. */
   recordsSince(since: number): CallRecord[] {
-    return (this.db.prepare('SELECT * FROM call_records WHERE ended_at >= ? ORDER BY ended_at').all(Number(since) || 0) as RecordRow[]).map(toRecord);
+    return (this.db.prepare('SELECT * FROM call_records WHERE ended_at >= ? AND list_id NOT IN (SELECT id FROM lists WHERE practice = 1) ORDER BY ended_at').all(Number(since) || 0) as RecordRow[]).map(toRecord);
   }
   /** Every lead with a callback, follow-up or meeting time, in every list. */
   agenda(): AgendaItem[] {
@@ -530,7 +555,7 @@ export class Store {
       .prepare(
         `SELECT l.id, l.list_id, s.name AS list_name, l.name, l.company, l.number, l.status, l.callback_at, l.timezone
          FROM leads l JOIN lists s ON s.id = l.list_id
-         WHERE l.callback_at IS NOT NULL AND lower(trim(s.name)) <> 'archive' AND l.status IN (${keys.map(() => '?').join(',')}) ORDER BY l.callback_at LIMIT 2000`,
+         WHERE l.callback_at IS NOT NULL AND s.practice = 0 AND lower(trim(s.name)) <> 'archive' AND l.status IN (${keys.map(() => '?').join(',')}) ORDER BY l.callback_at LIMIT 2000`,
       )
       .all(...keys) as { id: string; list_id: string; list_name: string; name: string; company: string; number: string; status: string; callback_at: number; timezone: string }[];
     return rows.map((r) => ({ id: r.id, listId: r.list_id, listName: r.list_name, name: r.name, company: r.company, number: r.number, status: r.status, callbackAt: r.callback_at, timezone: r.timezone || '' }));
@@ -545,7 +570,7 @@ export class Store {
       .prepare(
         `SELECT l.id, l.list_id, s.name AS list_name, l.name, l.company, l.number, l.status, COALESCE(l.last_called_at, l.created_at) AS touched, l.timezone
          FROM leads l JOIN lists s ON s.id = l.list_id
-         WHERE l.starred = 1 AND l.callback_at IS NULL AND l.hold_until IS NULL AND lower(trim(s.name)) <> 'archive'
+         WHERE l.starred = 1 AND s.practice = 0 AND l.callback_at IS NULL AND l.hold_until IS NULL AND lower(trim(s.name)) <> 'archive'
            AND l.status NOT IN (${gone.map(() => '?').join(',')}) AND COALESCE(l.last_called_at, l.created_at) < ?
          ORDER BY touched LIMIT 200`,
       )
@@ -574,6 +599,58 @@ export class Store {
       status: r.status === 'Calling' ? r.prev_status || 'Queued' : r.status, attempts: r.attempts, lastCalledAt: r.last_called_at || null,
       holdUntil: r.hold_until || null, notes: r.notes,
     }));
+  }
+  /* ---------- Streaks and meetings ---------- */
+  /** Calls and pitches per calendar day (the computer's own time), for every day with a call. Practice calls are left out. */
+  dayTotals(): DayTotal[] {
+    const rows = this.db
+      .prepare(
+        `SELECT date(started_at / 1000, 'unixepoch', 'localtime') AS d, COUNT(*) AS calls,
+                SUM(CASE WHEN status IN ('Pitched', 'Meeting Booked') THEN 1 ELSE 0 END) AS pitches
+         FROM call_records WHERE ${NOT_PRACTICE} GROUP BY d ORDER BY d`,
+      )
+      .all() as { d: string; calls: number; pitches: number }[];
+    return rows.map((r) => {
+      const [y, m, day] = r.d.split('-').map(Number);
+      return { day: new Date(y, m - 1, day).getTime(), calls: r.calls, pitches: r.pitches || 0 };
+    });
+  }
+
+  /** Booked meetings whose time has passed (in the last `days` days) and that have no outcome yet. */
+  meetingsToClose(now = Date.now(), days = 30): AgendaItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT l.id, l.list_id, s.name AS list_name, l.name, l.company, l.number, l.status, l.callback_at, l.timezone
+         FROM leads l JOIN lists s ON s.id = l.list_id
+         WHERE l.status = 'Meeting Booked' AND l.callback_at IS NOT NULL AND l.callback_at < ? AND l.callback_at >= ?
+           AND s.practice = 0 AND lower(trim(s.name)) <> 'archive'
+           AND NOT EXISTS (SELECT 1 FROM meeting_outcomes o WHERE o.lead_id = l.id AND o.meeting_at = l.callback_at)
+         ORDER BY l.callback_at DESC LIMIT 100`,
+      )
+      .all(Number(now) || 0, (Number(now) || 0) - days * 86_400_000) as { id: string; list_id: string; list_name: string; name: string; company: string; number: string; status: string; callback_at: number; timezone: string }[];
+    return rows.map((r) => ({ id: r.id, listId: r.list_id, listName: r.list_name, name: r.name, company: r.company, number: r.number, status: r.status, callbackAt: r.callback_at, timezone: r.timezone || '' }));
+  }
+
+  /** Note how a meeting went. One outcome per meeting: saving again replaces it. */
+  setMeetingOutcome(leadId: string, meetingAt: number, outcome: string, amount: number | null, now = Date.now()): boolean {
+    if (!(MEETING_OUTCOMES as readonly string[]).includes(outcome)) return false;
+    if (!this.db.prepare('SELECT 1 FROM leads WHERE id = ?').get(String(leadId))) return false;
+    const sum = outcome === 'won' && Number.isFinite(Number(amount)) && Number(amount) > 0 ? Math.min(1e12, Number(amount)) : null;
+    this.db
+      .prepare(
+        `INSERT INTO meeting_outcomes (lead_id, meeting_at, outcome, amount, at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(lead_id, meeting_at) DO UPDATE SET outcome = excluded.outcome, amount = excluded.amount, at = excluded.at`,
+      )
+      .run(String(leadId), Number(meetingAt) || 0, outcome, sum, now);
+    return true;
+  }
+
+  /** How meetings went, for those that took place since a moment. */
+  meetingOutcomes(since: number): MeetingOutcomeRow[] {
+    return (this.db
+      .prepare('SELECT outcome, amount, meeting_at FROM meeting_outcomes WHERE meeting_at >= ? ORDER BY meeting_at')
+      .all(Number(since) || 0) as { outcome: string; amount: number | null; meeting_at: number }[])
+      .map((r) => ({ outcome: r.outcome as MeetingOutcome, amount: r.amount || 0, meetingAt: r.meeting_at }));
   }
   /* ---------- Tailored pitches ---------- */
 
