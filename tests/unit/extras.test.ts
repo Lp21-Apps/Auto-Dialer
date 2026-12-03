@@ -115,7 +115,7 @@ describe('do-not-call and snooze in the session', () => {
     const toasts: string[] = [];
     const dialed: string[] = [];
     const host: EngineHost = {
-      settings: () => ({ ...DEFAULT_SETTINGS, maxAttempts: 2 }), dial: async (n) => { dialed.push(n); }, dialSource: () => 'uri', toast: (m) => toasts.push(m),
+      settings: () => ({ ...DEFAULT_SETTINGS, maxAttempts: 2, retrySpread: false }), dial: async (n) => { dialed.push(n); }, dialSource: () => 'uri', toast: (m) => toasts.push(m),
       saveLeads: () => {}, deleteLeads: () => {}, clearList: () => {}, addRecord: () => {}, deleteRecords: () => {}, deleteRecordsForList: () => {}, changed: () => {},
       isBlocked: (l) => blocked.has(l.number), block: (l) => { blocked.add(l.number); }, unblock: (l) => { blocked.delete(l.number); },
     };

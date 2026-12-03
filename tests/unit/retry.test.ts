@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dayPart, RETRY_GAP_MS, retryReadyAt, retryTime, retryWaitText } from '../../src/shared/retry';
 import type { HoursSettings } from '../../src/shared/hours';
+import { normalizeSettings } from '../../src/shared/types';
 
 const OFF: HoursSettings = { callingHours: false, callFrom: '09:00', callTo: '17:00', skipWeekends: true };
 const NINE_TO_FIVE: HoursSettings = { ...OFF, callingHours: true, skipWeekends: false };
@@ -46,6 +47,11 @@ describe('trying again at another time of day', () => {
     expect(retryReadyAt({ ...l, pendingRetry: false }, OFF, at(10, 5))).toBeNull();
     expect(retryReadyAt(lead(null), OFF, at(10, 5))).toBeNull();
     expect(RETRY_GAP_MS).toBe(3 * 3600_000);
+  });
+
+  it('is switched on unless someone switched it off', () => {
+    expect(normalizeSettings({}).retrySpread).toBe(true); // also for settings saved by an older version
+    expect(normalizeSettings({ retrySpread: false }).retrySpread).toBe(false);
   });
 
   it('says how many wait and when the first is back', () => {

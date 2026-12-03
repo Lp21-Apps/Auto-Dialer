@@ -213,7 +213,7 @@ export const DEFAULT_SETTINGS: Settings = {
   doubleDial: false,
   agendaOnStart: true,
   recapOnDone: true,
-  retrySpread: false,
+  retrySpread: true,
   compactRows: false,
 };
 

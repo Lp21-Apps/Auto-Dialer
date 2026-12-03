@@ -194,15 +194,13 @@ The last three can be switched off in Settings.
 
 ## Better timed retries and lower rows (1.14)
 
-Both are switched on in Settings.
-
-- **Try again at another time of day** (Settings > Calling > Call again). Someone who does not pick up at 10:00
+- **Try again at another time of day** (on by itself; Settings > Calling > Call again switches it off). Someone who does not pick up at 10:00
   rarely picks up at 10:20. With this on, a No Answer or Voicemail lead is not called again a few minutes later at
   the end of the list. It waits at least 3 hours and comes back in the other half of the day, by its own clock:
   a morning try is followed by an afternoon try, an afternoon try by the next morning. The lead waits in the list
   until then, also over night. When only such leads are left, the app says when the first one is back. Call on a
   row still works at any time.
-- **Lower rows** (Settings > Look > List rows). One line of text per row, so about half as many more leads fit
+- **Lower rows** (switch it on in Settings > Look > List rows). One line of text per row, so about half as many more leads fit
   on the screen.
 
 ## Everything on one screen (1.13)

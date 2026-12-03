@@ -759,14 +759,14 @@ test('everything fits on one screen: the window does not scroll and the result b
 });
 
 test('retries wait for another time of day, and the list can have lower rows', async () => {
-  const a = await launch();
+  const a = await launch(newProfile(), { AUTO_DIALER_TEST_SETTINGS: '' }); // the settings a new user gets
   const { page } = a;
   const errors = errorsOf(a);
   try {
     await page.getByTestId('tour-skip').click();
     await pasteList(page, TEAM);
     await page.getByTestId('btn-settings').click();
-    await page.getByTestId('set-retry-spread').check();
+    await expect(page.getByTestId('set-retry-spread')).toBeChecked(); // on from the start
     await page.getByTestId('set-compact').check();
     await page.getByTestId('settings-save').click();
 

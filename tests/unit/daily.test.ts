@@ -17,7 +17,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 function rig(leads: Lead[], settings: Partial<Settings> = {}) {
-  const r = { dialed: [] as string[], toasts: [] as string[], settings: { ...DEFAULT_SETTINGS, ...settings } };
+  const r = { dialed: [] as string[], toasts: [] as string[], settings: { ...DEFAULT_SETTINGS, retrySpread: false, ...settings } };
   const host: EngineHost = {
     settings: () => r.settings, dial: (n) => { r.dialed.push(n); }, dialSource: () => 'uri', toast: (m) => r.toasts.push(m),
     saveLeads: () => {}, deleteLeads: () => {}, clearList: () => {}, addRecord: () => {}, deleteRecords: () => {}, deleteRecordsForList: () => {}, changed: () => {},

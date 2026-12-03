@@ -20,7 +20,7 @@ const NUMBERS = ['+359884127730', '+38970123456', '+385915550101', '+38164555019
 const NAMES = ['Elena', 'Marko', 'Ana', 'Stefan'];
 
 function rig(count = 4, settings: Partial<Settings> = {}): Rig {
-  const r = { dialed: [], toasts: [], settings: { ...DEFAULT_SETTINGS, maxAttempts: 2, ...settings }, db: new Map(), dbRecords: new Map(), tagged: 0, failDial: false, hangups: 0 } as unknown as Rig;
+  const r = { dialed: [], toasts: [], settings: { ...DEFAULT_SETTINGS, maxAttempts: 2, retrySpread: false, ...settings }, db: new Map(), dbRecords: new Map(), tagged: 0, failDial: false, hangups: 0 } as unknown as Rig;
   const host: EngineHost = {
     settings: () => r.settings,
     dial: async (n) => {

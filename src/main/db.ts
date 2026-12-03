@@ -239,7 +239,8 @@ export class Store {
 
   getSettings(): Settings {
     try {
-      return normalizeSettings(JSON.parse(this.getValue('settings') || 'null'));
+      // The automated tests start a fresh profile with a few settings of their own (AUTO_DIALER_TEST_SETTINGS).
+      return normalizeSettings(JSON.parse(this.getValue('settings') || process.env.AUTO_DIALER_TEST_SETTINGS || 'null'));
     } catch {
       return { ...DEFAULT_SETTINGS };
     }

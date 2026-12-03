@@ -64,7 +64,7 @@ describe('the session respects calling hours', () => {
   function rig(zones: string[], settings: Partial<Settings> = {}) {
     const dialed: string[] = [];
     const toasts: string[] = [];
-    const s: Settings = { ...DEFAULT_SETTINGS, ...ON, maxAttempts: 2, ...settings };
+    const s: Settings = { ...DEFAULT_SETTINGS, ...ON, maxAttempts: 2, retrySpread: false, ...settings };
     const host: EngineHost = {
       settings: () => s, dial: async (n) => { dialed.push(n); }, dialSource: () => 'uri', toast: (m) => toasts.push(m),
       saveLeads: () => {}, deleteLeads: () => {}, clearList: () => {}, addRecord: () => {}, deleteRecords: () => {}, deleteRecordsForList: () => {}, changed: () => {},
