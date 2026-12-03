@@ -40,6 +40,9 @@ export function Header() {
   const pitchOpen = useApp((s) => s.settings.pitchOpen);
   const sheetBusy = useApp((s) => s.sheet.busy);
   const simple = useApp((s) => s.settings.simpleMode);
+  const version = useApp((s) => s.boot?.appVersion || '');
+  const update = useApp((s) => s.update);
+  const newer = update.state === 'available' || update.state === 'downloading' || update.state === 'ready' || update.state === 'manual' ? update.version : '';
   useApp((s) => s.agenda);
   useApp((s) => s.v);
   const ag = groupAgenda(agendaNow());
@@ -61,6 +64,8 @@ export function Header() {
       <div className="brand">
         <span className="dot" />
         Auto-Next Dialer
+        <span className="ver" data-testid="app-version" title={newer ? `You are on version ${version}. Version ${newer} is newer.` : `Version ${version}`}>{version}</span>
+        {newer && <span className="tag old" data-testid="old-version">Older version</span>}
         {testMode && <span className="tag" data-testid="test-mode-badge">Test mode</span>}
       </div>
       <div className="campaign">
@@ -132,6 +137,7 @@ export function Banners() {
   const setupDismissed = useApp((s) => s.settings.setupDismissed);
   const update = useApp((s) => s.update);
   const bulkUndo = useApp((s) => s.bulkUndo);
+  const version = useApp((s) => s.boot?.appVersion || '');
   return (
     <>
       {bulkUndo && (
@@ -143,13 +149,33 @@ export function Banners() {
           </div>
         </div>
       )}
+      {(update.state === 'available' || update.state === 'downloading') && (
+        <div className="banner update" data-testid="update-banner">
+          <div className="grow">
+            <p>
+              <b>You are on an older version ({version}).</b> Version {update.version} is downloading in the background
+              {update.state === 'downloading' && update.percent != null ? ` (${update.percent}%)` : ''}. You can keep calling.
+            </p>
+          </div>
+        </div>
+      )}
       {update.state === 'ready' && (
         <div className="banner update" data-testid="update-banner">
           <div className="grow">
-            <p><b>Version {update.version} is ready.</b> It installs by itself the next time you close the app.</p>
+            <p><b>You are on an older version ({version}). Version {update.version} is ready.</b> It installs by itself the next time you close the app.</p>
           </div>
           <div className="btns">
-            <button onClick={() => void installUpdate()}>Restart now</button>
+            <button data-testid="update-restart" onClick={() => void installUpdate()}>Restart now</button>
+          </div>
+        </div>
+      )}
+      {update.state === 'manual' && (
+        <div className="banner undoBar" data-testid="update-banner">
+          <div className="grow">
+            <p><b>You are on an older version ({version}).</b> Version {update.version} is out, but it could not be downloaded by itself. Get the installer and run it; your lists stay.</p>
+          </div>
+          <div className="btns">
+            <button className="primary" data-testid="update-download" onClick={() => void window.api.openDownloads()}>Get version {update.version}</button>
           </div>
         </div>
       )}

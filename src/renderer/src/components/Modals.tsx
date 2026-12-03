@@ -552,9 +552,10 @@ function SettingsModal() {
   const updateText =
     update.state === 'checking' ? 'Checking...'
     : update.state === 'none' ? 'You have the latest version.'
-    : update.state === 'available' ? `Version ${update.version} was found and is downloading.`
-    : update.state === 'downloading' ? `Downloading the new version${update.percent != null ? ` (${update.percent}%)` : ''}.`
-    : update.state === 'ready' ? `Version ${update.version} is ready. It installs when you close the app.`
+    : update.state === 'available' ? `This is an older version. Version ${update.version} was found and is downloading.`
+    : update.state === 'downloading' ? `This is an older version. Downloading version ${update.version}${update.percent != null ? ` (${update.percent}%)` : ''}.`
+    : update.state === 'ready' ? `This is an older version. Version ${update.version} is ready and installs when you close the app.`
+    : update.state === 'manual' ? `You are on an older version. Version ${update.version} is out but could not be downloaded by itself: use the button at the top of the window.`
     : update.state === 'unsupported' ? 'Updates are only checked in the installed app.'
     : update.state === 'error' ? 'The last check did not work. The app tries again by itself.'
     : 'The app checks by itself every few hours.';

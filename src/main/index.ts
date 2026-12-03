@@ -440,6 +440,9 @@ function registerIpc(): void {
       return { name, text: '', error: `Could not read ${basename(file)}: ${errorText(e)}` };
     }
   });
+  handle('openDownloads', async () => {
+    await shell.openExternal('https://github.com/Lp21-Apps/Auto-Dialer/releases/latest');
+  });
   handle('openDefaultApps', async () => {
     if (process.platform === 'win32') await shell.openExternal('ms-settings:defaultapps');
   });
@@ -639,6 +642,10 @@ function registerIpc(): void {
 
 let updaterReady = false;
 let updaterWired = false;
+/** The newer version the last check found. Empty when this is the latest. */
+let newerVersion = '';
+/** The check that is running was started by the rep, so its outcome is always reported. */
+let manualCheck = false;
 
 const sendUpdate = (status: UpdateStatus) => win?.webContents.send('updateStatus', status);
 
@@ -648,6 +655,7 @@ async function loadUpdater() {
 }
 
 async function checkForUpdates(manual: boolean): Promise<void> {
+  manualCheck = manual;
   if (!app.isPackaged) {
     if (manual) sendUpdate({ state: 'unsupported' });
     return;
@@ -659,16 +667,24 @@ async function checkForUpdates(manual: boolean): Promise<void> {
       autoUpdater.autoDownload = true;
       autoUpdater.autoInstallOnAppQuit = true; // never restarts in the middle of a calling session
       autoUpdater.on('checking-for-update', () => sendUpdate({ state: 'checking' }));
-      autoUpdater.on('update-not-available', () => sendUpdate({ state: 'none' }));
-      autoUpdater.on('update-available', (i) => sendUpdate({ state: 'available', version: i.version }));
-      autoUpdater.on('download-progress', (p) => sendUpdate({ state: 'downloading', version: '', percent: Math.round(p.percent) }));
+      autoUpdater.on('update-not-available', () => {
+        newerVersion = '';
+        sendUpdate({ state: 'none' });
+      });
+      autoUpdater.on('update-available', (i) => {
+        newerVersion = i.version;
+        sendUpdate({ state: 'available', version: i.version });
+      });
+      autoUpdater.on('download-progress', (p) => sendUpdate({ state: 'downloading', version: newerVersion, percent: Math.round(p.percent) }));
       autoUpdater.on('update-downloaded', (i) => {
         updaterReady = true;
         sendUpdate({ state: 'ready', version: i.version });
       });
       autoUpdater.on('error', (e) => {
         console.error('Update check failed:', e);
-        if (manual) sendUpdate({ state: 'error', message: errorText(e) });
+        // A newer version is known but would not download: say so, with a way to get it by hand.
+        if (newerVersion && !updaterReady) sendUpdate({ state: 'manual', version: newerVersion });
+        else if (manualCheck) sendUpdate({ state: 'error', message: errorText(e) });
       });
     }
     await autoUpdater.checkForUpdates();

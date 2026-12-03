@@ -69,6 +69,7 @@ const api: Api = {
   archiveLeads: call('archiveLeads'),
   unarchiveLeads: call('unarchiveLeads'),
   getLists: call('getLists'),
+  openDownloads: call('openDownloads'),
   logError: (message) => ipcRenderer.send('logError', String(message).slice(0, 2000)),
   saveReport: call('saveReport'),
   checkForUpdates: call('checkForUpdates'),

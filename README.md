@@ -248,7 +248,10 @@ Everything is saved on your computer the moment you tap a status. Closing the ap
 ## Updates
 
 The app checks for updates by itself, downloads them in the background and installs them the next time you close it.
-Settings > This computer shows your version and what the last check found. There is nothing to download by hand.
+Your version number shows next to the app's name at the top. When a newer version exists, an **Older version** mark
+appears there and a bar at the top says which version is coming and how far the download is. If the download does not
+work, the bar gets a button that opens the page with the installer. Settings > This computer shows the same and has
+**Check for updates**.
 
 If something goes wrong, **Help > Save a problem report** (also in Settings) saves a small text file with the version,
 your settings and recent errors. Send that file to whoever looks after the app. It contains no leads, numbers, notes

@@ -49,6 +49,8 @@ export interface ImportedText {
 export type UpdateStatus =
   | { state: 'idle' | 'checking' | 'none' | 'unsupported' }
   | { state: 'available' | 'downloading' | 'ready'; version: string; percent?: number }
+  /** A newer version exists but could not be downloaded by the app: it has to be fetched by hand. */
+  | { state: 'manual'; version: string }
   | { state: 'error'; message: string };
 
 /** The typed bridge exposed to the renderer as window.api. */
@@ -151,6 +153,8 @@ export interface Api {
   /** Take an archive move back: the leads return to their list at the places they had. */
   unarchiveLeads(items: { id: string; position: number }[], listId: string): Promise<number>;
   getLists(): Promise<ListInfo[]>;
+  /** Open the page with the newest installer in the browser. */
+  openDownloads(): Promise<void>;
   /** Note a problem that happened in the window, for a problem report. */
   logError(message: string): void;
   /** Save a text file with the app's version, set-up and recent problems. No lead details. */
