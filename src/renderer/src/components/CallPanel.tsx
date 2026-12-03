@@ -61,7 +61,7 @@ function Brief({ lead }: { lead: Lead }) {
           })}
         </div>
       )}
-      <button className="small" data-testid="btn-brief" disabled={!!brief?.busy} title="Claude reads the earlier calls and notes and tells you in three lines where you left off" onClick={() => void briefFor(lead.id)}>
+      <button className="small" data-testid="btn-brief" disabled={!!brief?.busy} title="Claude reads the earlier calls and notes and tells you in four lines where you left off" onClick={() => void briefFor(lead.id)}>
         {brief?.busy ? 'Reading the history…' : brief?.text ? 'Brief me again' : 'Brief me before this call'}
       </button>
     </div>
@@ -435,6 +435,7 @@ function Stats() {
         {!goalCalls && !goalPitches && <span className="small muted" data-testid="today-text">Today: {day.calls} call{day.calls === 1 ? '' : 's'}, {day.pitches} pitched</span>}
         <span className="spacer" />
         <button className="small" data-testid="btn-results" title="Your calls, conversations and pitches over the last weeks" onClick={() => openModal({ type: 'results' })}>My results</button>
+        <button className="small adv" data-testid="btn-plan" title="Which countries to call when, for the rest of today" onClick={() => openModal({ type: 'plan' })}>Plan my day</button>
         <button className="small" data-testid="btn-recap" title="Your numbers for today, ready to copy" onClick={() => openModal({ type: 'recap' })}>Today's recap</button>
       </div>
     </div>

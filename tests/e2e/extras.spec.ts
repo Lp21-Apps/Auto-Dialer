@@ -134,6 +134,7 @@ test('do-not-call list: filled by Not Interested, blocks imports and dialing in 
   await pasteList(page, 'Name\tCountry\tMobile\nElena Petrova\tBulgaria\t0884127730\nNew Person\tBulgaria\t0884 999 000');
   await expect(toastText(page)).toContainText('Added 1 lead, 1 on the do-not-call list.');
   expect(await rowNames(page)).toEqual(['New Person']);
+  await page.getByTestId('btn-add').click();
   await page.getByTestId('btn-add-lead').click();
   const form = page.getByTestId('add-form');
   await form.getByPlaceholder('Mobile', { exact: true }).fill('+359884127732');
@@ -147,6 +148,7 @@ test('do-not-call list: filled by Not Interested, blocks imports and dialing in 
   await page.getByTestId('dnc-remove').click();
   await expect(page.getByTestId('dnc-count')).toHaveText('1 number on the list');
   await page.keyboard.press('Escape');
+  await page.getByTestId('btn-add').click();
   await page.getByTestId('btn-paste').click();
   await page.getByTestId('paste-text').fill('Name\tCountry\tMobile\nElena Petrova\tBulgaria\t0884127730');
   await page.getByTestId('import-go').click();
@@ -163,6 +165,7 @@ test('importing someone who is already in another list asks first', async () => 
   await page.getByTestId('btn-stop').click();
   await page.getByTestId('btn-skip').click();
   await newList('Follow-ups');
+  await page.getByTestId('btn-add').click();
   await page.getByTestId('btn-paste').click();
   await page.getByTestId('paste-text').fill('Name\tCountry\tMobile\nElena Petrova\tBulgaria\t0884127730\nBrand New\tBulgaria\t0884 999 111');
   await page.getByTestId('import-go').click();

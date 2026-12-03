@@ -9,7 +9,7 @@ import { leadTime, zoneOf } from '../../../shared/hours';
 import { statusDef, statusToken } from '../../../shared/statuses';
 import { bestHours, type EmailTemplate } from '../../../shared/extras';
 import { MAX_LEADS_PER_LIST, TEXT_SIZES, uid } from '../../../shared/types';
-import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, ClaudeWriteModal, KeysModal } from './Extras';
+import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, ClaudeWriteModal, CoachModal, KeysModal, PlanModal, ReasonModal } from './Extras';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
@@ -19,7 +19,7 @@ import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
   dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
   testSheet, toast, useApp, agendaNow, goToLead, isOnDnc, restoreAuto, saveObjections, searchEverywhere,
-  checkUpdates, openModal, saveReport, startTour, type ModalState,
+  checkUpdates, openModal, saveReport, startTour, type ModalState, pickBackupFolder,
 } from '../store';
 
 /* ---------- Building blocks ---------------------------------------------------- */
@@ -664,6 +664,19 @@ function SettingsModal() {
             It goes by the lead's own clock. The lead waits in the list until then, also on the next day.
           </div>
         </div>
+        <label>Not Interested</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-ask-reason" checked={st.askReason} onChange={(e) => up({ askReason: e.target.checked })} /> Ask why, in one click
+            (no budget, has a supplier, bad timing...). My results then shows why people say no.
+          </label>
+        </div>
+        <label>Starred leads</label>
+        <div>
+          Remind me in the Agenda when a starred lead was not called for{' '}
+          <input type="number" min={0} max={90} data-testid="set-star-days" style={{ width: 64 }} value={st.starDays} onChange={(e) => up({ starDays: Math.max(0, Math.min(90, Math.round(+e.target.value) || 0)) })} /> days
+          <span className="small muted"> (0 switches it off)</span>
+        </div>
         <label>Double dial</label>
         <div>
           <label className="check">
@@ -856,6 +869,15 @@ function SettingsModal() {
           </div>
           <div className="small muted" style={{ marginTop: 6 }}>
             The app also backs up by itself: a copy from the start of each day (the last 7 days) and a latest copy every few hours.
+          </div>
+          <div className="row" style={{ marginTop: 6 }}>
+            <button data-testid="btn-backup-folder" title="For example a folder in OneDrive or on a network drive" onClick={() => void pickBackupFolder().then((f) => f && up({ backupFolder: f }))}>{st.backupFolder ? 'Change the copy folder...' : 'Also copy to a folder of mine...'}</button>
+            {st.backupFolder && <button className="ghost" data-testid="btn-backup-folder-off" onClick={() => up({ backupFolder: '' })}>Stop copying</button>}
+          </div>
+          <div className="small muted" style={{ marginTop: 3 }} data-testid="backup-folder">
+            {st.backupFolder
+              ? <>A copy of each day's backup also goes to <b>{st.backupFolder}</b> (the last 7 days). Press Save to keep this.</>
+              : 'Choose a folder in OneDrive or on a shared drive, and a lost or broken PC does not cost you your lists.'}
           </div>
           {autos.length > 0 ? (
             <div className="row" style={{ marginTop: 6 }}>
@@ -1057,6 +1079,14 @@ function AgendaModal() {
   const activeListId = useApp((s) => s.activeListId);
   const a = groupAgenda(items);
   const total = a.overdue.length + a.today.length + a.tomorrow.length + a.later.length;
+  // Starred leads that went quiet: nobody called them for the number of days set in Settings.
+  const starDays = useApp((s) => s.settings.starDays);
+  const [stars, setStars] = useState<AgendaItem[]>([]);
+  useEffect(() => {
+    if (!starDays) return setStars([]);
+    void window.api.starredIdle(Date.now() - starDays * 86_400_000).then(setStars).catch(() => setStars([]));
+  }, [starDays, items]);
+  const daysAgo = (t: number) => Math.max(1, Math.floor((Date.now() - t) / 86_400_000));
   const kind = (i: AgendaItem) => {
     const w = statusDef(i.status)?.scheduleWord;
     return w === 'meeting' ? 'Meeting' : w === 'follow-up' ? 'Follow-up' : 'Callback';
@@ -1090,11 +1120,32 @@ function AgendaModal() {
         Callbacks, follow-ups and meetings you agreed, from all your lists. Overdue callbacks and follow-ups in the open list are
         dialed first when you press Start.
       </p>
-      {total === 0 && <div className="empty" data-testid="agenda-empty">Nothing scheduled. Times you set with Pitched, Callback or Meeting Booked show up here.</div>}
+      {total === 0 && stars.length === 0 && <div className="empty" data-testid="agenda-empty">Nothing scheduled. Times you set with Pitched, Callback or Meeting Booked show up here.</div>}
       {section('Overdue', a.overdue, 'overdue', true)}
       {section('Today', a.today, 'today')}
       {section('Tomorrow', a.tomorrow, 'tomorrow')}
       {section('Later', a.later, 'later', true)}
+      {stars.length > 0 && (
+        <div className="agendaSection" data-testid="agenda-stars">
+          <h4>Starred, not called for {starDays} days or more ({stars.length})</h4>
+          <ul className="agendaList">
+            {stars.slice(0, 100).map((i) => (
+              <li key={i.id} data-testid="agenda-star">
+                <span className="when">{daysAgo(i.callbackAt)} days</span>
+                <span className="pill warm">★ Starred</span>
+                <span className="who">
+                  <b>{i.name || i.number}</b>{i.company ? `, ${i.company}` : ''}
+                  {i.listId !== activeListId && <span className="muted small"> in "{i.listName}"</span>}
+                </span>
+                <span className="btns">
+                  <button className="small" onClick={() => void goToLead(i.listId, i.id)}>Show</button>
+                  <button className="small primary" onClick={() => void goToLead(i.listId, i.id, true)}>Call</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Modal>
   );
 }
@@ -1541,7 +1592,7 @@ function HelpModal() {
           <li><b>Pitch</b> (button at the top, or key T) opens a panel with your pitch script next to the list. Write it there or load it from a Word or text file. You can keep several pitches and switch between them. Write {'{first name}'} or {'{company}'} in the script and the app fills in the lead you are calling.</li>
           <li><b>Export &gt; CRM sheet layout</b> gives the list in the same columns as the team's Google Sheet, with Status / comment, Next Call and the dates of the last five calls in Call 1 to Call 5. &quot;Copy&quot; puts it on the clipboard to paste straight into the sheet.</li>
           <li><b>Sort and narrow the list:</b> click a column header (Timezone, Industry, Country, Company, Job Title, Name, Status, Calls) to sort, and pick a country or industry above the list to work on that group only. The dialer calls the leads you see, in the order you see them. Callbacks and follow-ups that are due are still called first.</li>
-          <li><b>Google Sheets</b> (Sheet button): connect the dialer to your Google Sheet once, then get leads from it and send results back into the same rows. It can also send each result by itself as you tap it.</li>
+          <li><b>Google Sheets</b> (under Add leads and Export): connect the dialer to your Google Sheet once, then get leads from it and send results back into the same rows. It can also send each result by itself as you tap it.</li>
           <li><b>Tailored pitch:</b> in the Pitch panel, Claude can rewrite your pitch for the lead you are calling. Without an API key use Copy prompt and Paste result with a Claude chat. With an API key (Claude setup) press Tailor with Claude, or let it happen by itself for every lead.</li>
           <li><b>History and colleagues:</b> the call card shows every earlier call to this lead with its result and note, and the other people at the same company in your list with their results.</li>
           <li><b>Snooze</b> (key Z) puts a lead aside until a day you pick, without logging a call. It comes back as Queued by itself.</li>
@@ -1554,7 +1605,7 @@ function HelpModal() {
           <li><b>Quick notes:</b> the buttons under the notes box add a phrase with one tap. Change them in Settings.</li>
           <li><b>Pitch by Claude:</b> &quot;Write with Claude&quot; writes a first pitch from your description. &quot;Improve with Claude&quot; rewrites it from your own results and call notes, and you choose whether to keep it. After every 30 calls with a pitch the app offers to improve it again.</li>
           <li><b>Which pitch works:</b> keep the Pitch panel open while you call. My results then shows the numbers per pitch, and a funnel from called to meeting.</li>
-          <li><b>Brief me:</b> before calling someone again, Claude sums up the earlier calls in three lines.</li>
+          <li><b>Brief me:</b> before calling someone again, Claude sums up the earlier calls in four lines, with the next step to aim for.</li>
           <li><b>Lead time:</b> when the Timezone cell is empty, the lead's local time is worked out from the country or the number.</li>
           <li><b>Easy-to-read pitch:</b> a line starting with # or a short line ending with a colon becomes a heading, lines starting with - become points, **stars** make bold, and the lead's name and company are highlighted. &quot;Bigger&quot; in the Pitch panel makes it large.</li>
           <li><b>Voicemail:</b> key <kbd>V</kbd> shows what to say after the beep (the Voicemail tab of the Pitch panel), with one button to log the call as Voicemail.</li>
@@ -1566,6 +1617,15 @@ function HelpModal() {
           <li><b>One document for everything:</b> Write with Claude takes a document for objection answers and voicemails too, and "Write everything in one go" writes the pitch, the answers and the voicemails together.</li>
           <li><b>Remembered columns:</b> match the columns of a sheet once, and the next sheet with the same headers is matched the same way.</li>
           <li><b>All keys:</b> press <kbd>?</kbd> for the shortcut card.</li>
+          <li><b>The top bar:</b> Add leads holds Paste a list, Import a file, Google Sheets and Add one by hand. Export holds the file exports and Send results to Google Sheets. Help holds this page, the shortcuts, the tour and Simple view.</li>
+          <li><b>Why people say no:</b> Not Interested asks for the reason in one click (keys 1 to 5, Enter for none). My results counts them. Settings switches the question off.</li>
+          <li><b>Plan my day</b> (next to My results): which countries to call when today, in your time, with the hour each picks up best.</li>
+          <li><b>When people pick up:</b> a chart in My results, countries down and hours across.</li>
+          <li><b>Several leads at once:</b> tick the boxes in the first column, then star, re-queue, move to another list or delete them together. The box in the header ticks all the leads shown.</li>
+          <li><b>Starred reminder:</b> the Agenda lists starred leads you have not called for 7 days (Settings changes the number).</li>
+          <li><b>Move and size columns:</b> drag a column title onto another to move it, drag its right edge to change the width. Columns &gt; Show all columns, standard layout puts everything back.</li>
+          <li><b>Coach me on this week</b> (in My results): Claude names three things to change, from your numbers and notes.</li>
+          <li><b>Copy of the backup:</b> Settings &gt; Backup &gt; Also copy to a folder of mine, for example in OneDrive.</li>
           <li><b>Another time of day</b> (Settings, under Call again): a lead that did not answer is tried again at least 3 hours later, in the other half of its day, and not at the end of the list.</li>
           <li><b>Lower rows</b> (Settings, under Look): one line per lead, so more fit on the screen.</li>
           <li><b>Dark colours:</b> Settings &gt; Look &gt; Colours.</li>
@@ -1620,6 +1680,9 @@ export function Modals() {
   if (modal.type === 'writePitch') return <ClaudeWriteModal kind="pitch" />;
   if (modal.type === 'claudeWrite') return <ClaudeWriteModal kind={modal.kind} />;
   if (modal.type === 'keys') return <KeysModal />;
+  if (modal.type === 'reason') return <ReasonModal status={modal.status} />;
+  if (modal.type === 'plan') return <PlanModal />;
+  if (modal.type === 'coach') return <CoachModal />;
   if (modal.type === 'improvePitch') return <ImprovePitchModal scriptId={modal.scriptId} />;
   return <HelpModal />;
 }

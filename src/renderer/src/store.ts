@@ -20,7 +20,7 @@ import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import { isArchiveName, requeued, scriptResults, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
 import type { EmailDraft, ImprovedPitch } from '../../shared/assist';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
-import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListColumn, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
+import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, LIST_COLUMNS, type CallRecord, type ListColumn, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
 /* ---------- UI state --------------------------------------------------------- */
 
@@ -45,6 +45,9 @@ export type ModalState =
   | { type: 'writePitch' }
   | { type: 'claudeWrite'; kind: 'objections' | 'voicemail' }
   | { type: 'keys' }
+  | { type: 'reason'; status: StatusKey }
+  | { type: 'plan' }
+  | { type: 'coach' }
   | { type: 'improvePitch'; scriptId: string }
   | null;
 
@@ -101,6 +104,10 @@ interface AppState {
   pitchTab: 'pitch' | 'objections' | 'voicemail';
   /** A way back after a bulk action (reset, remove all, delete list). */
   bulkUndo: { text: string; restore: () => Promise<void> } | null;
+  /** The row of boxes for adding one lead by hand is open. */
+  addLeadOpen: boolean;
+  /** The leads ticked in the list, for doing one thing to all of them. */
+  selected: string[];
   /** The rep's pitch scripts. Null until loaded. */
   pitch: PitchData | null;
   /** The Claude connection for tailoring. */
@@ -110,7 +117,7 @@ interface AppState {
   /** The step of the guided tour that is showing. Null when the tour is not running. */
   tour: number | null;
   /** Claude is working on the notes or on an email. */
-  assist: '' | 'tidy' | 'email' | 'write' | 'improve' | 'objections' | 'voicemail';
+  assist: '' | 'tidy' | 'email' | 'write' | 'improve' | 'objections' | 'voicemail' | 'coach';
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
@@ -143,6 +150,8 @@ export const useApp = create<AppState>(() => ({
   scriptCalls: {},
   briefs: {},
   bulkUndo: null,
+  selected: [],
+  addLeadOpen: false,
   pitch: null,
   claude: { hasKey: false, model: DEFAULT_TAILOR_MODEL },
   tailored: {},
@@ -447,8 +456,16 @@ export const tag = (status: StatusKey) => {
   else if (statusDef(status)?.schedules) openModal({ type: 'callback', status });
   // A pitched lead did not answer: it stays Pitched, so ask for the new follow-up time.
   else if (statusDef(status)?.retryable && prev && statusDef(prev)?.sticky && !statusDef(prev)?.noAutoCall) openModal({ type: 'callback', status, keeps: prev });
+  // Not Interested asks why, in one click.
+  else if (status === 'Not Interested' && get().settings.askReason) openModal({ type: 'reason', status });
   else tagAndSend(() => engine.tag(status));
 };
+
+/** Save a Not Interested result with the reason the rep picked (or none). */
+export function tagReason(status: StatusKey, reason: string): void {
+  closeModal();
+  tagAndSend(() => engine.tag(status, { reason }));
+}
 
 /** Save a Callback or Pitched result with the agreed time (or none). */
 export function tagCallback(status: StatusKey, callbackAt: number | null, calendar = false): void {
@@ -722,20 +739,99 @@ function warmToCall(): Map<string, Warmth> {
   return new Map([...warm].filter(([id]) => !skipped.has(id)));
 }
 
+/* ---------- Several leads at once ---------------------------------------------------------------- */
+
+export function toggleSelect(id: string): void {
+  const s = get().selected;
+  set({ selected: s.includes(id) ? s.filter((x) => x !== id) : [...s, id] });
+}
+/** Tick all of these (the rows the list shows), or untick them when they are all ticked already. */
+export function selectAll(ids: string[]): void {
+  const have = new Set(get().selected);
+  const all = ids.length > 0 && ids.every((id) => have.has(id));
+  set({ selected: all ? get().selected.filter((id) => !ids.includes(id)) : [...new Set([...get().selected, ...ids])] });
+}
+export const clearSelection = () => set({ selected: [] });
+/** The ticked leads that are still in the list. */
+const picked = (): string[] => {
+  const here = new Set(engine.leads.map((l) => l.id));
+  return get().selected.filter((id) => here.has(id));
+};
+const nLeads = (n: number) => `${n} lead${n === 1 ? '' : 's'}`;
+
+export function bulkStar(on: boolean): void {
+  const n = engine.setStars(picked(), on);
+  toast(n ? (on ? `${nLeads(n)} starred. They are called first.` : `Star taken off ${nLeads(n)}.`) : on ? 'They are starred already.' : 'None of them has a star.');
+}
+
+export async function bulkRequeue(): Promise<void> {
+  const ids = picked();
+  if (!ids.length) return;
+  await requeueStale(ids, '');
+  if (!engine.state.running && !engine.callInProgress) clearSelection();
+}
+
+export async function bulkDelete(): Promise<void> {
+  const ids = picked();
+  if (!ids.length) return;
+  if (!(await confirmBox('Delete leads', `Delete ${nLeads(ids.length)} and their call history?`, `Delete ${nLeads(ids.length)}`, true))) return;
+  rememberList(`${nLeads(ids.length)} deleted.`);
+  engine.deleteLeads(ids);
+  clearSelection();
+  set({ lists: await window.api.getLists() });
+}
+
+/** Move the ticked leads, with their history, to another list. */
+export async function bulkMove(toListId: string): Promise<void> {
+  const list = activeList();
+  const to = get().lists.find((l) => l.id === toListId);
+  const ids = picked();
+  if (!list || !to || !ids.length || to.id === list.id) return;
+  if (engine.state.running || engine.callInProgress) return toast('Stop the session first, then move the leads.', 5000);
+  const pick = new Set(ids);
+  const places = engine.leads.filter((l) => pick.has(l.id)).map((l) => ({ id: l.id, position: l.position }));
+  const listId = list.id;
+  try {
+    const res = await window.api.moveLeads(ids, listId, to.id);
+    const reload = async () => {
+      set({ lists: await window.api.getLists() });
+      const { search, filter, view } = get();
+      await showList(listId);
+      set({ search, filter, view });
+    };
+    await reload();
+    set({
+      bulkUndo: {
+        text: `${nLeads(res.moved)} moved to "${to.name}".`,
+        restore: async () => {
+          if (!get().lists.some((l) => l.id === listId)) throw new Error('the list they came from is gone');
+          await window.api.unarchiveLeads(places, listId);
+          set({ bulkUndo: null });
+          await reload();
+          toast('Brought back.');
+        },
+      },
+    });
+    toast(res.moved < ids.length ? `${res.moved} moved. "${to.name}" is full, so ${ids.length - res.moved} stayed here.` : `${nLeads(res.moved)} moved to "${to.name}", with their history.`, 6000);
+  } catch (e) {
+    toast('Could not move the leads: ' + errText(e), 7000);
+  }
+}
+
 /* ---------- Old leads: back in the queue, or to the archive ------------------------------------ */
 
 export const staleNow = (days: number) => staleLeads(engine.leads, days);
 
-export async function requeueStale(ids: string[]): Promise<void> {
+export async function requeueStale(ids: string[], what = 'old '): Promise<void> {
   const list = activeList();
   const pick = new Set(ids);
   const leads = engine.leads.filter((l) => pick.has(l.id) && l.status !== 'Calling');
   if (!list || !leads.length) return;
-  if (engine.state.running || engine.callInProgress) return toast('Stop the session first, then put the old leads back.', 5000);
+  if (engine.state.running || engine.callInProgress) return toast(`Stop the session first, then put the ${what}leads back.`, 5000);
   const listId = list.id;
   set({
     bulkUndo: {
-      text: `${leads.length} old lead${leads.length === 1 ? ' was' : 's were'} put back in the queue.`,
+      text: `${leads.length} ${what}lead${leads.length === 1 ? ' was' : 's were'} put back in the queue.`,
       // Only these leads go back to how they were: nothing else in the list is touched.
       restore: async () => {
         if (get().activeListId !== listId) await showList(listId);
@@ -979,6 +1075,29 @@ export async function writeVoicemailWithClaude(wish = '', useDocument = false, s
   } finally {
     set({ assist: '' });
   }
+}
+
+/** Ask Claude for three things to change, from the last 7 days of calls and notes. */
+export async function coachWithClaude(): Promise<string | null> {
+  if (needKey() || get().assist) return null;
+  set({ assist: 'coach' });
+  try {
+    return await window.api.claudeCoach({ repName: get().settings.repName, rules: get().settings.tailorRules });
+  } catch (e) {
+    toast(errText(e), 8000);
+    return null;
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/** Choose a folder (OneDrive, a network drive) that gets a copy of the daily backup. */
+export async function pickBackupFolder(): Promise<string | null> {
+  const res = await window.api.pickBackupFolder();
+  if (res.error) toast(res.error, 8000);
+  if (!res.ok || !res.path) return null;
+  toast('A first copy is in that folder now. From here on it gets one every day.', 6000);
+  return res.path;
 }
 
 /** Ask Claude for a better version of a pitch, from the results and notes of the calls made with it. */
@@ -1396,7 +1515,7 @@ async function flushSheetSend(): Promise<void> {
     sendFailed = false;
   } catch (e) {
     for (const id of ids) pendingSend.add(id); // keep them for the next result or the next manual send
-    if (!sendFailed) toast('Could not send to Google Sheets: ' + errText(e) + ' Results are safe in the dialer: use Sheet > Send results later.', 9000);
+    if (!sendFailed) toast('Could not send to Google Sheets: ' + errText(e) + ' Results are safe in the dialer: use Export > Send results to Google Sheets later.', 9000);
     sendFailed = true;
   }
 }
@@ -1414,7 +1533,7 @@ async function showList(id: string): Promise<void> {
   skipped.clear();
   engine.unload();
   const data = await window.api.loadList(id);
-  set({ activeListId: id, search: '', filter: 'all', view: DEFAULT_VIEW });
+  set({ activeListId: id, search: '', filter: 'all', view: DEFAULT_VIEW, selected: [] });
   engine.load(id, data.leads, data.records);
   checkCallbacks(true);
   refreshDay();
@@ -1636,7 +1755,21 @@ export function toggleColumn(col: ListColumn): void {
   const hidden = s.hiddenColumns.includes(col) ? s.hiddenColumns.filter((c) => c !== col) : [...s.hiddenColumns, col];
   void saveSettings({ ...s, hiddenColumns: hidden }, true);
 }
-export const showAllColumns = () => void saveSettings({ ...get().settings, hiddenColumns: [] }, true);
+/** Every column back, in the standard order and width. */
+export const resetColumns = () => void saveSettings({ ...get().settings, hiddenColumns: [], columnOrder: [], columnWidths: {} }, true);
+/** Put a column in the place of another one (dragged onto it). */
+export function moveColumn(col: ListColumn, onto: ListColumn): void {
+  const s = get().settings;
+  // The full order as it is now, hidden columns included, so they keep their place when shown again.
+  const now = [...LIST_COLUMNS.filter((c) => s.columnOrder.includes(c)).sort((a, b) => s.columnOrder.indexOf(a) - s.columnOrder.indexOf(b)), ...LIST_COLUMNS.filter((c) => !s.columnOrder.includes(c))];
+  const from = now.indexOf(col);
+  const to = now.indexOf(onto);
+  if (from < 0 || to < 0 || from === to) return;
+  now.splice(from, 1);
+  now.splice(to, 0, col);
+  void saveSettings({ ...s, columnOrder: now }, true);
+}
+export const setColumnWidth = (col: ListColumn, width: number) => void saveSettings({ ...get().settings, columnWidths: { ...get().settings.columnWidths, [col]: width } }, true);
 
 /** Add a note to any lead from its row. */
 export async function addNoteTo(id: string): Promise<void> {

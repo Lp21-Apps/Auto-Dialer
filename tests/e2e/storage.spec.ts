@@ -130,6 +130,7 @@ test('export to Excel and CSV, then import the Excel file back with its progress
   await page.getByTestId('ask-ok').click();
   await expect(page.getByTestId('empty-state')).toBeVisible();
   await a.openFrom(xlsxPath);
+  await page.getByTestId('btn-add').click();
   await page.getByTestId('btn-import').click();
   await expect(page.getByTestId('import-modal')).toContainText('Import out.xlsx');
   await expect(page.getByTestId('import-header')).toBeChecked();
@@ -185,6 +186,7 @@ test('a full 9,999 lead list: quick paste, the size limit, and a fast session', 
   const text = [header]
     .concat(Array.from({ length: 10050 }, (_, i) => `+1\tLogistics\tBulgaria\tCompany ${i}\tBuyer\tLead ${i}\t088${String(4000000 + i)}\t02 555 ${1000 + (i % 9000)}\tlead${i}@example.com`))
     .join('\r\n');
+  await page.getByTestId('btn-add').click();
   await page.getByTestId('btn-paste').click();
   await page.getByTestId('paste-text').focus();
   let t = Date.now();
@@ -210,6 +212,7 @@ test('a full 9,999 lead list: quick paste, the size limit, and a fast session', 
   expect(await a.dialed()).toEqual(['tel:+359884000000', 'tel:+359884000001']);
 
   // The list is full: one more lead is refused.
+  await page.getByTestId('btn-add').click();
   await page.getByTestId('btn-add-lead').click();
   const form = page.getByTestId('add-form');
   await form.getByPlaceholder('Mobile').fill('+359 88 999 0000');

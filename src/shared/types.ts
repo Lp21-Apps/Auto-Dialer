@@ -80,6 +80,8 @@ export interface CallRecord {
   userName?: string;
   /** The name of the pitch that was showing during the call, when the Pitch panel was open. */
   script?: string;
+  /** Why the person said no, picked by the rep on a Not Interested result. */
+  reason?: string;
 }
 
 export interface CallList {
@@ -171,7 +173,20 @@ export interface Settings {
   hiddenColumns: string[];
   /** Column choices made on import, by header row, so the same sheet layout is matched the same way next time. */
   importMaps: Record<string, string[]>;
+  /** Ask why, in one click, when a lead is tagged Not Interested. */
+  askReason: boolean;
+  /** A folder of the rep's own (OneDrive, a network drive) that gets a copy of the daily backup. Empty: none. */
+  backupFolder: string;
+  /** A starred lead not called for this many days shows in the Agenda. 0 switches the reminder off. */
+  starDays: number;
+  /** The order the rep dragged the list columns into. Empty: the standard order. */
+  columnOrder: string[];
+  /** Column widths the rep set by dragging, in pixels. */
+  columnWidths: Record<string, number>;
 }
+
+/** The reasons offered when a lead says no. The first five have the keys 1 to 5. */
+export const NO_REASONS = ['No budget', 'Has a supplier', 'Bad timing', 'Not the right person', 'No need'] as const;
 
 /** The columns of the list that can be hidden, in the order they show. */
 export const LIST_COLUMNS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'mobile', 'work', 'email', 'notes'] as const;
@@ -230,6 +245,11 @@ export const DEFAULT_SETTINGS: Settings = {
   compactRows: false,
   hiddenColumns: [],
   importMaps: {},
+  askReason: true,
+  backupFolder: '',
+  starDays: 7,
+  columnOrder: [],
+  columnWidths: {},
 };
 
 /** Clamp and fill a settings object that came from storage or the UI. */
@@ -288,6 +308,15 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
         .filter(([k, v]) => !!k && Array.isArray(v))
         .slice(-20)
         .map(([k, v]) => [String(k).slice(0, 600), (v as unknown[]).slice(0, 200).map(String)]),
+    ),
+    askReason: s.askReason !== false,
+    backupFolder: typeof s.backupFolder === 'string' ? s.backupFolder.slice(0, 500) : '',
+    starDays: Number.isFinite(Number(s.starDays)) ? Math.max(0, Math.min(90, Math.round(Number(s.starDays)))) : 7,
+    columnOrder: Array.isArray(s.columnOrder) ? [...new Set(s.columnOrder.map(String))].filter((c) => (LIST_COLUMNS as readonly string[]).includes(c)) : [],
+    columnWidths: Object.fromEntries(
+      Object.entries(s.columnWidths && typeof s.columnWidths === 'object' && !Array.isArray(s.columnWidths) ? s.columnWidths : {})
+        .filter(([k, v]) => (LIST_COLUMNS as readonly string[]).includes(k) && Number.isFinite(Number(v)))
+        .map(([k, v]) => [k, Math.max(50, Math.min(600, Math.round(Number(v))))]),
     ),
     hiddenColumns: Array.isArray(s.hiddenColumns) ? [...new Set(s.hiddenColumns.map(String))].filter((c) => (LIST_COLUMNS as readonly string[]).includes(c)) : [],
   };

@@ -21,7 +21,7 @@ test('Google Sheets: connect, get leads, send results back, and send each result
   page.on('pageerror', (e) => errors.push(String(e)));
   try {
     // Not set up yet: the menu takes you to the setup.
-    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('btn-add').click();
     await page.getByTestId('sheet-pull').click();
     await expect(page.getByTestId('sheets-modal')).toBeVisible();
 
@@ -46,7 +46,7 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     await page.getByTestId('sheets-save').click();
 
     // 3. Get the leads.
-    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('btn-add').click();
     await page.getByTestId('sheet-pull').click();
     await expect(page.getByTestId('import-modal')).toContainText('Import Google Sheet "Team CRM"');
     await expect(page.getByTestId('import-count')).toContainText('3 rows found');
@@ -67,7 +67,7 @@ test('Google Sheets: connect, get leads, send results back, and send each result
 
     const today = await page.evaluate(() => { const d = new Date(); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; });
     const tomorrow = await page.evaluate(() => { const d = new Date(Date.now() + 86400000); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; });
-    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('btn-export').click();
     await page.getByTestId('sheet-push').click();
     await expect(toastText(page)).toContainText('Sent results for 2 leads to the sheet.');
     expect(sheet.grid[1][col('Status / comment')]).toBe('Not Interested - Warm lead'); // the typed comment is kept
@@ -79,21 +79,21 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     expect(sheet.grid[1][col('Mobile')]).toBe('0884 127 730'); // contact details are never written
 
     // Sending again changes nothing.
-    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('btn-export').click();
     await page.getByTestId('sheet-push').click();
     await expect(toastText(page)).toContainText('The sheet is already up to date.');
 
     // 5. Someone changes a number in the sheet and adds a person: getting leads again updates and adds.
     sheet.grid[2][col('Mobile')] = '0884 555 777';
     sheet.grid.push(line('New Person', '0884 999 000'));
-    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('btn-add').click();
     await page.getByTestId('sheet-pull').click();
     await page.getByTestId('import-go').click();
     await expect(toastText(page)).toContainText('Added 1 lead, updated 1 already in the list');
     await expect(rows(page).filter({ hasText: 'Ivan Ivanov' }).getByTestId('lead-mobile')).toHaveText('+359884555777');
 
     // 6. Send each result by itself.
-    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('btn-export').click();
     await page.getByTestId('sheet-setup').click();
     await expect(page.getByTestId('sheets-newkey')).toBeVisible(); // the key is kept, not shown again
     await page.getByTestId('sheets-auto').check();
@@ -112,16 +112,16 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     expect(sheet.grid[1][col('Status / comment')]).toBe(''); // the inserted row was not written to
     // 7. The automatic check: a person added in the sheet arrives without pressing "Get leads".
     sheet.grid.push(line('Auto Arrived', '0884 777 000'));
-    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('btn-export').click();
     await page.getByTestId('sheet-setup').click();
     await page.getByTestId('sheets-autopull').selectOption('15');
     await page.getByTestId('sheets-save').click();
     expect(await rowNames(page)).not.toContain('Auto Arrived');
-    await page.evaluate(() => (document.querySelector('[data-testid=btn-sheet]') as HTMLElement).click());
+    await page.evaluate(() => (document.querySelector('[data-testid=btn-export]') as HTMLElement).click());
     await page.getByTestId('sheet-setup').click();
     await page.getByTestId('sheets-pullnow').click(); // waits while this dialog is open
     await page.getByTestId('sheets-save').click();
-    await page.getByTestId('btn-sheet').click();
+    await page.getByTestId('btn-export').click();
     await page.getByTestId('sheet-setup').click();
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));

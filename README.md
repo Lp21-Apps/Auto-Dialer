@@ -192,6 +192,35 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+## Why people say no, a day plan, and working on many leads at once (1.17)
+
+- **A shorter top bar.** Seven buttons, down from ten. **Add leads** holds Paste a list, Import a file, Get leads
+  from Google Sheets and Add one by hand. **Export** holds the file exports, Send results to Google Sheets and the
+  Sheets setup. **Help** holds How everything works, Keyboard shortcuts, the tour, and the Simple view switch.
+- **Reason for Not Interested.** After Not Interested the app asks why, in one click: no budget, has a supplier,
+  bad timing, not the right person, no need (keys 1 to 5, Enter for no reason, Esc to go back to the call). The
+  reason is saved with the call and in the notes, and My results shows **Why people say no**. Settings > Calling
+  switches the question off.
+- **Plan my day.** Next to My results. For each country with leads still to call: when their working day is open
+  today (in your time), how many leads wait there, and the hour that country picks up best for you. **Work on it**
+  shows only that country.
+- **When people pick up.** A chart in My results: countries down, the hours of your day across, darker where more
+  people picked up.
+- **Several leads at once.** Tick the boxes in the first column (the box in the header ticks all the leads shown).
+  Then star them, take the star off, put them back in the queue, move them to another list with their history, or
+  delete them. Moving and deleting can be undone with the Undo bar.
+- **Starred reminder.** The Agenda lists starred leads you have not called for 7 days. Settings changes the number
+  of days; 0 switches it off.
+- **Move and size columns.** Drag a column title onto another one to move it there. Drag the right edge of a title
+  to make the column wider or narrower. Columns > **Show all columns, standard layout** puts everything back.
+- **Coach me on this week.** In My results. Claude reads your numbers from the last 7 days and the notes you wrote
+  on calls, and names three things to change. It is for you only. Names, phone numbers and email addresses of leads
+  are not sent. It needs the Claude key and at least 10 calls in those 7 days.
+- **The brief names the next step.** "Brief me before this call" now has a fourth line: what to aim for on this call.
+- **A copy of the backup in your own folder.** Settings > Backup > **Also copy to a folder of mine**. Choose a folder
+  in OneDrive or on a shared drive: it gets a copy of each day's backup (the last 7 days), so a lost or broken PC
+  does not cost you your lists.
+
 ## Stars, your own columns, and Claude from one document (1.16)
 
 - **Star a lead.** The ☆ at the end of a row marks a lead you want to keep an eye on. A starred lead is called

@@ -4,8 +4,11 @@ import { MAILTO_BODY_LIMIT } from '../../../shared/extras';
 import { bestScript, funnel, isArchiveName, lastTouch, results, resultsSince, SCRIPT_MIN_CONVERSATIONS, scriptResults, STALE_DAYS, stepRate, trend, type Funnel, type ResultRow } from '../../../shared/insights';
 import type { ImprovedPitch, SourceDoc } from '../../../shared/assist';
 import { activeStatuses, statusLabel, statusToken } from '../../../shared/statuses';
-import { archiveStale, closeModal, endTour, engine, improvePitchWithClaude, keepImprovedPitch, requeueStale, sendDraft, staleNow, startTour, toast, tourStep, useApp, activePitchText, writeObjectionsWithClaude, writePitchWithClaude, writeVoicemailWithClaude } from '../store';
+import { archiveStale, closeModal, endTour, engine, improvePitchWithClaude, keepImprovedPitch, requeueStale, sendDraft, staleNow, startTour, toast, tourStep, useApp, activePitchText, coachWithClaude, openModal, setView, tagReason, writeObjectionsWithClaude, writePitchWithClaude, writeVoicemailWithClaude } from '../store';
 import { Modal } from './Modals';
+import { dayPlan, pickupGrid, planWindow } from '../../../shared/plan';
+import { BLANK } from '../../../shared/view';
+import { NO_REASONS, type StatusKey } from '../../../shared/types';
 
 /* ---------- Guided tour ------------------------------------------------------------ */
 
@@ -18,15 +21,15 @@ interface Step {
 
 export const TOUR: Step[] = [
   { target: '', title: 'Welcome', text: 'The dialer calls your list one lead after another. After each call you tap what happened, and the next number dials by itself. This tour shows where everything is. It takes about a minute.' },
-  { target: 'btn-paste', title: '1. Bring in your leads', text: 'Copy the rows from your sheet and press Paste list, or use Import for an Excel or CSV file. The dialer cleans the phone numbers for you.' },
+  { target: 'btn-add', title: '1. Bring in your leads', text: 'Press Add leads. Copy the rows from your sheet and choose Paste a list, or choose Import a file for an Excel or CSV file. The dialer cleans the phone numbers for you.' },
   { target: 'btn-start', title: '2. Start calling', text: 'Start sends the first number to Linkus, which dials it. Pause stops the auto-dial at any moment.' },
   { target: 'status-buttons', title: '3. Tap the result', text: 'When the call is over, tap what happened, or press its number key. The result is saved and the next lead is called.' },
   { target: 'notes', title: '4. Notes', text: 'Type here during the call. The note is saved with the result you tap. The small buttons under the box add a phrase with one tap.' },
   { target: 'search', title: '5. Your list', text: 'Search the list here, and filter it by status next to it. Click a column header to sort: the dialer calls in the order you see.' },
   { target: 'btn-agenda', title: '6. Agenda', text: 'Callbacks, follow-ups and meetings that are due, from all your lists. A number here means something is waiting for you.' },
   { target: 'btn-pitch', title: '7. Pitch', text: 'Your pitch script and your answers to objections, next to the list while you call.' },
-  { target: 'btn-mode', title: '8. Simple or full view', text: 'Simple view hides the extra tools until you want them. Full view shows everything. Nothing is turned off either way.' },
-  { target: 'btn-help', title: 'That is it', text: 'Help explains every button and has this tour again. Press Done and paste your first list.' },
+  { target: 'btn-help-menu', title: '8. Simple or full view', text: 'Under Help: Simple view hides the extra tools until you want them. Full view shows everything. Nothing is turned off either way.' },
+  { target: 'btn-help-menu', title: 'That is it', text: 'Help explains every button and has this tour again. Press Done and paste your first list.' },
 ];
 
 export function TourBanner() {
@@ -110,11 +113,24 @@ export function ResultsModal() {
   const winner = bestScript(scripts);
   const fun = useMemo(() => funnel(rows || [], since), [rows, since]);
   const max = Math.max(1, ...r.days.map((d) => d.calls));
+  const pickup = useApp((s) => s.pickup);
+  const grid = useMemo(() => pickupGrid(pickup), [pickup]);
   const tile = (label: string, value: string | number, id: string, sub = '') => (
     <div className="recapItem" data-testid={'res-' + id}><b>{value}</b><span>{label}</span>{sub && <span className="small muted">{sub}</span>}</div>
   );
   return (
-    <Modal title="My results" size="wide" testId="results-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+    <Modal
+      title="My results"
+      size="wide"
+      testId="results-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button className="adv left" data-testid="btn-coach" title="Claude reads your last 7 days and names three things to change" onClick={() => openModal({ type: 'coach' })}>Coach me on this week</button>
+          <button className="primary" onClick={closeModal}>Close</button>
+        </>
+      }
+    >
       <div className="row resHead">
         <span className="muted small">Show the last</span>
         {[7, 14, 30].map((d) => (
@@ -175,6 +191,46 @@ export function ResultsModal() {
               </table>
             </div>
           </div>
+          {grid.rows.length > 0 && (
+            <>
+              <h4 className="resTitle">When people pick up <span className="muted small">all your calls, by the hour of your day. Darker is better.</span></h4>
+              <div className="heatWrap">
+                <table className="heat" data-testid="res-heat">
+                  <thead><tr><th />{grid.hours.map((h) => (<th key={h}>{String(h).padStart(2, '0')}</th>))}</tr></thead>
+                  <tbody>
+                    {grid.rows.map((row) => (
+                      <tr key={row.country}>
+                        <th>{row.country}</th>
+                        {row.cells.map((c, i) => (
+                          <td
+                            key={i}
+                            className={c ? (c.calls < 3 ? 'few' : '') : 'none'}
+                            style={c ? { background: `color-mix(in srgb, var(--accent) ${Math.round(8 + c.rate * 82)}%, transparent)`, color: c.rate > 0.5 && c.calls >= 3 ? '#fff' : undefined } : undefined}
+                            title={c ? `${row.country}, ${String(grid.hours[i]).padStart(2, '0')}:00. ${pct(c.rate)} picked up, ${c.calls} call${c.calls === 1 ? '' : 's'}` : 'No calls yet'}
+                          >
+                            {c ? Math.round(c.rate * 100) : ''}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="small muted">The number is the share of calls picked up, in percent. Pale numbers come from fewer than 3 calls.</p>
+            </>
+          )}
+          {r.reasons.length + r.noReason > 0 && (
+            <>
+              <h4 className="resTitle">Why people say no</h4>
+              <table className="mini" data-testid="res-reasons">
+                <thead><tr><th>Reason</th><th>Times</th></tr></thead>
+                <tbody>
+                  {r.reasons.map((x) => (<tr key={x.reason}><td>{x.reason}</td><td>{x.count}</td></tr>))}
+                  {r.noReason > 0 && <tr><td className="muted">No reason given</td><td>{r.noReason}</td></tr>}
+                </tbody>
+              </table>
+            </>
+          )}
           {r.industries.some((c) => c.industry !== 'No industry') && (
             <>
               <h4 className="resTitle">By industry</h4>
@@ -498,6 +554,137 @@ const KEY_ROWS: [string, string][] = [
   ['?', 'This card'],
   ['Esc', 'Close a box, or leave a text field'],
 ];
+
+/** Claude reads the week and names three things to change. For the rep only. */
+export function CoachModal() {
+  const busy = useApp((s) => s.assist === 'coach');
+  const [text, setText] = useState('');
+  const ask = async () => {
+    const t = await coachWithClaude();
+    if (t) setText(t);
+  };
+  return (
+    <Modal
+      title="Coach me on this week"
+      testId="coach-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <span className="muted small left">For you only: nothing is sent to anyone else.</span>
+          {text && <button data-testid="coach-copy" onClick={() => void navigator.clipboard.writeText(text).then(() => toast('Copied.'))}>Copy</button>}
+          <button onClick={closeModal}>Close</button>
+          <button className="primary" data-testid="coach-go" disabled={busy} onClick={() => void ask()}>{busy ? 'Reading your week…' : text ? 'Ask again' : 'Coach me'}</button>
+        </>
+      }
+    >
+      <p className="small muted" style={{ marginTop: 0 }}>
+        Claude reads your numbers from the last 7 days (calls, pickups, best hours, countries, industries, why people said no) and the notes you wrote on calls,
+        and names three things to change. Names, phone numbers and email addresses of leads are not sent.
+      </p>
+      {text ? (
+        <div className="coachText" data-testid="coach-text">
+          {text.split(/\n\s*\n/).map((block, i) => (
+            <div key={i} className="coachPoint">
+              <span className="coachNum">{i + 1}</span>
+              <div>
+                {block.split('\n').map((line, j) => {
+                  const m = /^([^:]{2,12}):\s*(.*)$/.exec(line);
+                  return <div key={j}>{m ? (<><b>{m[1]}:</b> {m[2]}</>) : line}</div>;
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="muted" data-testid="coach-empty">{busy ? 'One moment…' : 'Press Coach me. It needs at least 10 calls in the last 7 days.'}</p>
+      )}
+    </Modal>
+  );
+}
+
+/** One click after Not Interested: why? The keys 1 to 5 pick a reason, Enter skips. */
+export function ReasonModal({ status }: { status: StatusKey }) {
+  const lead = engine.current;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
+      if (n && NO_REASONS[+n - 1]) {
+        e.preventDefault();
+        tagReason(status, NO_REASONS[+n - 1]);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        tagReason(status, '');
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [status]);
+  return (
+    <Modal
+      title={'Not interested: why?'}
+      size="narrow"
+      testId="reason-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <span className="muted small left">Cancel keeps the call open.</span>
+          <button onClick={closeModal}>Cancel</button>
+          <button data-testid="reason-skip" title="Save Not Interested without a reason. Key: Enter" onClick={() => tagReason(status, '')}>No reason</button>
+        </>
+      }
+    >
+      <p className="small muted" style={{ marginTop: 0 }}>{lead?.name || 'This lead'} said no. One click saves the result with the reason. My results then shows why people say no.</p>
+      <div className="reasonGrid">
+        {NO_REASONS.map((r, i) => (
+          <button key={r} data-testid={'reason-' + (i + 1)} data-autofocus={i === 0 ? true : undefined} onClick={() => tagReason(status, r)}><kbd>{i + 1}</kbd> {r}</button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+/** Which countries to call when, for the rest of today. */
+export function PlanModal() {
+  useApp((s) => s.v);
+  const settings = useApp((s) => s.settings);
+  const pickup = useApp((s) => s.pickup);
+  const rows = dayPlan(engine.leads, settings, pickup);
+  const open = rows.filter((r) => r.from != null);
+  return (
+    <Modal title="Plan my day" testId="plan-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+      {!rows.length ? (
+        <p className="muted">Nothing left to call in this list.</p>
+      ) : (
+        <>
+          <p className="small muted" style={{ marginTop: 0 }}>
+            The leads still to call in this list, by country: when their day is inside calling hours ({settings.callFrom} to {settings.callTo}, their time), shown in your time.
+            {settings.callingHours ? '' : ' Calling hours are switched off in Settings, so the dialer does not hold to them by itself.'}
+          </p>
+          <table className="mini" data-testid="plan-table">
+            <thead><tr><th>Country</th><th>To call</th><th>Call them (your time)</th><th>Picks up best</th><th /></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.country} data-testid="plan-row" className={r.from == null ? 'muted' : ''}>
+                  <td>{r.country}</td>
+                  <td>{r.leads}</td>
+                  <td>{r.openNow ? <b>{planWindow(r)}</b> : planWindow(r)}</td>
+                  <td>{r.bestHour != null ? `${String(r.bestHour).padStart(2, '0')}:00 (${pct(r.bestRate || 0)})` : <span className="muted">not enough calls yet</span>}</td>
+                  <td>
+                    {r.from != null && <button className="small" data-testid="plan-work" title="Show only this country in the list. The dialer then calls only these leads." onClick={() => { setView({ country: planCountry(r.country) }); closeModal(); }}>Work on it</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!open.length && <p className="small muted">No country is inside calling hours for the rest of today.</p>}
+          <p className="small muted">"Picks up best" comes from your own calls and needs 8 or more calls to that country in the same hour.</p>
+        </>
+      )}
+    </Modal>
+  );
+}
+/** The country filter value for a plan line: its name without the time difference, or the "no country" value. */
+const planCountry = (name: string) => (name === 'No country' ? BLANK : name.replace(/ \([+-]?[\d.:]+h\)$/, ''));
 
 /** Every key on one card. Opens with the ? key. */
 export function KeysModal() {

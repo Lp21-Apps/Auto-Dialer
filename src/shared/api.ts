@@ -109,12 +109,18 @@ export interface Api {
   recordsSince(since: number): Promise<CallRecord[]>;
   /** Scheduled callbacks, follow-ups and meetings in every list. */
   agenda(): Promise<AgendaItem[]>;
+  /** Starred leads not called since `before`. `callbackAt` is when they were last called. */
+  starredIdle(before: number): Promise<AgendaItem[]>;
   searchLeads(query: string): Promise<SearchHit[]>;
   getObjections(): Promise<Objection[]>;
   saveObjections(list: Objection[]): Promise<void>;
   /** Put an appointment in the rep's calendar: a Google Calendar page, or a calendar file opened by Outlook. */
   openCalendar(kind: 'google' | 'outlook', event: CalendarEvent): Promise<void>;
   /** The automatic daily backups, newest first. */
+  /** Choose a folder for a daily copy of the backup. A first copy is written at once. `path` is the folder. */
+  pickBackupFolder(): Promise<FileResult>;
+  /** Three things to change, from the last 7 days of calls. */
+  claudeCoach(r: { repName: string; rules: string }): Promise<string>;
   autoBackups(): Promise<{ name: string; at: number; size: number }[]>;
   /** Replaces all data with one of the automatic backups, then restarts the app. */
   restoreAuto(name: string): Promise<FileResult>;
@@ -162,6 +168,8 @@ export interface Api {
   /** Move leads and their history from a list into the "Archive" list. */
   archiveLeads(ids: string[], listId: string): Promise<{ listId: string; moved: number }>;
   /** Take an archive move back: the leads return to their list at the places they had. */
+  /** Move leads and their history to another list. As many as fit there. */
+  moveLeads(ids: string[], fromListId: string, toListId: string): Promise<{ moved: number }>;
   unarchiveLeads(items: { id: string; position: number }[], listId: string): Promise<number>;
   getLists(): Promise<ListInfo[]>;
   /** Open the page with the newest installer in the browser. */

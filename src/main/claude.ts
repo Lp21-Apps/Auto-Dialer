@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import {
   briefSystem, briefUser, cleanBrief, cleanTidied, emailSystem, emailUser, improvePitchSystem, improvePitchUser, parseEmailDraft, parseImproved,
   tidySystem, tidyUser, writePitchSystem, writePitchUser, objectionsSystem, objectionsUser, parseObjections, voicemailSystem, voicemailUser,
-  type BriefRequest, type EmailDraft, type EmailDraftRequest, type ImprovedPitch, type ImprovePitchRequest, type TidyRequest, type WritePitchRequest, type WriteObjectionsRequest, type WriteVoicemailRequest,
+  type BriefRequest, type EmailDraft, type EmailDraftRequest, type ImprovedPitch, type ImprovePitchRequest, type TidyRequest, type WritePitchRequest, type WriteObjectionsRequest, type WriteVoicemailRequest, cleanCoach, coachSystem, coachUser, COACH_MIN_CALLS, type CoachRequest,
 } from '../shared/assist';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, isTailorModel, tailorSystem, tailorUser, type TailorModel, type TailorRequest } from '../shared/tailor';
 
@@ -255,6 +255,22 @@ export async function improvePitch(req: ImprovePitchRequest): Promise<ImprovedPi
   );
   if (!improved.pitch) throw new Error('Claude returned an empty answer. Try again.');
   return improved;
+}
+
+/** Ask Claude what to change next week, from the rep's own numbers and notes. */
+export async function coach(req: CoachRequest): Promise<string> {
+  if (req.stats.calls < COACH_MIN_CALLS) throw new Error(`There are only ${req.stats.calls} call(s) in the last ${req.days} days. Make at least ${COACH_MIN_CALLS} and ask again.`);
+  const text = cleanCoach(
+    await ask({
+      system: coachSystem({ repName: String(req.repName || ''), rules: String(req.rules || '') }),
+      user: coachUser(req),
+      maxTokens: 3000,
+      declined: 'Claude declined to answer. Check your notes for anything it might object to.',
+      tooLong: 'The answer was cut off. Try again.',
+    }),
+  );
+  if (!text) throw new Error('Claude returned an empty answer. Try again.');
+  return text;
 }
 
 /** Ask Claude for three lines to read before calling someone again. */
