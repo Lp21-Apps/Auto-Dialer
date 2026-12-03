@@ -192,6 +192,17 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+### A pitch that is easy to read
+
+The pitch is laid out for reading while you talk. No special setup is needed, just write it the natural way:
+
+- A line that starts with `#`, a short line that ends with a colon (`Questions to ask:`) or a short line in CAPITALS
+  becomes a **heading**.
+- Lines that start with `-` or `1.` become indented **points**.
+- `**two stars**` around words makes them **bold**.
+- The lead's first name and company are **highlighted**, so you find them at a glance.
+- **Bigger** (top of the Pitch panel) makes the pitch take most of the window. **A+** and **A-** change the text size.
+
 ## Know your numbers and your list
 
 - **My results** (under the counters). Your own calls, conversations and pitches per day for the last 7, 14 or 30

@@ -430,3 +430,15 @@ td.st .pill.warm{margin:2px 0 0;display:inline-block}
 
 /* 1.11: voicemail script */
 .vmEdit{width:100%;min-height:150px;resize:vertical;font:inherit;line-height:1.5}
+
+/* 1.12: the pitch laid out for reading */
+.pitchRead{line-height:1.7;padding:18px 22px;color:var(--ink)}
+.pitchBody{white-space:normal}
+.pitchBody .pLine{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.pitchBody .pLine.h{font-weight:700;font-size:1.08em;margin-top:.5em;padding-bottom:.15em;border-bottom:2px solid var(--accent-soft);color:var(--accent)}
+.pitchBody .pLine.li{padding-left:1.4em;text-indent:-1.1em;margin:.15em 0}
+.pitchBody .pGap{display:block;height:.8em}
+.pitchBody mark{background:var(--na-bg);color:var(--ink);font-weight:600;border-radius:4px;padding:0 3px}
+.pitchBody b{font-weight:700}
+.grid.withPitch .pitch.wide{position:fixed;top:calc(var(--top-h,56px) + 8px);right:8px;bottom:8px;width:min(980px,calc(100vw - 16px),max(calc(100vw - 440px),480px));height:auto;z-index:25;box-shadow:0 12px 40px rgba(0,0,0,.28)}
+.pitch.wide .pitchRead{padding:24px max(28px,calc((100% - 46em)/2))}

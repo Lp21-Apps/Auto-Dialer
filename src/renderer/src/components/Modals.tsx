@@ -1532,6 +1532,7 @@ function HelpModal() {
           <li><b>Meeting Booked</b> (key 7) is for a call that ends with a meeting agreed. It asks when the meeting is, counts apart from Pitched, and the dialer never calls that lead by itself.</li>
           <li><b>Agenda</b> (key A) shows every callback, follow-up and meeting that is overdue, today or tomorrow, from all your lists. <b>Find</b> (key F) finds a person in any list.</li>
           <li><b>Quick notes:</b> the buttons under the notes box add a phrase with one tap. Change them in Settings.</li>
+          <li><b>Easy-to-read pitch:</b> a line starting with # or a short line ending with a colon becomes a heading, lines starting with - become points, **stars** make bold, and the lead's name and company are highlighted. &quot;Bigger&quot; in the Pitch panel makes it large.</li>
           <li><b>Voicemail:</b> key <kbd>V</kbd> shows what to say after the beep (the Voicemail tab of the Pitch panel), with one button to log the call as Voicemail.</li>
           <li><b>Double dial</b> (Settings): a first No Answer calls the same number once more before it is saved.</li>
           <li><b>Dark colours:</b> Settings &gt; Look &gt; Colours.</li>

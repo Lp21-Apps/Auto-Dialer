@@ -179,3 +179,41 @@ describe('pitch script helpers', () => {
     expect(normalizePitch(null)).toEqual({ scripts: [], activeId: '', voicemail: '' });
   });
 });
+
+describe('pitch reading view', () => {
+  it('finds headings, points and empty lines', async () => {
+    const { pitchBlocks } = await import('../../src/shared/pitch');
+    const text = ['# Opening', 'Hi {first name}, this is Filip.', '', 'WHY NOW', 'If they ask about price:', '- We start small', '2) Then we grow', 'A normal line: with a colon inside.', 'OK'].join('\r\n');
+    expect(pitchBlocks(text)).toEqual([
+      { kind: 'h', text: 'Opening' },
+      { kind: 'p', text: 'Hi {first name}, this is Filip.' },
+      { kind: 'gap', text: '' },
+      { kind: 'h', text: 'WHY NOW' },
+      { kind: 'h', text: 'If they ask about price:' },
+      { kind: 'li', text: '- We start small' },
+      { kind: 'li', text: '2) Then we grow' },
+      { kind: 'p', text: 'A normal line: with a colon inside.' },
+      { kind: 'p', text: 'OK' },
+    ]);
+    expect(pitchBlocks('')).toEqual([{ kind: 'gap', text: '' }]);
+    // A full sentence that ends with a colon is not a heading, and neither is a long line in capitals.
+    expect(pitchBlocks('I wanted to ask you. One thing:')[0].kind).toBe('p');
+    expect(pitchBlocks('X'.repeat(70))[0].kind).toBe('p');
+  });
+
+  it('marks bold text and the details of the lead', async () => {
+    const { pitchParts, pitchHighlights } = await import('../../src/shared/pitch');
+    expect(pitchParts('Hi Elena, **great** news for Balkan Freight (and Elenas).', ['Elena Petrova', 'Elena', 'Balkan Freight', 'ab', ''])).toEqual([
+      { text: 'Hi ', mark: '' },
+      { text: 'Elena', mark: 'hit' },
+      { text: ', ', mark: '' },
+      { text: 'great', mark: 'b' },
+      { text: ' news for ', mark: '' },
+      { text: 'Balkan Freight', mark: 'hit' },
+      { text: ' (and Elenas).', mark: '' },
+    ]);
+    expect(pitchParts('Plain line.')).toEqual([{ text: 'Plain line.', mark: '' }]);
+    expect(pitchParts('a.b (c) [d]', ['a.b', '(c)'])[0]).toEqual({ text: 'a.b', mark: 'hit' });
+    expect(pitchHighlights(null)).toEqual([]);
+  });
+});

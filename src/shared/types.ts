@@ -141,6 +141,8 @@ export interface Settings {
   pitchOpen: boolean;
   /** Text size in the pitch panel, in pixels. */
   pitchFontSize: number;
+  /** The pitch panel takes a big part of the window, for reading from a distance. */
+  pitchWide: boolean;
   /** The first-run tour was taken or dismissed. */
   tourDone: boolean;
   /** Hide the advanced tools and show only what a new rep needs. */
@@ -195,7 +197,8 @@ export const DEFAULT_SETTINGS: Settings = {
   tailorRules: '',
   tailorAuto: false,
   pitchOpen: false,
-  pitchFontSize: 15,
+  pitchFontSize: 17,
+  pitchWide: false,
   tourDone: false,
   simpleMode: false,
   textSize: 100,
@@ -245,7 +248,8 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     tailorRules: String(s.tailorRules || '').slice(0, 4000),
     tailorAuto: !!s.tailorAuto,
     pitchOpen: !!s.pitchOpen,
-    pitchFontSize: clamp(s.pitchFontSize, 12, 28, 15),
+    pitchFontSize: clamp(s.pitchFontSize, 12, 36, 17),
+    pitchWide: !!s.pitchWide,
     tourDone: !!s.tourDone,
     simpleMode: !!s.simpleMode,
     textSize: (TEXT_SIZES as readonly number[]).includes(Number(s.textSize)) ? Number(s.textSize) : 100,
