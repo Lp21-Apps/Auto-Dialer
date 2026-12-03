@@ -5,7 +5,8 @@ import { Banners, Header } from './components/Header';
 import { ListPanel } from './components/ListPanel';
 import { PitchPanel } from './components/PitchPanel';
 import { AskDialog, Modals, Toasts } from './components/Modals';
-import { closeModal, endCall, init, openModal, openSnooze, togglePitch, redial, skip, startOrPause, tag, undo, useApp } from './store';
+import { Tour, TourBanner } from './components/Extras';
+import { closeModal, endCall, endTour, init, openModal, openSnooze, togglePitch, redial, skip, startOrPause, tag, undo, useApp } from './store';
 
 /**
  * The digit a key press stands for. Numpad digits count (with NumLock on), and the top row works by
@@ -23,13 +24,18 @@ function useHotkeys(): void {
       const s = useApp.getState();
       if (!s.ready) return;
       if (s.ask) return; // the question dialog handles its own keys
+      if (s.tour != null) {
+        if (e.key === 'Escape') endTour();
+        return;
+      }
       if (s.modal) {
         if (e.key === 'Escape') closeModal();
         return;
       }
       const statuses = activeStatuses(s.settings.extraStatuses);
       const target = e.target as HTMLElement | null;
-      const typing = !!target?.matches?.('input, textarea, select');
+      // A tick box is not a place to type: the keys keep working after ticking one.
+      const typing = !!target?.matches?.('input:not([type=checkbox]):not([type=radio]), textarea, select');
       // Alt + number works even while typing in the notes box.
       if (e.altKey && !e.ctrlKey && !e.metaKey && /^(Digit|Numpad)[1-9]$/.test(e.code)) {
         const st = statuses.find((x) => x.hotkey === digitOf(e));
@@ -90,6 +96,7 @@ export function App() {
   return (
     <>
       <Header />
+      <TourBanner />
       <Banners />
       <main className={'grid' + (pitchOpen ? ' withPitch' : '')}>
         <CallPanel />
@@ -99,6 +106,7 @@ export function App() {
       <Modals />
       <AskDialog />
       <Toasts />
+      <Tour />
     </>
   );
 }

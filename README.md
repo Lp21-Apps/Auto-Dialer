@@ -167,6 +167,47 @@ notes. Phone numbers and email addresses are not sent.
   it to bring everything back, including the call history. It is there until your next big change or until you close
   the app.
 
+## Easier to start, easier on the eyes
+
+- **Tour.** The first time the app opens it offers a 1-minute tour that points at each part of the screen. It is in
+  **Help** and in **Settings > Look** whenever you want it again.
+- **Simple view** (button at the top). Hides the extra tools and leaves the list, the call card, notes, results, Agenda
+  and Find. **Full view** brings everything back. Nothing is turned off: hidden tools keep working.
+- **Settings are easier to find.** Type in the box at the top of Settings ("goal", "backup", "text size") or jump to a
+  section: Calling, Your day, Look, Connections, This computer.
+- **Text size and high contrast** (Settings > Look). Make everything in the window bigger or smaller (90% to 150%),
+  and turn on stronger text, borders and colours.
+
+## Know your numbers and your list
+
+- **My results** (under the counters). Your own calls, conversations and pitches per day for the last 7, 14 or 30
+  days, compared with the period before, with your best hours and your countries. It counts your calls on this
+  computer, in every list.
+- **Warm leads.** A lead gets a **Warm** mark when you spoke to them before, they asked for a callback, a call with
+  them was long, their notes sound promising (interested, send info, demo, pricing...) or a colleague at the same
+  company was pitched. Hover the mark, or look at the call card, to see why. Tick **Warm first** above the list to
+  call them before the others (once a day each: a warm lead who does not answer goes back in line). The status
+  filter also has **Warm leads**. A callback without an agreed time is still never dialed by itself.
+- **Note tags.** Your quick-note phrases work as tags: pick one above the list ("Gatekeeper", "Asked for email") to
+  see, and call, only the leads noted with it.
+- **Clean up old leads** (List options). Shows the leads nobody touched for 30, 60 or 90 days. Put them **back in the
+  queue** with a fresh call count (notes and history stay), or **move them to the Archive list** with their history.
+  Pitched leads, meetings, removed leads and anything scheduled ahead are left alone. Both actions have Undo.
+
+## Notes and emails with less typing
+
+- **Dictate** (notes box). Opens Windows voice typing in the notes box so you can speak your note. It is the same as
+  clicking in the box and pressing the **Windows key + H**; Windows does the listening, in the language of your
+  keyboard.
+- **Tidy with Claude** (notes box). Rewrites rough or dictated notes as two short lines and a next step. Read it, then
+  tap the result as usual.
+- **Email from notes** (call card, for a lead with an email address). Claude drafts a follow-up email from your notes
+  about the lead, following your first email template if you have one. You read and edit the draft, then it opens in
+  your mail program. You always press Send yourself.
+
+Tidy and Email from notes need the Claude API key (Pitch > Claude setup, or Settings > Connections). The lead's name,
+job, company, industry, country and notes are sent. Phone numbers and email addresses are not.
+
 ## Google Sheets
 
 The dialer can read leads from your Google Sheet and write results back into the same rows. Set it up once with
@@ -205,6 +246,11 @@ Everything is saved on your computer the moment you tap a status. Closing the ap
 ## Updates
 
 The app checks for updates by itself, downloads them in the background and installs them the next time you close it.
+Settings > This computer shows your version and what the last check found. There is nothing to download by hand.
+
+If something goes wrong, **Help > Save a problem report** (also in Settings) saves a small text file with the version,
+your settings and recent errors. Send that file to whoever looks after the app. It contains no leads, numbers, notes
+or keys.
 
 ## Trouble?
 

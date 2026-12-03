@@ -9,7 +9,7 @@ import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
-import { addPickup, fillTemplate, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
+import { addPickup, fillTemplate, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
 import { guessMapping } from '../../shared/importer';
 import { calendarEvent, dayStart, type AgendaItem, type Objection, type SearchHit } from '../../shared/daily';
 import { normalizePitch, type PitchData } from '../../shared/pitch';
@@ -17,6 +17,8 @@ import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead,
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
 import { applyUpdates, planPush } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
+import { requeued, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
+import type { EmailDraft } from '../../shared/assist';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
 import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
@@ -37,6 +39,9 @@ export type ModalState =
   | { type: 'recap' }
   | { type: 'objections' }
   | { type: 'help' }
+  | { type: 'results' }
+  | { type: 'stale' }
+  | { type: 'emailDraft'; leadId: string; subject: string; body: string }
   | null;
 
 export interface AskState {
@@ -92,6 +97,10 @@ interface AppState {
   claude: { hasKey: boolean; model: TailorModel };
   /** Tailored pitches by lead id, as far as they have been loaded. `text: ''` means none is saved. */
   tailored: Record<string, { text: string; busy: boolean }>;
+  /** The step of the guided tour that is showing. Null when the tour is not running. */
+  tour: number | null;
+  /** Claude is working on the notes or on an email. */
+  assist: '' | 'tidy' | 'email';
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
@@ -124,6 +133,8 @@ export const useApp = create<AppState>(() => ({
   pitch: null,
   claude: { hasKey: false, model: DEFAULT_TAILOR_MODEL },
   tailored: {},
+  tour: null,
+  assist: '',
   focus: null,
   taggedTick: 0,
 }));
@@ -209,8 +220,16 @@ export const engine = new SessionEngine({
   callOrder: (leads) => {
     const { view, settings, pickup } = get();
     const pool = arrange(leads, view);
-    // Smart order only when the rep has not chosen a sort of their own.
-    return settings.smartOrder && !view.sort ? smartOrder(pool, pickup) : pool;
+    // Warm leads first and smart order only when the rep has not chosen a sort of their own.
+    if (view.sort) return pool;
+    const ordered = settings.smartOrder ? smartOrder(pool, pickup) : pool;
+    return view.warmFirst ? warmFirst(ordered, warmLeads(engine.leads, engine.records)) : ordered;
+  },
+  // With "Warm first" a warm lead is called before fresh ones, also when it waits for a retry. Once a day: a warm lead
+  // that does not answer goes back in line like any other, so the session never circles around the same few people.
+  priority: (lead) => {
+    const { view } = get();
+    return view.warmFirst && !view.sort && (lead.lastCalledAt || 0) < dayStart() && warmNow().has(lead.id);
   },
   isBlocked: (lead) => dncSet.has(lead.number),
   block: (lead, reason) => void dncAdd([{ number: lead.number, name: lead.name, reason, addedAt: Date.now() }], true),
@@ -304,6 +323,10 @@ export async function init(): Promise<void> {
   try {
     const boot = await window.api.boot();
     set({ boot, lists: boot.lists, activeListId: boot.activeListId, settings: normalizeSettings(boot.settings) });
+    applyLook();
+    // Problems in the window are kept for a problem report.
+    window.addEventListener('error', (e) => window.api.logError(`${e.message} (${String(e.filename || '').split('/').pop()}:${e.lineno})`));
+    window.addEventListener('unhandledrejection', (e) => window.api.logError('Unhandled: ' + (e.reason instanceof Error ? e.reason.stack || e.reason.message : String(e.reason))));
     const data = await window.api.loadList(boot.activeListId);
     engine.load(boot.activeListId, data.leads, data.records);
     window.api.setCallInProgress(false);
@@ -581,6 +604,176 @@ export async function emailLead(leadId: string, templateId: string): Promise<voi
     toast(m.cut ? 'Email opened. The text was too long for a link and was cut: check the end of it.' : `Email to ${leadName(leadId)} opened.`, m.cut ? 7000 : undefined);
   } catch (e) {
     toast(errText(e), 6000);
+  }
+}
+
+/* ---------- Look: simple mode and high contrast -------------------------------------------- */
+
+/** Put the look settings on the page, where the style sheet picks them up. */
+function applyLook(): void {
+  const { simpleMode, highContrast } = get().settings;
+  document.documentElement.classList.toggle('simple', simpleMode);
+  document.documentElement.classList.toggle('hc', highContrast);
+}
+
+export function toggleSimple(): void {
+  const on = !get().settings.simpleMode;
+  void saveSettings({ ...get().settings, simpleMode: on }, true);
+  toast(on ? 'Simple view: only the basics are shown. Switch back any time with "Full view".' : 'Full view: every tool is shown.', 5000);
+}
+
+/* ---------- Guided tour ------------------------------------------------------------------------ */
+
+export function startTour(): void {
+  set({ modal: null, tour: 0 });
+}
+export const tourStep = (n: number) => set({ tour: n });
+export function endTour(): void {
+  set({ tour: null });
+  if (!get().settings.tourDone) void saveSettings({ ...get().settings, tourDone: true }, true);
+}
+
+/* ---------- Warm leads -------------------------------------------------------------------------- */
+
+let warmMemo: { leads: unknown; records: number; v: number; map: Map<string, Warmth> } | null = null;
+/** The warm leads of the open list, worked out again only when something changed. */
+export function warmNow(): Map<string, Warmth> {
+  const v = get().v;
+  if (!warmMemo || warmMemo.v !== v || warmMemo.leads !== engine.leads || warmMemo.records !== engine.records.length) {
+    warmMemo = { leads: engine.leads, records: engine.records.length, v, map: warmLeads(engine.leads, engine.records) };
+  }
+  return warmMemo.map;
+}
+
+/* ---------- Old leads: back in the queue, or to the archive ------------------------------------ */
+
+export const staleNow = (days: number) => staleLeads(engine.leads, days);
+
+export async function requeueStale(ids: string[]): Promise<void> {
+  const list = activeList();
+  const pick = new Set(ids);
+  const leads = engine.leads.filter((l) => pick.has(l.id) && l.status !== 'Calling');
+  if (!list || !leads.length) return;
+  rememberList(`${leads.length} old lead${leads.length === 1 ? ' was' : 's were'} put back in the queue.`);
+  engine.replaceLeads(leads.map((l) => requeued(l)));
+  closeModal();
+  toast(`${leads.length} lead${leads.length === 1 ? ' is' : 's are'} back in the queue with a fresh call count.`, 5000);
+}
+
+export async function archiveStale(ids: string[]): Promise<void> {
+  const list = activeList();
+  if (!list || !ids.length) return;
+  if (engine.state.running || engine.callInProgress) return toast('Stop the session first, then move the old leads.', 5000);
+  rememberList(`${ids.length} old lead${ids.length === 1 ? ' was' : 's were'} moved to the Archive list.`);
+  try {
+    const res = await window.api.archiveLeads(ids, list.id);
+    closeModal();
+    const lists = await window.api.boot().then((b) => b.lists);
+    set({ lists });
+    const { search, filter, view } = get();
+    await showList(list.id);
+    set({ search, filter, view });
+    toast(
+      res.moved < ids.length
+        ? `${res.moved} moved. The Archive list is full, so ${ids.length - res.moved} stayed here.`
+        : `${res.moved} lead${res.moved === 1 ? '' : 's'} moved to the "Archive" list, with their history.`,
+      6000,
+    );
+  } catch (e) {
+    set({ bulkUndo: null });
+    toast('Could not move the leads: ' + errText(e), 7000);
+  }
+}
+
+/* ---------- Dictation, tidy notes and email drafts ------------------------------------------- */
+
+/** Open Windows voice typing in the notes box. */
+export async function dictate(): Promise<void> {
+  try {
+    await window.api.dictate();
+  } catch (e) {
+    toast(errText(e), 7000);
+  }
+}
+
+/** Let Claude turn what is in the notes box into a short record with a next step. */
+export async function tidyNotes(): Promise<void> {
+  const l = engine.current;
+  const notes = engine.state.notes.trim();
+  if (!l) return;
+  if (!notes) return toast('Write or dictate a note first.');
+  if (!get().claude.hasKey) {
+    toast('Add your Claude API key first.', 5000);
+    return openModal({ type: 'claude' });
+  }
+  if (get().assist) return;
+  set({ assist: 'tidy' });
+  try {
+    const text = await window.api.claudeTidy({ lead: { ...tailorLead(l), notes: '' }, notes });
+    // Only replace the text if the rep is still on the same lead and has not typed more in the meantime.
+    if (engine.current?.id === l.id && engine.state.notes.trim() === notes) {
+      engine.setNotes(text);
+      toast('Notes tidied. Read them through before you save.', 5000);
+    } else toast('The notes changed while Claude was working, so they were left as they are.', 6000);
+  } catch (e) {
+    toast(errText(e), 8000);
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/** Let Claude draft a follow-up email from the notes about this lead. The rep reads it before it is opened. */
+export async function draftEmailFor(leadId: string, templateId = ''): Promise<void> {
+  const lead = engine.leads.find((l) => l.id === leadId);
+  if (!lead) return;
+  if (!lead.email) return toast(`${leadName(leadId)} has no email address.`);
+  if (!get().claude.hasKey) {
+    toast('Add your Claude API key first.', 5000);
+    return openModal({ type: 'claude' });
+  }
+  if (get().assist) return;
+  const fresh = engine.current?.id === leadId ? engine.state.notes.trim() : '';
+  const t = get().emailTemplates.find((x) => x.id === templateId);
+  set({ assist: 'email' });
+  try {
+    const draft: EmailDraft = await window.api.claudeEmail({
+      lead: { ...tailorLead(lead), notes: [lead.notes, fresh].filter(Boolean).join(' | ') },
+      repName: get().settings.repName,
+      rules: get().settings.tailorRules,
+      template: t ? { subject: t.subject, body: t.body } : null,
+    });
+    openModal({ type: 'emailDraft', leadId, subject: draft.subject, body: draft.body });
+  } catch (e) {
+    toast(errText(e), 8000);
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/** Open the reviewed draft in the rep's email program. */
+export async function sendDraft(leadId: string, subject: string, body: string): Promise<void> {
+  const lead = engine.leads.find((l) => l.id === leadId);
+  if (!lead?.email) return;
+  const cut = body.length > MAILTO_BODY_LIMIT;
+  try {
+    if (cut) await navigator.clipboard.writeText(body).catch(() => {});
+    await window.api.openEmail(lead.email, subject, body.slice(0, MAILTO_BODY_LIMIT));
+    closeModal();
+    toast(cut ? 'Email opened. It was too long for a link, so the full text was copied: paste it over the text in the email.' : `Email to ${leadName(leadId)} opened.`, cut ? 9000 : undefined);
+  } catch (e) {
+    toast(errText(e), 6000);
+  }
+}
+
+/* ---------- Problem report ---------------------------------------------------------------------- */
+
+export async function saveReport(): Promise<void> {
+  try {
+    const res = await window.api.saveReport();
+    if (res.ok) toast('Report saved. Send that file to whoever looks after the app.', 6000);
+    else if (res.error) toast(res.error, 7000);
+  } catch (e) {
+    toast(errText(e), 7000);
   }
 }
 
@@ -1156,6 +1349,7 @@ export async function saveSettings(next: Settings, quiet = false): Promise<void>
   const before = get().settings;
   const savedSettings = normalizeSettings(await window.api.saveSettings(normalizeSettings(next)));
   set({ settings: savedSettings });
+  applyLook();
   if (before.defaultCountry !== savedSettings.defaultCountry) engine.recleanNumbers(savedSettings.defaultCountry);
   set((s) => ({ v: s.v + 1 }));
   if (!quiet) toast('Settings saved.');

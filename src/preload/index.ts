@@ -62,6 +62,13 @@ const api: Api = {
   restore: call('restore'),
   openDataFolder: call('openDataFolder'),
   changeDataFolder: call('changeDataFolder'),
+  claudeTidy: call('claudeTidy'),
+  claudeEmail: call('claudeEmail'),
+  dictate: call('dictate'),
+  resultRows: call('resultRows'),
+  archiveLeads: call('archiveLeads'),
+  logError: (message) => ipcRenderer.send('logError', String(message).slice(0, 2000)),
+  saveReport: call('saveReport'),
   checkForUpdates: call('checkForUpdates'),
   installUpdate: call('installUpdate'),
   onUpdateStatus: (cb) => {

@@ -107,3 +107,30 @@ file opened. `Meeting Booked` is one more entry in `STATUSES` with `noAutoCall`,
 `Store.searchLeads`); the renderer overlays the open list from memory (`agendaNow`) so they move at once.
 Automatic backups are refreshed every 3 hours and restored by exact file name only (`restoreAuto`).
 E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.test.ts`.
+
+## Onboarding, insights and assistance (1.10.0)
+
+- **Pure logic** is in `src/shared/insights.ts` (results, warm leads, old leads, note tags, the problem report text)
+  and `src/shared/assist.ts` (prompts and answer parsing for tidy notes and email drafts). Tests: `tests/unit/insights.test.ts`,
+  end to end in `tests/e2e/polish.spec.ts`.
+- **Look.** `simpleMode` and `highContrast` become the classes `simple` and `hc` on `<html>` (`applyLook` in the store).
+  Anything marked `className="adv"` is hidden in simple view by one CSS rule; it is only hidden, never disabled.
+  `textSize` is applied by the main process with `webContents.setZoomFactor` on save and on every page load.
+- **Tour.** `TOUR` in `components/Extras.tsx` is a list of steps that point at elements by `data-testid`. It is offered by
+  a banner (never a blocking dialog, so a fresh profile is usable at once) until `tourDone` is set.
+- **Settings search** hides label/field pairs in the `.form` grid by text. A new setting only has to be a `label` followed
+  by one element, under an `h4`.
+- **Warm first.** `EngineHost.priority(lead)` lets a lead jump ahead of fresh leads even when it waits for a retry. The
+  store answers it for warm leads not yet called today, so a session cannot circle around the same few people.
+  `ListView` gained `tag` (narrows, like country) and `warmFirst` (orders).
+- **Archive.** `Store.archiveLeads` moves leads and their call records into the list named "Archive" in one transaction.
+  Undo works through the usual list snapshot because `saveLeads` and `addRecord` upsert `list_id`.
+- **Claude.** `src/main/claude.ts` has one `ask()` used by `tailorPitch`, `tidyNotes` and `draftEmail`. Phone numbers and
+  email addresses are never part of a request.
+- **Dictation** presses Win+H through PowerShell and `keybd_event` (SendKeys cannot press the Windows key). Faked under
+  `AUTO_DIALER_FAKE_HOTKEYS`. Not exercised on real Windows by the tests.
+- **Problem report.** The main process keeps the last 60 errors (its own `console.error` plus window errors sent over
+  `logError`). `reportText` writes counts and settings only, and `scrub` removes numbers, addresses and keys from error lines.
+- **Updates.** The repository is meant to be public so `electron-updater` can read GitHub releases without a token.
+  A release is made by pushing a tag `vX.Y.Z` that matches `package.json`. The installer is not code signed, so Windows
+  SmartScreen shows a warning on a first manual install; updates installed by the app itself normally do not show it (not verified on a real PC).

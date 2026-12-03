@@ -3,10 +3,11 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AgendaItem, SearchHit } from '../shared/daily';
 import type { DncEntry, Elsewhere } from '../shared/extras';
+import { ARCHIVE_LIST_NAME, type ResultRow } from '../shared/insights';
 import { STATUSES } from '../shared/statuses';
 import { recleanLead } from '../shared/phone';
 import {
-  DEFAULT_SETTINGS, normalizeSettings, uid,
+  DEFAULT_SETTINGS, MAX_LEADS_PER_LIST, normalizeSettings, uid,
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
@@ -398,6 +399,46 @@ export class Store {
     this.db.transaction(() => {
       for (const r of records) this.addRecord(r);
     })();
+  }
+
+  /* ---------- Results, archive and counts ---------- */
+  /** Every call since a moment with the country of its lead, for the rep's results page. */
+  resultRows(since: number): ResultRow[] {
+    return (this.db
+      .prepare('SELECT r.started_at AS started_at, r.duration_sec AS duration_sec, r.status AS status, l.country AS country FROM call_records r JOIN leads l ON l.id = r.lead_id WHERE r.started_at >= ? ORDER BY r.started_at')
+      .all(Number(since) || 0) as { started_at: number; duration_sec: number; status: string; country: string }[])
+      .map((r) => ({ startedAt: r.started_at, durationSec: r.duration_sec, status: r.status, country: r.country }));
+  }
+
+  /**
+   * Move leads, with their call history, from one list into the list named "Archive" (made when it does not exist yet).
+   * Returns the archive list's id and how many leads moved.
+   */
+  archiveLeads(ids: string[], fromListId: string, now = Date.now()): { listId: string; moved: number } {
+    let moved = 0;
+    let listId = '';
+    this.db.transaction(() => {
+      const found = this.db.prepare('SELECT id FROM lists WHERE name = ? AND id <> ? ORDER BY created_at LIMIT 1').get(ARCHIVE_LIST_NAME, fromListId) as { id: string } | undefined;
+      listId = found?.id || uid();
+      if (!found) this.db.prepare('INSERT INTO lists (id, name, created_at, archived) VALUES (?, ?, ?, 0)').run(listId, ARCHIVE_LIST_NAME, now);
+      let pos = ((this.db.prepare('SELECT MAX(position) AS m FROM leads WHERE list_id = ?').get(listId) as { m: number | null }).m || 0) + 1;
+      const room = MAX_LEADS_PER_LIST - (this.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE list_id = ?').get(listId) as { n: number }).n;
+      const move = this.db.prepare("UPDATE leads SET list_id = ?, position = ?, status = CASE WHEN status = 'Calling' THEN COALESCE(prev_status, 'Queued') ELSE status END WHERE id = ? AND list_id = ?");
+      const moveRecords = this.db.prepare('UPDATE call_records SET list_id = ? WHERE lead_id = ?');
+      for (const id of ids.slice(0, Math.max(0, room))) {
+        if (move.run(listId, pos++, String(id), fromListId).changes) {
+          moveRecords.run(listId, String(id));
+          moved++;
+        }
+      }
+    })();
+    return { listId, moved };
+  }
+
+  /** How much is stored, for a problem report. No lead details. */
+  counts(): { lists: number; leads: number; calls: number } {
+    const n = (sql: string) => (this.db.prepare(sql).get() as { n: number }).n;
+    return { lists: n('SELECT COUNT(*) AS n FROM lists'), leads: n('SELECT COUNT(*) AS n FROM leads'), calls: n('SELECT COUNT(*) AS n FROM call_records') };
   }
 
   /* ---------- Today, agenda and search, across every list ---------- */

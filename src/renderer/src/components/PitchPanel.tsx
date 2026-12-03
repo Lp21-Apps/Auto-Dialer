@@ -116,7 +116,7 @@ export function PitchPanel() {
         <button className="ghost" title="Larger text" onClick={() => size(1)}>A+</button>
       </div>
       {target && !editing && (
-        <div className="tailorBar" data-testid="tailor-bar">
+        <div className="tailorBar adv" data-testid="tailor-bar">
           <div className="tailorFor">
             For <b>{who}</b>
             {tailoredText && (

@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { app, net, safeStorage } from 'electron';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { cleanTidied, emailSystem, emailUser, parseEmailDraft, tidySystem, tidyUser, type EmailDraft, type EmailDraftRequest, type TidyRequest } from '../shared/assist';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, isTailorModel, tailorSystem, tailorUser, type TailorModel, type TailorRequest } from '../shared/tailor';
 
 /** The Claude connection: the API key (encrypted with Windows' own protection) and the chosen model. */
@@ -80,23 +81,20 @@ function client(apiKey: string): Anthropic {
   });
 }
 
-/** Ask Claude to adapt the rep's pitch to one lead. Returns the tailored script as plain text. */
-export async function tailorPitch(req: TailorRequest): Promise<string> {
+/** One question to Claude with the stored key and model. Returns the text of the answer. */
+async function ask(q: { system: string; user: string; maxTokens: number; declined: string; tooLong: string }): Promise<string> {
   const s = load();
   const apiKey = keyOf(s);
   if (!apiKey) throw new Error('Add your Claude API key first (Pitch > Claude setup).');
   const model = isTailorModel(s.model) ? s.model : DEFAULT_TAILOR_MODEL;
-  const pitch = String(req.pitch || '').trim();
-  if (!pitch) throw new Error('Write your pitch first: there is nothing to tailor yet.');
-
   const params = {
     model,
-    max_tokens: 16000,
-    // A short rewrite, wanted quickly while the rep is on the phone.
+    max_tokens: q.maxTokens,
+    // A short piece of writing, wanted quickly while the rep is on the phone.
     output_config: { effort: 'low' as const },
-    // The guidance, rules and base pitch are the same for every lead, so they can be served from cache.
-    system: [{ type: 'text' as const, text: tailorSystem({ pitch, rules: String(req.rules || ''), repName: String(req.repName || '') }), cache_control: { type: 'ephemeral' as const } }],
-    messages: [{ role: 'user' as const, content: tailorUser(req.lead) }],
+    // The guidance (and for a pitch the rules and base script) is the same for every lead, so it can be served from cache.
+    system: [{ type: 'text' as const, text: q.system, cache_control: { type: 'ephemeral' as const } }],
+    messages: [{ role: 'user' as const, content: q.user }],
   };
   try {
     const c = client(apiKey);
@@ -106,10 +104,10 @@ export async function tailorPitch(req: TailorRequest): Promise<string> {
       model === 'claude-haiku-5-5'
         ? await c.messages.create(params)
         : await c.beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
-    if (response.stop_reason === 'refusal') throw new Error('Claude declined to write this pitch. Check the pitch and your instructions for anything it might object to.');
-    const text = cleanTailored(response.content.map((b) => (b.type === 'text' ? b.text : '')).join(''));
+    if (response.stop_reason === 'refusal') throw new Error(q.declined);
+    const text = response.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim();
     if (!text) throw new Error('Claude returned an empty answer. Try again.');
-    if (response.stop_reason === 'max_tokens') throw new Error('The answer was cut off because it was too long. Shorten the pitch and try again.');
+    if (response.stop_reason === 'max_tokens') throw new Error(q.tooLong);
     return text;
   } catch (e) {
     // Most specific first: what the rep can act on differs per kind of failure.
@@ -122,4 +120,52 @@ export async function tailorPitch(req: TailorRequest): Promise<string> {
     if (e instanceof Anthropic.APIError) throw new Error(`Claude answered with an error (${e.status ?? 'unknown'}). Try again in a moment.`);
     throw e;
   }
+}
+
+/** Ask Claude to adapt the rep's pitch to one lead. Returns the tailored script as plain text. */
+export async function tailorPitch(req: TailorRequest): Promise<string> {
+  const pitch = String(req.pitch || '').trim();
+  if (!pitch && getClaudeConfig().hasKey) throw new Error('Write your pitch first: there is nothing to tailor yet.');
+  const text = cleanTailored(
+    await ask({
+      system: tailorSystem({ pitch, rules: String(req.rules || ''), repName: String(req.repName || '') }),
+      user: tailorUser(req.lead),
+      maxTokens: 16000,
+      declined: 'Claude declined to write this pitch. Check the pitch and your instructions for anything it might object to.',
+      tooLong: 'The answer was cut off because it was too long. Shorten the pitch and try again.',
+    }),
+  );
+  if (!text) throw new Error('Claude returned an empty answer. Try again.');
+  return text;
+}
+
+/** Ask Claude to turn rough call notes into a short record with a next step. */
+export async function tidyNotes(req: TidyRequest): Promise<string> {
+  if (!String(req.notes || '').trim()) throw new Error('Write or dictate a note first: there is nothing to tidy yet.');
+  const text = cleanTidied(
+    await ask({
+      system: tidySystem(),
+      user: tidyUser(req),
+      maxTokens: 2000,
+      declined: 'Claude declined to rewrite these notes.',
+      tooLong: 'The answer was cut off. Shorten the notes and try again.',
+    }),
+  );
+  if (!text) throw new Error('Claude returned an empty answer. Try again.');
+  return text;
+}
+
+/** Ask Claude to draft a follow-up email from the notes about a call. */
+export async function draftEmail(req: EmailDraftRequest): Promise<EmailDraft> {
+  const draft = parseEmailDraft(
+    await ask({
+      system: emailSystem({ repName: String(req.repName || ''), rules: String(req.rules || ''), template: req.template }),
+      user: emailUser(req.lead),
+      maxTokens: 4000,
+      declined: 'Claude declined to write this email.',
+      tooLong: 'The answer was cut off because it was too long. Try again.',
+    }),
+  );
+  if (!draft.body) throw new Error('Claude returned an empty answer. Try again.');
+  return draft;
 }

@@ -376,3 +376,51 @@ button.attn .badge{background:var(--ni);color:#fff}
 .importCheck>span{display:inline-block;margin-right:12px}
 .importCheck .ok{color:var(--pi);font-weight:600} .importCheck .bad{color:var(--ni);font-weight:600}
 .importCheck .checkWarn{margin-top:4px}
+
+/* ---------- 1.10: simple view, high contrast, tour, results, warm leads ---------- */
+.simple .adv{display:none!important}
+.form [hidden]{display:none!important}
+:root.hc{--ink:#000;--muted:#2b3037;--line:#6b7480;--soft:#eef0f3;--accent:#0b3fa8;--accent-soft:#d6e4ff;--danger:#8f1209;
+  --q:#2b3037;--na:#5c3200;--pi:#07461f;--vm:#3f1f85;--cb:#04434f;--ni:#7a120d;--wn:#3b2c20;--mb:#7a0f52}
+@media (prefers-color-scheme:dark){:root.hc{--bg:#000;--panel:#0b0d10;--ink:#fff;--muted:#d3d9e0;--line:#8a94a1;--soft:#1a1e24;--accent:#9cc0ff;--accent-soft:#17305c;--danger:#ffb0a8;
+  --q:#e2e6eb;--na:#ffd58a;--pi:#9af0bf;--vm:#d6c2ff;--cb:#a3eaf5;--ni:#ffc0ba;--wn:#ecd9c8;--mb:#ffb8e0}}
+.hc button,.hc input,.hc select,.hc textarea,.hc .card{border-width:2px}
+.hc .pill{font-weight:700;outline:1px solid currentColor}
+.hc input:focus,.hc select:focus,.hc textarea:focus,.hc button:focus-visible{outline-width:3px}
+.banner.tourBar{background:var(--pi-bg)}
+.tourLayer{position:fixed;inset:0;z-index:80}
+.tourDim{position:absolute;inset:0;background:rgba(10,14,20,.5)}
+.tourRing{position:absolute;border-radius:10px;box-shadow:0 0 0 9999px rgba(10,14,20,.5);outline:3px solid var(--accent);pointer-events:none}
+.tourCard{position:absolute;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:14px 16px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.tourCard h3{margin:2px 0 6px;font-size:16px}
+.tourCard p{margin:0 0 12px}
+.tourCard .row{display:flex;gap:8px;align-items:center}
+.setNav{position:sticky;top:-16px;z-index:2;background:var(--panel);margin:-16px -18px 12px;padding:12px 18px 10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.setNav .row{display:flex;gap:6px;flex-wrap:wrap}
+.chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.resHead{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.resTitle{margin:16px 0 8px;font-size:13px}
+.resChart{display:flex;align-items:flex-end;gap:4px;height:170px;padding-top:4px}
+.resDay{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px}
+.resDay .n{font-size:11px;color:var(--muted);line-height:1}
+.resDay .col{width:100%;max-width:38px;min-height:2px;background:var(--call-bg);border:1px solid var(--call);border-radius:4px 4px 0 0;display:flex;align-items:flex-end;overflow:hidden}
+.resDay .col i{display:block;width:100%;background:var(--call)}
+.resDay .d{font-size:10px;color:var(--muted);white-space:nowrap;line-height:1.2}
+.resChart.dense .resDay:nth-child(even) .d{visibility:hidden}
+.resChart.dense .resDay .n{font-size:9px}
+.resCols{display:grid;grid-template-columns:1fr 1.4fr;gap:8px 24px}
+@media (max-width:700px){.resCols{grid-template-columns:1fr}}
+ul.plain{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+table.mini{width:100%;border-collapse:collapse;font-size:13px}
+table.mini th,table.mini td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);position:static}
+table.mini th{font-size:12px;color:var(--muted);font-weight:600;background:none}
+.recapItem .small{display:block;margin-top:2px}
+.pill.warm{background:#ffe3cc;color:#8a3b00;margin-left:4px;font-size:10px;padding:1px 6px}
+@media (prefers-color-scheme:dark){.pill.warm{background:#4a2a10;color:#ffb877}}
+td.st .pill.warm{margin:2px 0 0;display:inline-block}
+.warmFirst{display:inline-flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap;padding:4px 8px;border:1px solid var(--line);border-radius:8px}
+.warmFirst.on{border-color:var(--accent);background:var(--accent-soft)}
+.notesTools{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px}
+.listHead .warmFirst input{width:auto}
+.notesTools button{padding:4px 10px}
+.form h4{scroll-margin-top:96px}

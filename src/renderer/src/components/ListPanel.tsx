@@ -5,7 +5,8 @@ import { dialsWorkNumber } from '../../../shared/phone';
 import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, statusLabel, statusToken } from '../../../shared/statuses';
 import type { Lead } from '../../../shared/types';
 import { arrange, BLANK, describeView, distinct, isNarrowed, nextSort, type SortKey } from '../../../shared/view';
-import { addLead, addNoteTo, callLead, engine, importFile, isOnDnc, loadSample, openModal, setView, useApp } from '../store';
+import { noteTags, warmFirst, type Warmth } from '../../../shared/insights';
+import { addLead, addNoteTo, callLead, engine, importFile, isOnDnc, loadSample, openModal, setView, useApp, warmNow } from '../store';
 
 // Fixed column widths keep the table fast with thousands of rows (the browser does not re-measure every row).
 // #, Timezone, Industry, Country, Company, Job Title, Name, Mobile, Work Number, Email, Notes, Status, Calls, actions
@@ -27,7 +28,9 @@ const C = ({ children, title }: { children: ReactNode; title?: string }) => (
 );
 
 // `due` is passed in so a row redraws when its callback time comes, even though the lead itself did not change.
-const Row = memo(function Row({ lead, index, current, countdown, due, clock, closed, blocked }: {
+const Row = memo(function Row({ lead, index, current, countdown, due, clock, closed, blocked, warm }: {
+  /** Why this lead is marked warm. Empty when it is not. */
+  warm: string;
   lead: Lead; index: number; current: boolean; countdown: boolean; due: boolean;
   /** The lead's local time now ("14:32"), shown when calling hours are on. Empty otherwise. */
   clock: string;
@@ -74,6 +77,7 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, clo
         <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status)) + (due && !upNext ? ' due' : '')} data-testid="lead-status">
           {upNext ? 'Up next' : blocked ? 'Do not call' : statusLabel(lead)}
         </span>
+        {warm && <span className="pill warm" data-testid="lead-warm" title={'Warm lead: ' + warm}>Warm</span>}
       </td>
       <td className="calls" data-testid="lead-calls">{lead.attempts || ''}</td>
       <td className="act">
@@ -137,11 +141,15 @@ export function ListPanel() {
   const listed = leads.length - removedCount - heldCount;
   const dueCount = leads.filter((l) => isCallbackDue(l)).length;
 
+  const warm: Map<string, Warmth> = warmNow();
+  const quick = hours.quickNotes;
+  const tags = useMemo(() => noteTags(leads, quick), [leads, quick]);
   const filterOptions = useMemo<[string, string][]>(
     () => [
       ['all', 'All statuses'], ['open', 'To call'], ['done', 'Done'], ['Queued', 'Queued'], ['retry', 'Retry queued'],
       ['hold', 'On hold (2 weeks after 5 calls)'],
       ['cbdue', 'Callbacks and follow-ups due now'],
+      ['warm', 'Warm leads'],
       ['closed', 'Outside calling hours now'],
       ...activeStatuses(extra).map((s) => [s.key, s.removes ? `${s.key} (removed)` : s.key] as [string, string]),
     ],
@@ -154,7 +162,8 @@ export function ListPanel() {
     const qDigits = search.replace(/\D/g, '');
     const out: { lead: Lead; index: number }[] = [];
     let index = -1;
-    arrange(leads, view).forEach((l) => {
+    const pool = arrange(leads, view);
+    (view.warmFirst && !view.sort ? warmFirst(pool, warm) : pool).forEach((l) => {
       // Not Interested leads are out of the dialer list. They only show under their own filter.
       const held = l.holdUntil != null && l.status !== 'Calling';
       if (f === 'hold' ? !held : held || (isRemoved(l) && l.status !== f)) return;
@@ -164,7 +173,8 @@ export function ListPanel() {
       if (f === 'open' && !isOpen(l)) return;
       if (f === 'done' && !isDone(l)) return;
       if (f === 'retry' && !l.pendingRetry) return;
-      if (!['all', 'open', 'done', 'retry', 'hold', 'cbdue', 'closed'].includes(f) && l.status !== f) return;
+      if (f === 'warm' && !warm.has(l.id)) return;
+      if (!['all', 'open', 'done', 'retry', 'hold', 'cbdue', 'closed', 'warm'].includes(f) && l.status !== f) return;
       if (q || qDigits) {
         const text = normKey([l.name, l.company, l.title, l.industry, l.country, l.timezone, l.mobileRaw, l.workRaw, l.email, l.number, l.notes].join(' '));
         const textHit = !!q && text.includes(q);
@@ -174,7 +184,7 @@ export function ListPanel() {
       out.push({ lead: l, index });
     });
     return out;
-  }, [leads, view, search, f, hours.callingHours, hours.callFrom, hours.callTo, hours.skipWeekends, f === 'cbdue' || f === 'open' || f === 'done' || f === 'closed' ? Math.floor(Date.now() / 20_000) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [leads, view, warm, search, f, hours.callingHours, hours.callFrom, hours.callTo, hours.skipWeekends, f === 'cbdue' || f === 'open' || f === 'done' || f === 'closed' ? Math.floor(Date.now() / 20_000) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Only the rows in view (plus a few above and below) are drawn.
   const [port, setPort] = useState({ top: 0, height: 600 });
@@ -263,19 +273,34 @@ export function ListPanel() {
             <option key={c.value} value={c.value}>{c.value === BLANK ? 'No industry' : c.value} ({c.count})</option>
           ))}
         </select>
+        {(tags.length > 0 || view.tag) && (
+          <select data-testid="filter-tag" className={'adv' + (view.tag ? ' on' : '')} title="Work on the leads whose notes carry one of your quick-note phrases. The dialer only calls the leads shown." value={view.tag} onChange={(e) => setView({ tag: e.target.value })}>
+            <option value="">All notes</option>
+            {view.tag && !tags.some((t) => t.tag === view.tag) && <option value={view.tag}>{view.tag} (0)</option>}
+            {tags.map((t) => (
+              <option key={t.tag} value={t.tag}>{t.tag} ({t.count})</option>
+            ))}
+          </select>
+        )}
+        {(warm.size > 0 || view.warmFirst) && (
+          <label className={'check warmFirst adv' + (view.warmFirst ? ' on' : '')} title="Call the warm leads before the others: people you spoke to before, long calls, promising notes">
+            <input type="checkbox" data-testid="warm-first" checked={view.warmFirst} onChange={(e) => setView({ warmFirst: e.target.checked })} /> Warm first ({warm.size})
+          </label>
+        )}
         <select data-testid="filter" title="Filter by status" value={f} onChange={(e) => useApp.setState({ filter: e.target.value })}>
           {filterOptions.map(([v, label]) => (
             <option key={v} value={v}>{label}</option>
           ))}
         </select>
       </div>
-      {(isNarrowed(view) || view.sort) && (
+      {(isNarrowed(view) || view.sort || view.warmFirst) && (
         <div className="viewBar" data-testid="view-bar">
           <span>
             {isNarrowed(view) ? <>The dialer is working on <b>{describeView(view)}</b> only. </> : null}
             {view.sort ? <>Calling order: <b>{SORT_LABELS[view.sort.key]}</b>, {view.sort.dir === 'asc' ? 'A to Z / low to high' : 'Z to A / high to low'}.</> : null}
+            {view.warmFirst ? (view.sort ? <> Warm first waits while you sort by a column.</> : <>Calling order: <b>warm leads first</b>.</>) : null}
           </span>
-          <button className="ghost" data-testid="view-reset" onClick={() => setView({ sort: null, country: '', industry: '' })}>Back to the full list</button>
+          <button className="ghost" data-testid="view-reset" onClick={() => setView({ sort: null, country: '', industry: '', tag: '', warmFirst: false })}>Back to the full list</button>
         </div>
       )}
       <AddLeadRow />
@@ -306,6 +331,7 @@ export function ListPanel() {
                 <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)}
                   clock={hours.callingHours && parseOffset(lead.timezone) != null ? leadTime(lead.timezone) : ''}
                   blocked={isOpen(lead) && isOnDnc(lead.number)}
+                  warm={warm.get(lead.id)?.reasons.join('. ') || ''}
                   closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead.timezone, hours)}
                 />
               ))}

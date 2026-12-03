@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { groupAgenda } from '../../../shared/daily';
 import {
   agendaNow, clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
-  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, switchList, testDial, togglePitch, undoBulk, useApp,
+  renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, switchList, testDial, togglePitch, toggleSimple, undoBulk, useApp,
 } from '../store';
 
 /** A button that opens a small menu. Closes on any click or Escape. */
-export function Dropdown({ label, testId, ghost, children }: { label: string; testId?: string; ghost?: boolean; children: ReactNode }) {
+export function Dropdown({ label, testId, ghost, adv, children }: { label: string; testId?: string; ghost?: boolean; adv?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -22,7 +22,7 @@ export function Dropdown({ label, testId, ghost, children }: { label: string; te
     };
   }, [open]);
   return (
-    <div className="dropdown" ref={ref}>
+    <div className={'dropdown' + (adv ? ' adv' : '')} ref={ref}>
       <button className={ghost ? 'ghost' : ''} aria-haspopup="true" aria-expanded={open} data-testid={testId} onClick={() => setOpen((o) => !o)}>
         {label} ▾
       </button>
@@ -39,6 +39,7 @@ export function Header() {
   const testMode = useApp((s) => s.settings.testMode);
   const pitchOpen = useApp((s) => s.settings.pitchOpen);
   const sheetBusy = useApp((s) => s.sheet.busy);
+  const simple = useApp((s) => s.settings.simpleMode);
   useApp((s) => s.agenda);
   useApp((s) => s.v);
   const ag = groupAgenda(agendaNow());
@@ -76,10 +77,11 @@ export function Header() {
           <hr />
           <button role="menuitem" onClick={requeueNoAnswer}>Re-queue all No Answer and Voicemail leads</button>
           <button role="menuitem" onClick={() => void resetStatuses()}>Reset all statuses to Queued</button>
-          <hr />
-          <button role="menuitem" data-testid="open-dnc" onClick={() => openModal({ type: 'dnc' })}>Do-not-call list…</button>
-          <button role="menuitem" data-testid="open-emails" onClick={() => openModal({ type: 'emails' })}>Email templates…</button>
-          <button role="menuitem" data-testid="open-objections" onClick={() => openModal({ type: 'objections' })}>Objection answers…</button>
+          <button role="menuitem" data-testid="open-stale" onClick={() => openModal({ type: 'stale' })}>Clean up old leads…</button>
+          <hr className="adv" />
+          <button role="menuitem" className="adv" data-testid="open-dnc" onClick={() => openModal({ type: 'dnc' })}>Do-not-call list…</button>
+          <button role="menuitem" className="adv" data-testid="open-emails" onClick={() => openModal({ type: 'emails' })}>Email templates…</button>
+          <button role="menuitem" className="adv" data-testid="open-objections" onClick={() => openModal({ type: 'objections' })}>Objection answers…</button>
           <hr />
           <button role="menuitem" className="danger" onClick={() => void clearLeads()}>Remove all leads</button>
           <button role="menuitem" className="danger" onClick={() => void deleteList()}>Delete this list</button>
@@ -93,7 +95,7 @@ export function Header() {
         <button data-testid="btn-find" title="Find a person in any list. Key: F" onClick={() => openModal({ type: 'search' })}>Find</button>
         <button data-testid="btn-paste" onClick={() => openModal({ type: 'import' })}>Paste list</button>
         <button data-testid="btn-import" onClick={() => void importFile()}>Import</button>
-        <Dropdown label={sheetBusy ? 'Sheet…' : 'Sheet'} testId="btn-sheet">
+        <Dropdown label={sheetBusy ? 'Sheet…' : 'Sheet'} testId="btn-sheet" adv>
           <button role="menuitem" data-testid="sheet-pull" disabled={sheetBusy} onClick={() => void sheetPull()}>Get leads from Google Sheets</button>
           <button role="menuitem" data-testid="sheet-push" disabled={sheetBusy} onClick={() => void sheetPush()}>Send results to Google Sheets</button>
           <hr />
@@ -110,6 +112,15 @@ export function Header() {
           <button role="menuitem" onClick={() => void exportList('log-csv')}>Call log, one row per call (CSV)</button>
         </Dropdown>
         <button data-testid="btn-pitch" className={pitchOpen ? 'primary' : ''} title="Show or hide your pitch script. Key: T" onClick={togglePitch}>Pitch</button>
+        <button
+          data-testid="btn-mode"
+          className="ghost"
+          aria-pressed={simple}
+          title={simple ? 'Simple view is on: the extra tools are hidden. Click to show everything.' : 'Hide the extra tools and keep only the basics.'}
+          onClick={toggleSimple}
+        >
+          {simple ? 'Full view' : 'Simple view'}
+        </button>
         <button data-testid="btn-settings" onClick={() => openModal({ type: 'settings' })}>Settings</button>
         <button data-testid="btn-help" onClick={() => openModal({ type: 'help' })}>Help</button>
       </div>

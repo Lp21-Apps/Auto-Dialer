@@ -141,7 +141,17 @@ export interface Settings {
   pitchOpen: boolean;
   /** Text size in the pitch panel, in pixels. */
   pitchFontSize: number;
+  /** The first-run tour was taken or dismissed. */
+  tourDone: boolean;
+  /** Hide the advanced tools and show only what a new rep needs. */
+  simpleMode: boolean;
+  /** Size of everything in the window, in percent. */
+  textSize: number;
+  /** Stronger colours and borders. */
+  highContrast: boolean;
 }
+
+export const TEXT_SIZES = [90, 100, 110, 125, 150] as const;
 
 export const DEFAULT_SETTINGS: Settings = {
   dialMethod: 'tel',
@@ -173,6 +183,10 @@ export const DEFAULT_SETTINGS: Settings = {
   tailorAuto: false,
   pitchOpen: false,
   pitchFontSize: 15,
+  tourDone: false,
+  simpleMode: false,
+  textSize: 100,
+  highContrast: false,
 };
 
 /** Clamp and fill a settings object that came from storage or the UI. */
@@ -215,6 +229,10 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     tailorAuto: !!s.tailorAuto,
     pitchOpen: !!s.pitchOpen,
     pitchFontSize: clamp(s.pitchFontSize, 12, 28, 15),
+    tourDone: !!s.tourDone,
+    simpleMode: !!s.simpleMode,
+    textSize: (TEXT_SIZES as readonly number[]).includes(Number(s.textSize)) ? Number(s.textSize) : 100,
+    highContrast: !!s.highContrast,
   };
 }
 

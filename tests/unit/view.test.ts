@@ -51,7 +51,7 @@ describe('arranging the list', () => {
     expect(nextSort({ key: 'name', dir: 'asc' }, 'name')).toEqual({ key: 'name', dir: 'desc' });
     expect(nextSort({ key: 'name', dir: 'desc' }, 'name')).toBeNull();
     expect(nextSort({ key: 'name', dir: 'desc' }, 'country')).toEqual({ key: 'country', dir: 'asc' });
-    expect(describeView({ sort: null, country: 'Germany', industry: 'Logistics' })).toBe('Logistics in Germany');
+    expect(describeView({ ...DEFAULT_VIEW, country: 'Germany', industry: 'Logistics' })).toBe('Logistics in Germany');
   });
 });
 
