@@ -63,7 +63,7 @@ export function Header() {
     <header className="top" ref={top}>
       <div className="brand">
         <span className="dot" />
-        Auto-Next Dialer
+        <span className="name">Auto-Next Dialer</span>
         <button
           className="ver"
           data-testid="app-version"

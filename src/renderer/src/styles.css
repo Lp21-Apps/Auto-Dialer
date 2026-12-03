@@ -546,3 +546,6 @@ table.mini tr.best td{font-weight:600}
   .quickNotes .chip{flex:none}
   .notesCard textarea{min-height:48px;height:48px}
 }
+/* On a laptop-wide window the app name gives its place to the buttons, so the top bar stays one row whatever the
+   font. The name is still in the window title. */
+@media (max-width:1500px){.brand .name{display:none}}
