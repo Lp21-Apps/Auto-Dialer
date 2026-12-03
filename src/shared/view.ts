@@ -12,9 +12,13 @@ export interface ListView {
   country: string;
   /** Only leads in this industry ('' = all). */
   industry: string;
+  /** Only leads whose notes carry this quick-note phrase ('' = all). */
+  tag: string;
+  /** Call the warm leads first (when no column sort is chosen). */
+  warmFirst: boolean;
 }
 
-export const DEFAULT_VIEW: ListView = { sort: null, country: '', industry: '' };
+export const DEFAULT_VIEW: ListView = { sort: null, country: '', industry: '', tag: '', warmFirst: false };
 
 /** A value used when the cell is empty, so it can still be picked in the filter. */
 export const BLANK = '(blank)';
@@ -22,13 +26,14 @@ export const BLANK = '(blank)';
 const groupOf = (value: string): string => normKey(value) || normKey(BLANK);
 
 /** Does the lead belong to the chosen country and industry? */
-export function inView(l: Lead, v: Pick<ListView, 'country' | 'industry'>): boolean {
+export function inView(l: Lead, v: Pick<ListView, 'country' | 'industry'> & { tag?: string }): boolean {
   if (v.country && groupOf(l.country) !== groupOf(v.country)) return false;
   if (v.industry && groupOf(l.industry) !== groupOf(v.industry)) return false;
+  if (v.tag && !normKey(l.notes).includes(normKey(v.tag))) return false;
   return true;
 }
 
-export const isNarrowed = (v: ListView): boolean => !!v.country || !!v.industry;
+export const isNarrowed = (v: ListView): boolean => !!v.country || !!v.industry || !!v.tag;
 
 /** The distinct values of a column with how many leads have each, most common first. */
 export function distinct(leads: Lead[], field: 'country' | 'industry'): { value: string; count: number }[] {
@@ -79,5 +84,6 @@ export function nextSort(current: ListView['sort'], key: SortKey): ListView['sor
 
 /** "Logistics in Germany" */
 export function describeView(v: ListView): string {
-  return [v.industry, v.country].filter(Boolean).join(' in ') || '';
+  const where = [v.industry, v.country].filter(Boolean).join(' in ');
+  return [where, v.tag ? `noted "${v.tag}"` : ''].filter(Boolean).join(', ');
 }

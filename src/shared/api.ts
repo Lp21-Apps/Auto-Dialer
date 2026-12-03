@@ -3,6 +3,8 @@ import type { AgendaItem, CalendarEvent, Objection, SearchHit } from './daily';
 import type { DncEntry, Elsewhere, EmailTemplate, PickupStats } from './extras';
 import type { PitchData } from './pitch';
 import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
+import type { EmailDraft, EmailDraftRequest, TidyRequest } from './assist';
+import type { ResultRow } from './insights';
 import type { TailorModel, TailorRequest } from './tailor';
 import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
 
@@ -136,4 +138,21 @@ export interface Api {
   checkForUpdates(): Promise<void>;
   installUpdate(): Promise<void>;
   onUpdateStatus(cb: (status: UpdateStatus) => void): () => void;
+  /** Rough call notes rewritten by Claude as a short record with a next step. */
+  claudeTidy(req: TidyRequest): Promise<string>;
+  /** A follow-up email drafted by Claude from the notes. */
+  claudeEmail(req: EmailDraftRequest): Promise<EmailDraft>;
+  /** Open Windows voice typing for the box that has the cursor. */
+  dictate(): Promise<void>;
+  /** Every call since a moment, with the lead's country. */
+  resultRows(since: number): Promise<ResultRow[]>;
+  /** Move leads and their history from a list into the "Archive" list. */
+  archiveLeads(ids: string[], listId: string): Promise<{ listId: string; moved: number }>;
+  /** Take an archive move back: the leads return to their list at the places they had. */
+  unarchiveLeads(items: { id: string; position: number }[], listId: string): Promise<number>;
+  getLists(): Promise<ListInfo[]>;
+  /** Note a problem that happened in the window, for a problem report. */
+  logError(message: string): void;
+  /** Save a text file with the app's version, set-up and recent problems. No lead details. */
+  saveReport(): Promise<FileResult>;
 }

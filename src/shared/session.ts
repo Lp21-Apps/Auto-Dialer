@@ -31,6 +31,8 @@ export interface EngineHost {
    * Without it the whole list is used, in list order.
    */
   callOrder?(leads: Lead[]): Lead[];
+  /** A lead the rep wants called before the others (a warm lead), even when it is waiting for a retry. */
+  priority?(lead: Lead): boolean;
   /** Is this lead's number on the do-not-call list? Such a lead is never dialed by the session. */
   isBlocked?(lead: Lead): boolean;
   /** A lead was removed (Not Interested, Wrong Number): put its number on the do-not-call list. */
@@ -204,7 +206,8 @@ export class SessionEngine {
     const s = this.host.settings();
     // Not while a lead is on hold or snoozed, outside its calling hours, or on the do-not-call list.
     const ok = (l: Lead) => l.holdUntil == null && inCallingHours(l.timezone, s, now) && !this.host.isBlocked?.(l);
-    return pool.find((l) => l.status === 'Queued' && ok(l)) || pool.find((l) => l.pendingRetry && ok(l)) || null;
+    const first = this.host.priority ? pool.find((l) => (l.status === 'Queued' || l.pendingRetry) && ok(l) && this.host.priority!(l)) : null;
+    return first || pool.find((l) => l.status === 'Queued' && ok(l)) || pool.find((l) => l.pendingRetry && ok(l)) || null;
   }
 
   /** Leads still to be called that the current country / industry selection leaves out. */
@@ -370,7 +373,7 @@ export class SessionEngine {
           hours.count
             ? outsideHoursText(hours)
             : outside
-              ? `This selection is done. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: clear the country or industry filter to carry on.`
+              ? `This selection is done. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: press "Back to the full list" above the list to carry on.`
               : waiting
               ? `No other leads to call. ${label(waiting)} is still waiting: press Start to call again.`
               : 'List complete.',
@@ -412,7 +415,7 @@ export class SessionEngine {
         hours.count
           ? outsideHoursText(hours)
           : outside
-            ? `Nothing left to call in this selection. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: clear the country or industry filter.`
+            ? `Nothing left to call in this selection. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: press "Back to the full list" above the list.`
             : 'Nothing left to call. Use List options to re-queue leads.',
         hours.count || outside ? 6000 : undefined,
       );

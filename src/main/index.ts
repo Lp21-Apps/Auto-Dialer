@@ -13,9 +13,13 @@ import { parseDelimited } from '../shared/importer';
 import { isSafeSendKeys } from '../shared/hotkey';
 import { isValidDialUri } from '../shared/phone';
 import type { RowUpdate } from '../shared/sheetsync';
-import type { CallList, CallRecord, Lead, Settings } from '../shared/types';
+import { TEXT_SIZES, type CallList, type CallRecord, type Lead, type Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
-import { getClaudeConfig, saveClaudeConfig, tailorPitch } from './claude';
+import { draftEmail, getClaudeConfig, saveClaudeConfig, tailorPitch, tidyNotes } from './claude';
+import type { EmailDraftRequest, TidyRequest } from '../shared/assist';
+import { reportText, type LoggedError } from '../shared/insights';
+import { release } from 'node:os';
+import { inspect } from 'node:util';
 import type { TailorRequest } from '../shared/tailor';
 import { getSheetsConfig, readSheet, saveSheetsConfig, writeSheet } from './sheets';
 import { buildXlsx, readXlsx } from './xlsx';
@@ -51,6 +55,77 @@ function dataDir(): string {
 const dbFile = () => join(dataDir(), DB_NAME);
 const stamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The last problems of this run, kept in memory for a problem report. */
+const errorLog: LoggedError[] = [];
+function logError(where: LoggedError['where'], message: string): void {
+  errorLog.push({ at: Date.now(), where, message: String(message).slice(0, 2000) });
+  if (errorLog.length > 60) errorLog.shift();
+}
+const plainConsoleError = console.error.bind(console);
+console.error = (...args: unknown[]) => {
+  try {
+    const text = args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : inspect(a, { depth: 2, breakLength: Infinity }))).join(' ');
+    // Electron logs every refused request from the window here, with a long stack. Those are ordinary messages
+    // the rep already saw ("Add your API key first"): one line is enough, so real problems are not pushed out.
+    logError('main', text.startsWith('Error occurred in handler for') ? text.split('\n')[0].slice(0, 300) : text);
+  } catch {
+    /* never let logging break the app */
+  }
+  plainConsoleError(...args);
+};
+process.on('uncaughtException', (e) => {
+  console.error('Unexpected error:', e);
+  // Say so, as Electron itself would: a broken app should not carry on in silence.
+  try {
+    dialog.showErrorBox('Auto-Next Dialer hit a problem', `${errorText(e)}\n\nIf it keeps happening, restart the app and send a problem report (Help).`);
+  } catch {
+    /* too early or too late to show a box */
+  }
+});
+process.on('unhandledRejection', (e) => console.error('Unexpected error:', e));
+
+let dictating = false;
+
+const applyZoom = (pct: unknown) => {
+  const n = Number(pct);
+  if (win && (TEXT_SIZES as readonly number[]).includes(n)) win.webContents.setZoomFactor(n / 100);
+};
+
+/**
+ * Open Windows voice typing (the Windows key with H) so the rep can dictate into the notes box.
+ * Pressing the Windows key needs the keyboard API: SendKeys cannot do it.
+ */
+async function startDictation(): Promise<void> {
+  // A second press while Windows is still opening voice typing would close it again.
+  if (dictating) return;
+  dictating = true;
+  try {
+    await openVoiceTyping();
+  } finally {
+    dictating = false;
+  }
+}
+
+async function openVoiceTyping(): Promise<void> {
+  if (process.env.AUTO_DIALER_FAKE_HOTKEYS) {
+    const g = globalThis as unknown as { __hotkeys?: string[] };
+    (g.__hotkeys ||= []).push('dictate');
+    return;
+  }
+  if (process.platform !== 'win32') throw new Error('Dictation uses Windows voice typing, so it only works on Windows.');
+  const ps =
+    "$d = '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte k, byte s, uint f, System.UIntPtr e);'; " +
+    '$t = Add-Type -MemberDefinition $d -Name Keys -Namespace AutoDialer -PassThru; $z = [System.UIntPtr]::Zero; ' +
+    '$t::keybd_event(0x5B,0,0,$z); $t::keybd_event(0x48,0,0,$z); $t::keybd_event(0x48,0,2,$z); $t::keybd_event(0x5B,0,2,$z)';
+  try {
+    await new Promise<void>((resolve, reject) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], { windowsHide: true, timeout: 15000 }, (err) => (err ? reject(err) : resolve()));
+    });
+  } catch {
+    throw new Error('Windows did not open voice typing. Click in the notes box and press the Windows key with H.');
+  }
+}
 
 /** One automatic backup per day, the last 7 are kept. */
 async function autoBackup(): Promise<void> {
@@ -198,6 +273,9 @@ function createWindow(): void {
     if (url !== win?.webContents.getURL()) e.preventDefault();
   });
   win.webContents.on('will-attach-webview', (e) => e.preventDefault());
+  // The zoom is kept per page by Chromium and can be lost on a reload: set it from the settings each time.
+  win.webContents.on('did-finish-load', () => applyZoom(store.getSettings().textSize));
+  win.webContents.on('render-process-gone', (_e, d) => console.error('The window stopped:', d.reason));
 
   // Warn before closing when a call was dialed but has no status yet.
   win.on('close', (e) => {
@@ -263,7 +341,11 @@ function registerIpc(): void {
   handle('addRecord', (r: CallRecord) => store.addRecord(r));
   handle('deleteRecords', (ids: string[]) => store.deleteRecords(ids));
   handle('deleteRecordsForList', (id: string) => store.deleteRecordsForList(String(id)));
-  handle('saveSettings', (s: Settings) => store.saveSettings(s));
+  handle('saveSettings', (s: Settings) => {
+    const saved = store.saveSettings(s);
+    applyZoom(saved.textSize);
+    return saved;
+  });
 
   handle('dial', async (uri: string) => {
     // Only tel:, callto: and sip: with a plain number are ever handed to Windows.
@@ -503,6 +585,48 @@ function registerIpc(): void {
     return { ok: true, path: dir };
   });
 
+  handle('claudeTidy', (r: TidyRequest) => tidyNotes({ lead: r?.lead || ({} as TidyRequest['lead']), notes: String(r?.notes ?? '') }));
+  handle('claudeEmail', (r: EmailDraftRequest) =>
+    draftEmail({
+      lead: r?.lead || ({} as EmailDraftRequest['lead']),
+      repName: String(r?.repName ?? ''),
+      rules: String(r?.rules ?? ''),
+      template: r?.template ? { subject: String(r.template.subject ?? ''), body: String(r.template.body ?? '') } : null,
+    }));
+  handle('dictate', () => startDictation());
+  handle('resultRows', (since: number) => store.resultRows(Number(since) || 0));
+  handle('archiveLeads', (ids: string[], listId: string) => store.archiveLeads(Array.isArray(ids) ? ids.map(String) : [], String(listId)));
+  handle('unarchiveLeads', (items: { id: string; position: number }[], listId: string) =>
+    store.unarchiveLeads((Array.isArray(items) ? items : []).map((i) => ({ id: String(i?.id), position: Number(i?.position) || 0 })), String(listId)));
+  handle('getLists', () => store.getLists());
+  ipcMain.on('logError', (event, message) => {
+    if (win && event.sender === win.webContents) logError('window', String(message ?? ''));
+  });
+  handle('saveReport', async (): Promise<FileResult> => {
+    if (!win) return { ok: false };
+    const pick = await dialog.showSaveDialog(win, {
+      title: 'Save a problem report',
+      defaultPath: join(app.getPath('documents'), `Auto-Next-Dialer-report-${stamp()}.txt`),
+      filters: [{ name: 'Text file', extensions: ['txt'] }],
+    });
+    if (pick.canceled || !pick.filePath) return { ok: false };
+    try {
+      const text = reportText({
+        version: app.getVersion(),
+        os: `${process.platform} ${release()} (${process.arch}), Electron ${process.versions.electron}`,
+        now: Date.now(),
+        settings: { ...store.getSettings(), repName: '', tailorRules: '', quickNotes: [] },
+        ...store.counts(),
+        sheetConnected: !!getSheetsConfig().url,
+        claudeConnected: getClaudeConfig().hasKey,
+        errors: errorLog,
+      });
+      await writeFile(pick.filePath, text, 'utf8');
+      return { ok: true, path: pick.filePath };
+    } catch (e) {
+      return { ok: false, error: `Could not save the report: ${errorText(e)}` };
+    }
+  });
   handle('checkForUpdates', () => checkForUpdates(true));
   handle('installUpdate', async () => {
     if (!updaterReady) return;

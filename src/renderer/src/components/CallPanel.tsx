@@ -10,7 +10,7 @@ import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isCallbackDue, isDone, statusDef, statusLabel, statusToken } from '../../../shared/statuses';
 import { linkedinUrl } from '../../../shared/pitch';
 import { describeView } from '../../../shared/view';
-import { addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -33,6 +33,7 @@ function Timer({ since }: { since: number }) {
 function CurrentCard() {
   const { state, leads } = engine;
   const templates = useApp((s) => s.emailTemplates);
+  const assist = useApp((s) => s.assist);
   const view = useApp((s) => s.view);
   const l = engine.current;
 
@@ -74,7 +75,7 @@ function CurrentCard() {
               {outside === 1 ? 'is' : 'are'} still to call.
             </div>
             <div style={{ marginTop: 12 }}>
-              <button data-testid="clear-view" onClick={() => setView({ country: '', industry: '' })}>Show all leads</button>
+              <button data-testid="clear-view" onClick={() => setView({ country: '', industry: '', tag: '' })}>Show all leads</button>
             </div>
           </div>
         </div>
@@ -117,6 +118,7 @@ function CurrentCard() {
   const peers = colleagues(l, leads);
   const counting = state.countdown != null;
   const advice = timeAdvice(l.timezone);
+  const warm = warmNow().get(l.id);
   const both = hasBothNumbers(l);
   const viaWork = dialsWorkNumber(l);
   // Calls in this round that were not answered, all of them on the number now dialed.
@@ -179,13 +181,17 @@ function CurrentCard() {
         {l.timezone && (<><dt>Timezone</dt><dd data-testid="current-tz">{l.timezone} <span className="muted small">vs Skopje, {leadTime(l.timezone)} there now</span></dd></>)}
         {l.industry && (<><dt>Industry</dt><dd data-testid="current-industry">{l.industry}</dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
+        {warm && (<><dt>Warm lead</dt><dd className="small" data-testid="warm-why"><span className="pill warm">Warm</span> {warm.reasons.join('. ')}.</dd></>)}
       </dl>
       {isOnDnc(l.number) && <div className="dncWarn" data-testid="dnc-warn">This number is on the do-not-call list.</div>}
       {l.email && (
-        <div className="emailRow">
+        <div className="emailRow adv">
           {templates.map((t) => (
             <button key={t.id} data-testid="email-template" title={`Open an email to ${l.email} from this template`} onClick={() => void emailLead(l.id, t.id)}>Email: {t.name}</button>
           ))}
+          <button data-testid="email-claude" disabled={assist !== ''} title="Claude drafts a follow-up email from your notes about this lead. You read it before it opens in your mail program." onClick={() => void draftEmailFor(l.id, templates[0]?.id)}>
+            {assist === 'email' ? 'Writing…' : 'Email from notes'}
+          </button>
           <button className="ghost" data-testid="email-templates" onClick={() => openModal({ type: 'emails' })}>{templates.length ? 'Edit templates' : 'Set up email templates'}</button>
         </div>
       )}
@@ -222,6 +228,11 @@ function CurrentCard() {
 
 function NotesCard() {
   const quick = useApp((s) => s.settings.quickNotes);
+  const assist = useApp((s) => s.assist);
+  const speak = () => {
+    ref.current?.focus();
+    void dictate();
+  };
   const ref = useRef<HTMLTextAreaElement>(null);
   const taggedTick = useApp((s) => s.taggedTick);
   // After a status is tagged, leave the notes box so the next 1/2/3 press tags the next call instead of typing a digit.
@@ -240,6 +251,12 @@ function NotesCard() {
           onClick={saveCallNote}
         >
           Save note
+        </button>
+      </div>
+      <div className="notesTools">
+        <button className="small" data-testid="btn-dictate" disabled={!engine.current} title="Speak your note: opens Windows voice typing in the notes box (the same as the Windows key with H)" onClick={speak}>🎤 Dictate</button>
+        <button className="small adv" data-testid="btn-tidy" disabled={!engine.current || !engine.state.notes.trim() || assist !== ''} title="Claude rewrites the note as two short lines and a next step" onClick={() => void tidyNotes()}>
+          {assist === 'tidy' ? 'Tidying…' : 'Tidy with Claude'}
         </button>
       </div>
       <textarea
@@ -302,7 +319,7 @@ function Controls() {
         End call
       </button>
       <button data-testid="btn-skip" title="Skip this lead for now (moves it to the end). Key: S" disabled={!hasCurrent} onClick={skip}>Skip</button>
-      <button data-testid="btn-snooze" title="Put this lead aside until a day you pick, without logging a call. Key: Z" disabled={!hasCurrent && !engine.pickNext()} onClick={openSnooze}>Snooze</button>
+      <button className="adv" data-testid="btn-snooze" title="Put this lead aside until a day you pick, without logging a call. Key: Z" disabled={!hasCurrent && !engine.pickNext()} onClick={openSnooze}>Snooze</button>
       <button data-testid="btn-redial" title="Dial the current number again. Key: R" disabled={!hasCurrent} onClick={redial}>Redial</button>
       <button data-testid="btn-undo" title="Undo the last status. Key: U" disabled={!state.undoDepth} onClick={undo}>Undo</button>
     </div>
@@ -355,6 +372,7 @@ function Stats() {
         {goal('Pitches today', day.pitches, goalPitches, 'pitches')}
         {!goalCalls && !goalPitches && <span className="small muted" data-testid="today-text">Today: {day.calls} call{day.calls === 1 ? '' : 's'}, {day.pitches} pitched</span>}
         <span className="spacer" />
+        <button className="small" data-testid="btn-results" title="Your calls, conversations and pitches over the last weeks" onClick={() => openModal({ type: 'results' })}>My results</button>
         <button className="small" data-testid="btn-recap" title="Your numbers for today, ready to copy" onClick={() => openModal({ type: 'recap' })}>Today's recap</button>
       </div>
     </div>

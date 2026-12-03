@@ -8,7 +8,8 @@ import { fmtStamp } from '../../../shared/exporter';
 import { leadTime } from '../../../shared/hours';
 import { statusDef, statusToken } from '../../../shared/statuses';
 import { bestHours, type EmailTemplate } from '../../../shared/extras';
-import { MAX_LEADS_PER_LIST, uid } from '../../../shared/types';
+import { MAX_LEADS_PER_LIST, TEXT_SIZES, uid } from '../../../shared/types';
+import { EmailDraftModal, ResultsModal, StaleModal } from './Extras';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
@@ -18,6 +19,7 @@ import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
   dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
   testSheet, toast, useApp, agendaNow, goToLead, isOnDnc, restoreAuto, saveObjections, searchEverywhere,
+  openModal, saveReport, startTour, type ModalState,
 } from '../store';
 
 /* ---------- Building blocks ---------------------------------------------------- */
@@ -538,9 +540,62 @@ function SettingsModal() {
       setAutoPick(a[0]?.name || '');
     }).catch(() => {});
   }, []);
-  const save = async () => {
-    await saveSettings({ ...st, quickNotes: quickText.split('\n'), setupDismissed: useApp.getState().settings.setupDismissed });
-    closeModal();
+  const save = async (then?: ModalState) => {
+    const now = useApp.getState().settings;
+    await saveSettings({ ...st, quickNotes: quickText.split('\n'), setupDismissed: now.setupDismissed, tourDone: now.tourDone });
+    if (then) openModal(then);
+    else closeModal();
+  };
+  const update = useApp((s) => s.update);
+  const sheet = useApp((s) => s.sheet);
+  const claude = useApp((s) => s.claude);
+  const updateText =
+    update.state === 'checking' ? 'Checking...'
+    : update.state === 'none' ? 'You have the latest version.'
+    : update.state === 'available' ? `Version ${update.version} was found and is downloading.`
+    : update.state === 'downloading' ? `Downloading the new version${update.percent != null ? ` (${update.percent}%)` : ''}.`
+    : update.state === 'ready' ? `Version ${update.version} is ready. It installs when you close the app.`
+    : update.state === 'unsupported' ? 'Updates are only checked in the installed app.'
+    : update.state === 'error' ? 'The last check did not work. The app tries again by itself.'
+    : 'The app checks by itself every few hours.';
+  // Find a setting by typing: rows that do not match are hidden, and so are sections left empty.
+  const [find, setFind] = useState('');
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) return;
+    const q = find.trim().toLowerCase();
+    let head: HTMLElement | null = null;
+    let any = false;
+    let shown = 0;
+    const closeSection = () => {
+      if (head) head.hidden = !any;
+    };
+    const kids = Array.from(form.children) as HTMLElement[];
+    for (let i = 0; i < kids.length; i++) {
+      const el = kids[i];
+      if (el.tagName === 'H4') {
+        closeSection();
+        head = el;
+        any = false;
+        continue;
+      }
+      const field = kids[i + 1];
+      if (!field) break;
+      i++;
+      const hit = !q || (head?.textContent || '').toLowerCase().includes(q) || (el.textContent + ' ' + field.textContent).toLowerCase().includes(q);
+      el.hidden = field.hidden = !hit;
+      if (hit) {
+        any = true;
+        shown++;
+      }
+    }
+    closeSection();
+    form.dataset.shown = String(shown);
+  });
+  const jump = (id: string) => {
+    setFind('');
+    setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }), 0);
   };
   return (
     <Modal
@@ -555,8 +610,16 @@ function SettingsModal() {
         </>
       }
     >
-      <div className="form">
-        <h4>Calling</h4>
+      <div className="setNav" data-testid="settings-nav">
+        <input type="search" data-testid="settings-find" placeholder="Find a setting, e.g. goal, backup, text size" value={find} onChange={(e) => setFind(e.target.value)} />
+        <div className="row">
+          {[['set_calling', 'Calling'], ['set_day', 'Your day'], ['set_look', 'Look'], ['set_conn', 'Connections'], ['set_pc', 'This computer']].map(([id, label]) => (
+            <button key={id} className="chip" data-testid={'nav-' + id} onClick={() => jump(id)}>{label}</button>
+          ))}
+        </div>
+      </div>
+      <div className="form" ref={formRef} data-testid="settings-form">
+        <h4 id="set_calling">Calling</h4>
         <label htmlFor="s_proto">Dial using</label>
         <div>
           <select id="s_proto" data-testid="set-method" value={st.dialMethod} onChange={(e) => up({ dialMethod: e.target.value as Settings['dialMethod'] })}>
@@ -659,7 +722,7 @@ function SettingsModal() {
           <div className="small muted" style={{ marginTop: 3 }}>Used to add the dialing code when a lead has no country and its number has no + code.</div>
         </div>
 
-        <h4>Your day</h4>
+        <h4 id="set_day">Your day</h4>
         <label>Daily goal</label>
         <div className="row small">
           <input data-testid="set-goal-calls" type="number" min={0} max={999} style={{ width: 80 }} value={st.goalCalls || ''} placeholder="0" onChange={(e) => up({ goalCalls: +e.target.value || 0 })} /> calls and
@@ -683,7 +746,45 @@ function SettingsModal() {
           </div>
         </div>
 
-        <h4>This computer</h4>
+        <h4 id="set_look">Look</h4>
+        <label>Simple view</label>
+        <label className="check">
+          <input type="checkbox" data-testid="set-simple" checked={st.simpleMode} onChange={(e) => up({ simpleMode: e.target.checked })} /> Show only the basics:
+          the list, the call card, notes and results. The extra tools are hidden, not turned off.
+        </label>
+        <label htmlFor="s_size">Text size</label>
+        <div>
+          <select id="s_size" data-testid="set-textsize" value={st.textSize} onChange={(e) => up({ textSize: +e.target.value })}>
+            {TEXT_SIZES.map((n) => (<option key={n} value={n}>{n}%{n === 100 ? ' (normal)' : n < 100 ? ' (smaller)' : ' (bigger)'}</option>))}
+          </select>
+          <div className="small muted" style={{ marginTop: 3 }}>Makes everything in the window bigger or smaller. It changes when you press Save.</div>
+        </div>
+        <label>High contrast</label>
+        <label className="check">
+          <input type="checkbox" data-testid="set-contrast" checked={st.highContrast} onChange={(e) => up({ highContrast: e.target.checked })} /> Stronger text,
+          borders and colours, for a bright office or tired eyes
+        </label>
+        <label>Tour</label>
+        <div className="row">
+          <button data-testid="set-tour" onClick={() => void save().then(startTour)}>Take the 1-minute tour</button>
+          <span className="small muted">Shows where everything is, step by step.</span>
+        </div>
+
+        <h4 id="set_conn">Connections</h4>
+        <label>Google Sheet</label>
+        <div className="row">
+          <span className="small" data-testid="conn-sheet">{sheet.url ? 'Connected.' : 'Not connected.'}</span>
+          <button data-testid="conn-sheet-setup" onClick={() => void save({ type: 'sheets' })}>Set up...</button>
+          <span className="small muted">Get leads from your sheet and send results back.</span>
+        </div>
+        <label>Claude</label>
+        <div className="row">
+          <span className="small" data-testid="conn-claude">{claude.hasKey ? 'Connected.' : 'Not connected.'}</span>
+          <button data-testid="conn-claude-setup" onClick={() => void save({ type: 'claude' })}>Set up...</button>
+          <span className="small muted">Tailors the pitch, tidies notes and drafts follow-up emails. Needs an API key.</span>
+        </div>
+
+        <h4 id="set_pc">This computer</h4>
         <label htmlFor="s_rep">Your name</label>
         <div>
           <input id="s_rep" data-testid="set-rep" style={{ width: '100%' }} placeholder="Optional" value={st.repName} onChange={(e) => up({ repName: e.target.value })} />
@@ -720,9 +821,17 @@ function SettingsModal() {
           )}
         </div>
         <label>Updates</label>
+        <div>
+          <div className="row">
+            <button data-testid="check-updates" onClick={() => void window.api.checkForUpdates()}>Check for updates</button>
+            <span className="small" data-testid="update-state">You have version {boot?.appVersion}. {updateText}</span>
+          </div>
+          <div className="small muted" style={{ marginTop: 3 }}>New versions download in the background and install when you close the app. Nothing to do by hand.</div>
+        </div>
+        <label>Problem report</label>
         <div className="row">
-          <button onClick={() => void window.api.checkForUpdates()}>Check for updates</button>
-          <span className="small muted">Updates download in the background and install when you close the app.</span>
+          <button data-testid="btn-report" onClick={() => void saveReport()}>Save a problem report...</button>
+          <span className="small muted">A small text file with the version, your settings and recent errors. No leads, numbers, notes or keys are in it.</span>
         </div>
       </div>
     </Modal>
@@ -1330,7 +1439,18 @@ function SheetsModal() {
 
 function HelpModal() {
   return (
-    <Modal title="How to use the Auto-Next Dialer" testId="help-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+    <Modal
+      title="How to use the Auto-Next Dialer"
+      testId="help-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <button className="left" data-testid="help-report" title="A small text file to send when something goes wrong. No lead details are in it." onClick={() => void saveReport()}>Save a problem report...</button>
+          <button data-testid="help-tour" onClick={startTour}>Take the 1-minute tour</button>
+          <button className="primary" onClick={closeModal}>Close</button>
+        </>
+      }
+    >
       <div className="help">
         <h4>One-time setup on each computer</h4>
         <ol>
@@ -1386,6 +1506,16 @@ function HelpModal() {
           <li><b>Daily goal and recap</b> (under the counters): set your own goal in Settings, and press Today's recap for your numbers, ready to copy.</li>
           <li><b>Calendar</b> (Settings): a follow-up, callback or meeting can also open as an appointment in Google Calendar or Outlook.</li>
           <li><b>Import check:</b> before an import is added, the dialer shows how many are new, duplicates, without a number or with a number that looks wrong.</li>
+          <li><b>Simple view</b> (button at the top): hides the extra tools and leaves the list, the call card, notes and results. <b>Full view</b> brings everything back. Nothing is turned off.</li>
+          <li><b>Text size and high contrast</b> (Settings &gt; Look): make everything bigger, or the colours stronger.</li>
+          <li><b>My results</b> (under the counters): your own calls, conversations and pitches per day for the last 7, 14 or 30 days, your best hours and countries.</li>
+          <li><b>Warm leads:</b> a lead you spoke to before, had a long call with, or whose notes sound promising gets a <b>Warm</b> mark with the reason. Tick &quot;Warm first&quot; above the list to call them first.</li>
+          <li><b>Note tags:</b> your quick-note phrases work as tags. Pick one above the list to see, and call, only the leads noted with it.</li>
+          <li><b>Old leads</b> (List options &gt; Clean up old leads): leads nobody touched for 30, 60 or 90 days can go back in the queue with a fresh call count, or move to the Archive list with their history.</li>
+          <li><b>Dictate</b> (notes box): opens Windows voice typing so you can speak your note. The same as pressing the Windows key with H.</li>
+          <li><b>Tidy with Claude</b> (notes box): rewrites rough or dictated notes as two short lines and a next step. <b>Email from notes</b> on the call card drafts a follow-up email from your notes; you read it, then it opens in your mail program. Both need the Claude API key.</li>
+          <li><b>Updates</b> install by themselves when you close the app. Settings &gt; This computer shows your version.</li>
+          <li><b>Problem report</b> (here and in Settings): saves a small text file with the version, settings and recent errors to send when something goes wrong. It contains no leads, numbers, notes or keys.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>
           <li>Undo brings back the previous call and pauses auto-dial. The next number may already be ringing in Linkus: hang that up.</li>
@@ -1415,5 +1545,8 @@ export function Modals() {
   if (modal.type === 'search') return <SearchModal />;
   if (modal.type === 'recap') return <RecapModal />;
   if (modal.type === 'objections') return <ObjectionsModal />;
+  if (modal.type === 'results') return <ResultsModal />;
+  if (modal.type === 'stale') return <StaleModal />;
+  if (modal.type === 'emailDraft') return <EmailDraftModal leadId={modal.leadId} subject={modal.subject} body={modal.body} />;
   return <HelpModal />;
 }

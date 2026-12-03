@@ -1,0 +1,382 @@
+import { expect, test } from '@playwright/test';
+import Database from 'better-sqlite3';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched } from './harness';
+
+const DAY = 24 * 60 * 60 * 1000;
+
+const TEAM = [
+  'Industry\tCountry\tCompany\tJob Title\tName\tMobile\tEmail\tNotes',
+  'Logistics\tBulgaria\tBalkan Freight\tCEO\tIvan Ivanov\t0884127731\t\t',
+  'Retail\tBulgaria\tShop Ltd\tOwner\tMaria Koleva\t0884127732\tmaria@example.com\tGatekeeper',
+  'Logistics\tBulgaria\tBalkan Freight\tHead of Procurement\tElena Petrova\t0884127730\telena@example.com\t',
+].join('\n');
+
+const errorsOf = (a: Launched) => {
+  const errors: string[] = [];
+  a.page.on('pageerror', (e) => errors.push(String(e)));
+  return errors;
+};
+
+test('first-run tour: offered once, walks through the screen, and stays in Help', async () => {
+  const profile = newProfile();
+  let a = await launch(profile);
+  let { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await expect(page.getByTestId('tour-banner')).toBeVisible();
+    await page.getByTestId('tour-start').click();
+    await expect(page.getByTestId('tour-title')).toHaveText('Welcome');
+    await expect(page.getByTestId('tour-count')).toHaveText('Step 1 of 10');
+    // Keys do nothing to the session while the tour is showing.
+    await key(page, 'f');
+    await expect(page.getByTestId('search-modal')).toHaveCount(0);
+    const titles: string[] = [];
+    for (let i = 0; i < 9; i++) {
+      await page.getByTestId('tour-next').click();
+      titles.push((await page.getByTestId('tour-title').textContent()) || '');
+      // The card stays inside the window at every step.
+      const box = await page.locator('.tourCard').boundingBox();
+      const size = page.viewportSize() || (await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight })));
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(size.width + 1);
+    }
+    expect(titles[0]).toBe('1. Bring in your leads');
+    expect(titles[2]).toBe('3. Tap the result');
+    expect(titles[8]).toBe('That is it');
+    await page.getByTestId('tour-back').click();
+    await expect(page.getByTestId('tour-title')).toHaveText('8. Simple or full view');
+    await page.getByTestId('tour-next').click();
+    await page.getByTestId('tour-next').click(); // Done
+    await expect(page.getByTestId('tour')).toHaveCount(0);
+    await expect(page.getByTestId('tour-banner')).toHaveCount(0);
+
+    // It is not offered again after a restart, and Help still has it. Escape closes it.
+    await a.close();
+    a = await launch(profile);
+    page = a.page;
+    await expect(page.getByTestId('tour-banner')).toHaveCount(0);
+    await page.getByTestId('btn-help').click();
+    await page.getByTestId('help-tour').click();
+    await expect(page.getByTestId('help-modal')).toHaveCount(0);
+    await expect(page.getByTestId('tour-title')).toHaveText('Welcome');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('tour')).toHaveCount(0);
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('simple view, settings search, text size, high contrast and the problem report', async () => {
+  const profile = newProfile();
+  const a = await launch(profile);
+  const { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await expect(page.getByTestId('tour-banner')).toHaveCount(0);
+    await pasteList(page, TEAM);
+
+    // Simple view hides the extra tools; full view brings them back.
+    await expect(page.getByTestId('btn-sheet')).toBeVisible();
+    await expect(page.getByTestId('btn-snooze')).toBeVisible();
+    await page.getByTestId('btn-mode').click();
+    await expect(page.getByTestId('btn-mode')).toHaveText('Full view');
+    for (const id of ['btn-sheet', 'btn-snooze', 'filter-tag', 'btn-tidy']) await expect(page.getByTestId(id)).toBeHidden();
+    for (const id of ['btn-paste', 'btn-start', 'notes', 'search', 'filter', 'btn-agenda', 'btn-dictate', 'btn-results']) await expect(page.getByTestId(id)).toBeVisible();
+    await page.getByTestId('list-options').click();
+    await expect(page.getByTestId('open-dnc')).toBeHidden();
+    await expect(page.getByTestId('open-stale')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByTestId('btn-mode').click();
+    await expect(page.getByTestId('btn-mode')).toHaveText('Simple view');
+    await expect(page.getByTestId('btn-sheet')).toBeVisible();
+
+    // Settings: find a setting by typing, jump to a section.
+    await page.getByTestId('btn-settings').click();
+    await page.getByTestId('settings-find').fill('goal');
+    await expect(page.getByTestId('set-goal-calls')).toBeVisible();
+    await expect(page.getByTestId('set-method')).toBeHidden();
+    await expect(page.getByTestId('set-textsize')).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Your day' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Calling', exact: true })).toBeHidden();
+    await page.getByTestId('settings-find').fill('zzzz');
+    await expect(page.getByTestId('settings-form')).toHaveAttribute('data-shown', '0');
+    await page.getByTestId('nav-set_look').click();
+    await expect(page.getByTestId('settings-find')).toHaveValue('');
+    await expect(page.getByTestId('set-method')).toBeAttached();
+    await expect(page.getByTestId('set-textsize')).toBeInViewport();
+    await expect(page.getByTestId('conn-sheet')).toHaveText('Not connected.');
+    await expect(page.getByTestId('conn-claude')).toHaveText('Not connected.');
+    await expect(page.getByTestId('update-state')).toContainText('You have version 1.10.0');
+
+    // Bigger text and stronger colours.
+    await page.getByTestId('set-textsize').selectOption('125');
+    await page.getByTestId('set-contrast').check();
+    await page.getByTestId('settings-save').click();
+    await expect(page.getByTestId('settings-modal')).toHaveCount(0);
+    await expect(page.locator('html')).toHaveClass(/hc/);
+    const zoom = () => a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+    await expect.poll(zoom).toBeCloseTo(1.25, 2);
+    // Still usable at that size: nothing is pushed off the side, and the main buttons can be reached.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await expect(page.getByTestId('btn-settings')).toBeInViewport();
+    await page.getByTestId('btn-start').scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('btn-start')).toBeInViewport();
+
+    // The problem report: version, set-up and errors, and nothing about the leads.
+    const file = join(profile, 'report.txt');
+    await a.saveTo(file);
+    await page.evaluate(() => setTimeout(() => { throw new Error('Boom for +359 88 412 7730'); }, 0));
+    await page.getByTestId('btn-help').click();
+    await page.getByTestId('help-report').click();
+    await expect(toastText(page)).toContainText('Report saved');
+    const text = readFileSync(file, 'utf8');
+    expect(text).toContain('Version: 1.10.0');
+    expect(text).toContain('Lists: 1, leads: 3, calls logged: 0');
+    expect(text).toContain('text size: 125%, high contrast: true');
+    expect(text).toContain('Boom for [number]');
+    expect(text).not.toContain('Elena');
+    expect(text).not.toContain('884127730');
+    expect(text).not.toContain('example.com');
+    await page.keyboard.press('Escape');
+
+    // Back to normal, and both survive a restart of the page.
+    await page.getByTestId('btn-settings').click();
+    await page.getByTestId('set-textsize').selectOption('100');
+    await page.getByTestId('set-contrast').uncheck();
+    await page.getByTestId('settings-save').click();
+    await expect(page.locator('html')).not.toHaveClass(/hc/);
+    await expect.poll(zoom).toBeCloseTo(1, 2);
+  } finally {
+    await a.close();
+  }
+  expect(errors.filter((e) => !e.includes('Boom'))).toEqual([]);
+});
+
+test('my results, warm leads, note tags and cleaning up old leads', async () => {
+  const profile = newProfile();
+  let a = await launch(profile);
+  await a.page.getByTestId('tour-skip').click();
+  await pasteList(a.page, TEAM);
+  await a.close();
+
+  // Give the list a past: Elena was spoken to 40 days ago, Ivan was never called since he was added 100 days ago, Maria was pitched yesterday.
+  const now = Date.now();
+  const yesterday = new Date(now - DAY);
+  yesterday.setHours(10, 0, 0, 0);
+  const db = new Database(join(profile, 'auto-next-dialer.db'));
+  const id = (name: string) => (db.prepare('SELECT id FROM leads WHERE name = ?').get(name) as { id: string }).id;
+  const listId = (db.prepare('SELECT list_id FROM leads LIMIT 1').get() as { list_id: string }).list_id;
+  const call = db.prepare("INSERT INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source) VALUES (?, ?, ?, ?, ?, ?, ?, '', 'uri')");
+  db.prepare("UPDATE leads SET created_at = ?, last_called_at = ?, status = 'No Answer', attempts = 2, pending_retry = 1 WHERE id = ?").run(now - 100 * DAY, now - 40 * DAY, id('Elena Petrova'));
+  db.prepare('UPDATE leads SET created_at = ? WHERE id = ?').run(now - 100 * DAY, id('Ivan Ivanov'));
+  call.run('r1', id('Elena Petrova'), listId, now - 40 * DAY, now - 40 * DAY + 120_000, 120, 'Callback');
+  call.run('r2', id('Elena Petrova'), listId, now - 40 * DAY + DAY, now - 40 * DAY + DAY + 20_000, 20, 'No Answer');
+  call.run('r3', id('Maria Koleva'), listId, yesterday.getTime(), yesterday.getTime() + 90_000, 90, 'No Answer');
+  call.run('r4', id('Maria Koleva'), listId, yesterday.getTime() + 600_000, yesterday.getTime() + 780_000, 180, 'Pitched');
+  db.prepare("UPDATE leads SET status = 'Pitched', attempts = 2, last_called_at = ? WHERE id = ?").run(yesterday.getTime() + 780_000, id('Maria Koleva'));
+  db.close();
+
+  a = await launch(profile);
+  const { page } = a;
+  const errors = errorsOf(a);
+  try {
+    // Warm: Elena spoke before and had a long call. Ivan works at the company... of nobody pitched, so he is not.
+    await expect(page.getByTestId('lead-warm')).toHaveCount(1);
+    await expect(rows(page).filter({ hasText: 'Elena Petrova' }).getByTestId('lead-warm')).toHaveAttribute('title', 'Warm lead: You spoke before. A call of 2 min');
+    expect(await rowNames(page)).toEqual(['Ivan Ivanov', 'Maria Koleva', 'Elena Petrova']);
+    await expect(page.getByTestId('next-up')).toHaveText('Ivan Ivanov');
+    await page.getByTestId('warm-first').check();
+    expect(await rowNames(page)).toEqual(['Elena Petrova', 'Ivan Ivanov', 'Maria Koleva']);
+    await expect(page.getByTestId('next-up')).toHaveText('Elena Petrova');
+    await expect(page.getByTestId('view-bar')).toContainText('warm leads first');
+    await page.getByTestId('view-reset').click();
+    await expect(page.getByTestId('warm-first')).not.toBeChecked();
+    await page.getByTestId('filter').selectOption('warm');
+    expect(await rowNames(page)).toEqual(['Elena Petrova']);
+    await page.getByTestId('filter').selectOption('all');
+
+    // Note tags: the quick-note phrase found in the notes narrows the list, and the dialer with it.
+    await expect(page.getByTestId('filter-tag').locator('option')).toHaveText(['All notes', 'Gatekeeper (1)']);
+    await page.getByTestId('filter-tag').selectOption('Gatekeeper');
+    expect(await rowNames(page)).toEqual(['Maria Koleva']);
+    await expect(page.getByTestId('view-bar')).toContainText('noted "Gatekeeper"');
+    // Maria is pitched, so nothing is left to call under this tag: "Show all leads" clears the tag too.
+    await page.getByTestId('clear-view').click();
+    await expect(page.getByTestId('filter-tag')).toHaveValue('');
+    await page.getByTestId('filter-tag').selectOption('Gatekeeper');
+    await page.getByTestId('view-reset').click();
+    await expect(rows(page)).toHaveCount(3);
+
+    // My results.
+    await page.getByTestId('btn-results').click();
+    await expect(page.getByTestId('res-calls')).toContainText('2');
+    await expect(page.getByTestId('res-conversations')).toContainText('1');
+    await expect(page.getByTestId('res-conversations')).toContainText('50% of calls');
+    await expect(page.getByTestId('res-pitches')).toContainText('50.0 per 100 calls');
+    await expect(page.getByTestId('res-time')).toContainText('4:30');
+    await expect(page.getByTestId('res-day')).toHaveCount(14);
+    await expect(page.getByTestId('res-countries')).toContainText('Bulgaria');
+    await page.getByTestId('res-days-7').click();
+    await expect(page.getByTestId('res-day')).toHaveCount(7);
+    await page.getByTestId('res-days-30').click();
+    await expect(page.getByTestId('res-day')).toHaveCount(30);
+    await expect(page.getByTestId('res-calls')).toContainText('2'); // Elena's calls are older than 30 days
+    await page.keyboard.press('Escape');
+
+    // Old leads: Elena (40 days) and Ivan (100 days). Maria is pitched and left alone.
+    const openStale = async () => {
+      await page.getByTestId('list-options').click();
+      await page.getByTestId('open-stale').click();
+    };
+    await openStale();
+    await expect(page.getByTestId('stale-row')).toHaveCount(2);
+    await expect(page.getByTestId('stale-count')).toHaveText('2 of 2 chosen');
+    await page.getByTestId('stale-row').filter({ hasText: 'Ivan Ivanov' }).getByRole('checkbox').uncheck();
+    await expect(page.getByTestId('stale-count')).toHaveText('1 of 2 chosen');
+    await page.getByTestId('stale-requeue').click();
+    await expect(toastText(page)).toContainText('1 lead is back in the queue');
+    const elena = rows(page).filter({ hasText: 'Elena Petrova' });
+    await expect(elena.getByTestId('lead-status')).toHaveText('Queued');
+    await expect(elena.getByTestId('lead-calls')).toHaveText('');
+    await expect(elena).toContainText('Back in the queue on');
+    // It can be taken back.
+    await page.getByTestId('bulk-undo-btn').click();
+    await expect(elena.getByTestId('lead-status')).toContainText('No Answer');
+    await expect(elena.getByTestId('lead-calls')).toHaveText('2');
+
+    // 60 days: only Ivan. He moves to the Archive list with nothing lost, and that can be undone too.
+    await openStale();
+    await page.getByTestId('stale-days-60').click();
+    await expect(page.getByTestId('stale-row')).toHaveCount(1);
+    await page.getByTestId('stale-archive').click();
+    await expect(toastText(page)).toContainText('1 lead moved to the "Archive" list');
+    expect(await rowNames(page)).toEqual(['Maria Koleva', 'Elena Petrova']);
+    await expect(page.getByTestId('list-select').locator('option')).toHaveText([/\(2\)/, 'Archive (1)']);
+    await page.getByTestId('bulk-undo-btn').click();
+    await expect(rows(page)).toHaveCount(3);
+    await openStale();
+    await page.getByTestId('stale-days-90').click();
+    await expect(page.getByTestId('stale-row')).toHaveCount(1);
+    await page.getByTestId('stale-days-30').click();
+    await expect(page.getByTestId('stale-row')).toHaveCount(2);
+    await page.keyboard.press('Escape');
+
+    // The dialer follows "Warm first": Elena is called before the fresh leads, and her card says why she is warm.
+    // The keys still work right after ticking the box.
+    await page.getByTestId('warm-first').check();
+    await key(page, 'p');
+    await expect.poll(async () => (await a.dialed()).at(-1)).toBe('tel:+359884127730');
+    await expect(page.getByTestId('warm-why')).toContainText('You spoke before. A call of 2 min.');
+    // Skipped: she does not come straight back, the fresh lead is called and then the session carries on past her.
+    await key(page, 's');
+    await expect.poll(async () => (await a.dialed()).at(-1)).toBe('tel:+359884127731');
+    // An Undo bar from a clean-up goes away once a call is logged: it would no longer fit the list.
+    await page.getByTestId('btn-stop').click();
+    await key(page, '1');
+    await openStale();
+    await page.getByTestId('stale-requeue').click();
+    await expect(page.getByTestId('bulk-undo')).toBeVisible();
+    await key(page, 'p');
+    await expect(toastText(page)).toContainText(/./);
+    await page.getByTestId('bulk-undo-btn').click();
+    await expect(toastText(page)).toContainText('Stop the session first, then press Undo.');
+    await key(page, '1');
+    await expect(page.getByTestId('bulk-undo')).toHaveCount(0);
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+/** A stand-in for the Claude API that answers a notes request and an email request differently, and records what it was sent. */
+async function fakeClaude() {
+  const seen: { system: string; user: string }[] = [];
+  const server = createServer((req, res) => {
+    let data = '';
+    req.on('data', (c) => (data += c));
+    req.on('end', () => {
+      const body = JSON.parse(data || '{}');
+      const system = String(body.system?.[0]?.text || '');
+      seen.push({ system, user: String(body.messages?.[0]?.content || '') });
+      const text = system.includes('follow-up email')
+        ? 'Subject: Prices for Shop Ltd\n\nHi Maria,\n\nThank you for the call. As agreed, I will send the prices by Friday.\n\nFilip'
+        : '- Wants prices | has budget\nNext: send prices by Friday';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'msg_test', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null,
+        content: [{ type: 'text', text }], usage: { input_tokens: 10, output_tokens: 10 },
+      }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const addr = server.address();
+  return { url: `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`, seen, close: () => new Promise<void>((r) => server.close(() => r())) };
+}
+
+test('dictate, tidy the notes with Claude, and an email drafted from the notes', async () => {
+  const claude = await fakeClaude();
+  const a = await launch(newProfile(), { AUTO_DIALER_CLAUDE_TEST_URL: claude.url });
+  const { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+    await expect(page.getByTestId('btn-dictate')).toBeDisabled(); // nobody on the call yet
+    await rows(page).filter({ hasText: 'Maria Koleva' }).getByTestId('row-call').click();
+    await expect(page.getByTestId('current-name')).toHaveText('Maria Koleva');
+
+    // Dictate puts the cursor in the notes box and opens Windows voice typing.
+    await page.getByTestId('btn-dictate').click();
+    await expect(page.getByTestId('notes')).toBeFocused();
+    await expect.poll(() => a.hotkeys()).toContain('dictate');
+
+    // Without a key both Claude buttons lead to the setup.
+    await page.getByTestId('notes').fill('wants prises has budjet send fri');
+    await page.getByTestId('btn-tidy').click();
+    await expect(page.getByTestId('claude-modal')).toBeVisible();
+    await page.getByTestId('claude-key').fill('sk-ant-test-key');
+    await page.getByTestId('claude-save').click();
+    await expect(page.getByTestId('claude-modal')).toHaveCount(0);
+
+    // Tidy: the rough note becomes a short record with a next step, and fits the notes box.
+    await page.getByTestId('btn-tidy').click();
+    await expect(page.getByTestId('notes')).toHaveValue('Wants prices / has budget\nNext: send prices by Friday');
+    expect(claude.seen[0].system).toContain('call notes');
+    expect(claude.seen[0].user).toContain('wants prises has budjet send fri');
+    expect(claude.seen[0].user).toContain('Name: Maria Koleva');
+    // The number and the address never leave the computer.
+    expect(JSON.stringify(claude.seen[0])).not.toContain('884127732');
+    expect(JSON.stringify(claude.seen[0])).not.toContain('maria@example.com');
+
+    // Email from notes: uses the saved notes and what is in the box, shows the draft, then opens the mail program.
+    await page.getByTestId('email-claude').click();
+    await expect(page.getByTestId('draft-modal')).toBeVisible();
+    await expect(page.getByTestId('draft-to')).toHaveText('maria@example.com');
+    await expect(page.getByTestId('draft-subject')).toHaveValue('Prices for Shop Ltd');
+    await expect(page.getByTestId('draft-body')).toHaveValue(/As agreed, I will send the prices by Friday\./);
+    expect(claude.seen[1].system).toContain('follow-up email');
+    expect(claude.seen[1].user).toContain('Gatekeeper | Wants prices / has budget');
+    expect(JSON.stringify(claude.seen[1])).not.toContain('maria@example.com');
+    await page.getByTestId('draft-subject').fill('Our prices');
+    await page.getByTestId('draft-open').click();
+    await expect(page.getByTestId('draft-modal')).toHaveCount(0);
+    const mail = (await a.dialed()).at(-1)!;
+    expect(mail.startsWith('mailto:maria@example.com?subject=Our%20prices&body=Hi%20Maria')).toBe(true);
+
+    // The tidied note is saved with the result as usual.
+    await key(page, 'Escape');
+    await page.getByTestId('notes').blur();
+    await key(page, '1');
+    await expect(rows(page).filter({ hasText: 'Maria Koleva' })).toContainText('Next: send prices by Friday');
+  } finally {
+    await a.close();
+    await claude.close();
+  }
+  expect(errors).toEqual([]);
+});
