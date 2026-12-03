@@ -86,10 +86,14 @@ test('Meeting Booked: its own result with a meeting time, in the agenda and the 
   expect((await a.dialed()).filter((u) => u.startsWith('tel:'))).toEqual(['tel:+359884127730', 'tel:+359884127731', 'tel:+359884127732']);
 
   // Agenda: the callback today, the follow-up tomorrow, the meeting later.
-  await expect(page.getByTestId('agenda-badge')).toHaveText('1');
+  // Late in the evening "in 30 minutes" is already tomorrow, so the callback is listed there and nothing is due today.
+  const ivanAt = await page.evaluate(async () => (await window.api.agenda()).find((i) => i.name === 'Ivan Ivanov')!.callbackAt);
+  const ivanDay = new Date(ivanAt).toDateString() === new Date().toDateString() ? 'agenda-today' : 'agenda-tomorrow';
+  if (ivanDay === 'agenda-today') await expect(page.getByTestId('agenda-badge')).toHaveText('1');
+  else await expect(page.getByTestId('agenda-badge')).toHaveCount(0);
   await key(page, 'a');
-  await expect(page.getByTestId('agenda-today')).toContainText('Ivan Ivanov');
-  await expect(page.getByTestId('agenda-today')).toContainText('Callback');
+  await expect(page.getByTestId(ivanDay)).toContainText('Ivan Ivanov');
+  await expect(page.getByTestId(ivanDay)).toContainText('Callback');
   await expect(page.getByTestId('agenda-tomorrow')).toContainText('Maria Koleva');
   await expect(page.getByTestId('agenda-tomorrow')).toContainText('Follow-up');
   await expect(page.getByTestId('agenda-later')).toContainText('Elena Petrova');

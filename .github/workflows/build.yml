@@ -44,6 +44,16 @@ jobs:
       - name: Build installer
         if: "!startsWith(github.ref, 'refs/tags/v')"
         run: npx electron-builder --win nsis --publish never
+      # The release is made first. Otherwise the installer and its helper file, which upload at the same time, both
+      # try to create it and one of them fails. It is named after the version in package.json, as the updater expects.
+      - name: Make sure the release exists
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --title "${V#v}" --notes "" --target "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build installer and publish release
         if: startsWith(github.ref, 'refs/tags/v')
         run: npx electron-builder --win nsis --publish always
