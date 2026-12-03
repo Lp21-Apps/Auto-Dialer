@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AgendaItem, SearchHit } from '../shared/daily';
 import type { DncEntry, Elsewhere } from '../shared/extras';
-import { ARCHIVE_LIST_NAME, type ResultRow } from '../shared/insights';
+import { ARCHIVE_LIST_NAME, isArchiveName, type ResultRow } from '../shared/insights';
 import { STATUSES } from '../shared/statuses';
 import { recleanLead } from '../shared/phone';
 import {
@@ -417,8 +417,11 @@ export class Store {
   archiveLeads(ids: string[], fromListId: string, now = Date.now()): { listId: string; moved: number } {
     let moved = 0;
     let listId = '';
+    // The archive is not archived into itself (or into a second list of the same name).
+    const from = this.db.prepare('SELECT name FROM lists WHERE id = ?').get(fromListId) as { name: string } | undefined;
+    if (!from || isArchiveName(from.name)) return { listId: fromListId, moved: 0 };
     this.db.transaction(() => {
-      const found = this.db.prepare('SELECT id FROM lists WHERE name = ? AND id <> ? ORDER BY created_at LIMIT 1').get(ARCHIVE_LIST_NAME, fromListId) as { id: string } | undefined;
+      const found = this.db.prepare('SELECT id FROM lists WHERE lower(trim(name)) = ? ORDER BY created_at LIMIT 1').get(ARCHIVE_LIST_NAME.toLowerCase()) as { id: string } | undefined;
       listId = found?.id || uid();
       if (!found) this.db.prepare('INSERT INTO lists (id, name, created_at, archived) VALUES (?, ?, ?, 0)').run(listId, ARCHIVE_LIST_NAME, now);
       let pos = ((this.db.prepare('SELECT MAX(position) AS m FROM leads WHERE list_id = ?').get(listId) as { m: number | null }).m || 0) + 1;
@@ -433,6 +436,23 @@ export class Store {
       }
     })();
     return { listId, moved };
+  }
+
+  /** Take an archive move back: the leads return to their list, at the places they had, with their call history. */
+  unarchiveLeads(items: { id: string; position: number }[], toListId: string): number {
+    let moved = 0;
+    this.db.transaction(() => {
+      if (!this.db.prepare('SELECT 1 FROM lists WHERE id = ?').get(toListId)) return;
+      const move = this.db.prepare('UPDATE leads SET list_id = ?, position = ? WHERE id = ? AND list_id <> ?');
+      const moveRecords = this.db.prepare('UPDATE call_records SET list_id = ? WHERE lead_id = ?');
+      for (const it of items) {
+        if (move.run(toListId, Number(it.position) || 0, String(it.id), toListId).changes) {
+          moveRecords.run(toListId, String(it.id));
+          moved++;
+        }
+      }
+    })();
+    return moved;
   }
 
   /** How much is stored, for a problem report. No lead details. */
@@ -453,7 +473,7 @@ export class Store {
       .prepare(
         `SELECT l.id, l.list_id, s.name AS list_name, l.name, l.company, l.number, l.status, l.callback_at, l.timezone
          FROM leads l JOIN lists s ON s.id = l.list_id
-         WHERE l.callback_at IS NOT NULL AND l.status IN (${keys.map(() => '?').join(',')}) ORDER BY l.callback_at LIMIT 2000`,
+         WHERE l.callback_at IS NOT NULL AND lower(trim(s.name)) <> 'archive' AND l.status IN (${keys.map(() => '?').join(',')}) ORDER BY l.callback_at LIMIT 2000`,
       )
       .all(...keys) as { id: string; list_id: string; list_name: string; name: string; company: string; number: string; status: string; callback_at: number; timezone: string }[];
     return rows.map((r) => ({ id: r.id, listId: r.list_id, listName: r.list_name, name: r.name, company: r.company, number: r.number, status: r.status, callbackAt: r.callback_at, timezone: r.timezone || '' }));

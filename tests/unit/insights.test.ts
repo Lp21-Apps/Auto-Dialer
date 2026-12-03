@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Store } from '../../src/main/db';
+import { recleanLead } from '../../src/shared/phone';
 import { cleanTidied, emailSystem, emailUser, parseEmailDraft, tidyUser } from '../../src/shared/assist';
 import { makeLead } from '../../src/shared/importer';
 import {
@@ -105,6 +106,15 @@ describe('warm leads', () => {
     expect(warm.has(onCall.id)).toBe(true); // judged by what it was before the call
   });
 
+  it('does not read "no budget" or "not interested in a demo" as interest', () => {
+    const no = lead({ notes: 'No budget, no demo needed' });
+    const yes = lead({ notes: 'No answer twice. Has budget now' });
+    const long = [rec(no.id, 'No Answer', { durationSec: 70 }), rec(yes.id, 'No Answer', { durationSec: 70 })];
+    const warm = warmLeads([no, yes], long);
+    expect(warm.has(no.id)).toBe(false);
+    expect(warm.get(yes.id)?.reasons).toEqual(['A call of 1 min', 'Notes mention "budget"']);
+  });
+
   it('puts warm leads first, warmest on top, and keeps the rest in order', () => {
     const a = lead(), b = lead({ status: 'Callback' }), c = lead(), d = lead({ status: 'Callback', notes: 'wants a demo' });
     const all = [a, b, c, d];
@@ -148,6 +158,9 @@ describe('old leads', () => {
     expect(staleLeads(all, 30, NOW).map((l) => l.id)).toEqual([old.id, never.id, missed.id, held.id]);
     expect(staleLeads(all, 60, NOW).map((l) => l.id)).toEqual([never.id, missed.id]);
     expect(lastTouch(prior)).toBe(NOW - 10 * DAY);
+    // Snoozed until a day ahead: the rep already decided when it comes back.
+    const snoozed = lead({ lastCalledAt: NOW - 40 * DAY, holdUntil: NOW + 20 * DAY });
+    expect(staleLeads([snoozed], 30, NOW)).toEqual([]);
   });
 
   it('puts a lead back in the queue with a fresh count and keeps the notes', () => {
@@ -156,6 +169,10 @@ describe('old leads', () => {
     expect(q).toMatchObject({ status: 'Queued', attempts: 0, holdUntil: null, pendingRetry: false, callbackAt: null, dialWork: false });
     expect(q.notes).toBe('Gatekeeper | Back in the queue on 2026-12-02 after 5 calls');
     expect(requeued(lead(), NOW).notes).toBe('');
+    // A lead that was switched to its work number goes back to the mobile, number included.
+    const viaWork = recleanLead({ ...lead({ mobileRaw: '+38970111222', workRaw: '+38923111222' }), dialWork: true }, '');
+    expect(viaWork.number).toBe('+38923111222');
+    expect(recleanLead(requeued(viaWork, NOW), '').number).toBe('+38970111222');
   });
 
   it('moves leads and their history to the Archive list', () => {
@@ -178,6 +195,18 @@ describe('old leads', () => {
     expect(store.getLists().filter((l) => l.name === ARCHIVE_LIST_NAME)).toHaveLength(1);
     expect(store.loadList(archive.id).leads.map((l) => l.id)).toEqual([a.id, c.id, b.id]);
     expect(store.counts()).toEqual({ lists: 2, leads: 3, calls: 1 });
+    // Nothing is archived out of the archive, and no second "Archive" appears. A list the rep named "archive" is reused.
+    expect(store.archiveLeads([a.id], archive.id, NOW)).toEqual({ listId: archive.id, moved: 0 });
+    expect(store.getLists()).toHaveLength(2);
+    // An overdue callback in the archive no longer shows in the agenda.
+    store.saveLeads([{ ...store.loadList(archive.id).leads[0], status: 'Callback', callbackAt: NOW - DAY }]);
+    expect(store.agenda()).toEqual([]);
+    // Undo: exactly these leads go back to their places, with their calls.
+    expect(store.unarchiveLeads([{ id: a.id, position: 1 }, { id: 'nope', position: 9 }], listId)).toBe(1);
+    expect(store.loadList(listId).leads.map((l) => l.id)).toEqual([a.id]);
+    expect(store.loadList(listId).records).toHaveLength(1);
+    expect(store.agenda().map((x) => x.id)).toEqual([a.id]);
+    expect(store.unarchiveLeads([{ id: b.id, position: 2 }], 'no-such-list')).toBe(0);
     expect(store.resultRows(0)).toEqual([{ startedAt: NOW - DAY, durationSec: 30, status: 'No Answer', country: '' }]);
     store.close();
   });
@@ -208,6 +237,10 @@ describe('problem report', () => {
   it('takes numbers, emails and keys out of error lines', () => {
     expect(scrub('Could not dial +389 70 123 456 for ana@example.com with sk-ant-api03-AbC_12')).toBe('Could not dial [number] for [email] with [key]');
     expect(scrub('Error at line 12')).toBe('Error at line 12');
+    expect(scrub('call 555 0199 or 5550199')).toBe('call [number] or [number]');
+    // Dates and times stay readable, and the Windows user name goes.
+    expect(scrub('2026-12-03 10:15 failed at 10:15:30')).toBe('2026-12-03 10:15 failed at 10:15:30');
+    expect(scrub('at C:\\Users\\Filip N\\AppData\\x.js and /home/filip/app.js')).toBe('at C:\\Users\\[user]\\AppData\\x.js and /home/[user]/app.js');
   });
 
   it('describes the set-up without any lead details', () => {
@@ -229,7 +262,7 @@ describe('problem report', () => {
 describe('notes and email with Claude', () => {
   const who = { name: 'Ana Kova', company: 'Acme', title: 'COO', industry: 'Logistics', country: 'Germany', notes: 'asked for prices | call friday' };
 
-  it('sends the notes and the lead, never a number or an address', () => {
+  it('sends the lead details and the notes as written, and has no place for the number or email fields', () => {
     const u = tidyUser({ lead: who, notes: '  wants prises   call fri  ' });
     expect(u).toContain('Name: Ana Kova');
     expect(u).toContain('<notes>\nwants prises   call fri\n</notes>');

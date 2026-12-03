@@ -766,7 +766,7 @@ function SettingsModal() {
         </label>
         <label>Tour</label>
         <div className="row">
-          <button data-testid="set-tour" onClick={startTour}>Take the 1-minute tour</button>
+          <button data-testid="set-tour" onClick={() => void save().then(startTour)}>Take the 1-minute tour</button>
           <span className="small muted">Shows where everything is, step by step.</span>
         </div>
 

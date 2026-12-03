@@ -124,9 +124,11 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
   store answers it for warm leads not yet called today, so a session cannot circle around the same few people.
   `ListView` gained `tag` (narrows, like country) and `warmFirst` (orders).
 - **Archive.** `Store.archiveLeads` moves leads and their call records into the list named "Archive" in one transaction.
-  Undo works through the usual list snapshot because `saveLeads` and `addRecord` upsert `list_id`.
-- **Claude.** `src/main/claude.ts` has one `ask()` used by `tailorPitch`, `tidyNotes` and `draftEmail`. Phone numbers and
-  email addresses are never part of a request.
+  `unarchiveLeads` moves exactly those leads back to their places. Re-queue and archive undo only the leads they touched,
+  and every bulk Undo is dropped at the next logged call or list switch and refused while a session runs. The agenda
+  skips the Archive list.
+- **Claude.** `src/main/claude.ts` has one `ask()` used by `tailorPitch`, `tidyNotes` and `draftEmail`. The number and
+  email fields are never part of a request; the notes are sent as written.
 - **Dictation** presses Win+H through PowerShell and `keybd_event` (SendKeys cannot press the Windows key). Faked under
   `AUTO_DIALER_FAKE_HOTKEYS`. Not exercised on real Windows by the tests.
 - **Problem report.** The main process keeps the last 60 errors (its own `console.error` plus window errors sent over

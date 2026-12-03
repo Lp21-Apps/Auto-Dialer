@@ -67,6 +67,8 @@ const api: Api = {
   dictate: call('dictate'),
   resultRows: call('resultRows'),
   archiveLeads: call('archiveLeads'),
+  unarchiveLeads: call('unarchiveLeads'),
+  getLists: call('getLists'),
   logError: (message) => ipcRenderer.send('logError', String(message).slice(0, 2000)),
   saveReport: call('saveReport'),
   checkForUpdates: call('checkForUpdates'),

@@ -189,7 +189,13 @@ export function warmLeads(leads: Lead[], records: CallRecord[]): Map<string, War
       score += 1;
       reasons.push(`A call of ${Math.round(longest / 60)} min`);
     }
-    const word = WARM_WORDS.find((w) => notes.includes(w));
+    // "no budget" or "not interested" is the opposite of a hint.
+    const word = WARM_WORDS.find((w) => {
+      for (let i = notes.indexOf(w); i >= 0; i = notes.indexOf(w, i + 1)) {
+        if (!/\b(no|not|never|without)\s+(a |an |the |any )?$/.test(notes.slice(Math.max(0, i - 14), i))) return true;
+      }
+      return false;
+    });
     if (word) {
       score += 1;
       reasons.push(`Notes mention "${word}"`);
@@ -228,11 +234,16 @@ export function staleLeads(leads: Lead[], days: number, now = Date.now()): Lead[
   return leads.filter((l) => {
     if (l.status === 'Calling' || isRemoved(l) || isPitch(l.status) || l.status === 'Wrong Number') return false;
     if (l.callbackAt != null && l.callbackAt > now) return false;
+    // Snoozed until a day ahead: the rep already decided when this lead comes back.
+    if (l.holdUntil != null && l.holdUntil > now) return false;
     return lastTouch(l) < before;
   });
 }
 
-/** A fresh start for a stale lead: back in the queue with a clean call count. Notes and history stay. */
+/**
+ * A fresh start for a stale lead: back in the queue with a clean call count. Notes and history stay.
+ * The caller cleans the number again, because the lead goes back to its mobile.
+ */
 export function requeued(l: Lead, now = Date.now()): Lead {
   const stamp = new Date(now).toISOString().slice(0, 10);
   const note = l.attempts ? `Back in the queue on ${stamp} after ${l.attempts} call${l.attempts === 1 ? '' : 's'}` : '';
@@ -250,6 +261,7 @@ export function requeued(l: Lead, now = Date.now()): Lead {
 }
 
 export const ARCHIVE_LIST_NAME = 'Archive';
+export const isArchiveName = (name: string): boolean => name.trim().toLowerCase() === ARCHIVE_LIST_NAME.toLowerCase();
 
 /* ---------- Note tags ---------------------------------------------------------------------- */
 
@@ -278,12 +290,17 @@ export interface LoggedError {
   message: string;
 }
 
-/** Take anything that looks like a phone number, an email address or a secret key out of a line before it is written to a report. */
+/**
+ * Take anything that looks like a phone number, an email address, a secret key or the name of the Windows user
+ * out of a line before it is written to a report. Dates and times stay readable.
+ */
 export function scrub(text: string): string {
   return String(text ?? '')
     .replace(/sk-ant-[A-Za-z0-9_-]+/g, '[key]')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
-    .replace(/\+?\d[\d\s().-]{6,}\d/g, '[number]')
+    .replace(/([A-Za-z]:[\\/]Users[\\/])[^\\/:"'\n]+/g, '$1[user]')
+    .replace(/(\/(?:home|Users)\/)[^/\s:"']+/g, '$1[user]')
+    .replace(/\+?\d[\d\s().-]{5,}\d/g, (m) => (/^\d{4}-\d{2}-\d{2}/.test(m) || /^\d{1,2}[.:]\d{2}[.:]\d{2}/.test(m) ? m : '[number]'))
     .slice(0, 2000);
 }
 

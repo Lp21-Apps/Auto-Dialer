@@ -75,7 +75,7 @@ function CurrentCard() {
               {outside === 1 ? 'is' : 'are'} still to call.
             </div>
             <div style={{ marginTop: 12 }}>
-              <button data-testid="clear-view" onClick={() => setView({ country: '', industry: '' })}>Show all leads</button>
+              <button data-testid="clear-view" onClick={() => setView({ country: '', industry: '', tag: '' })}>Show all leads</button>
             </div>
           </div>
         </div>

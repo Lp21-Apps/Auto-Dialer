@@ -96,7 +96,7 @@ describe('the dialer follows the view', () => {
     e.tag('No Answer');
     expect(e.current).toBeNull();
     expect(e.state.running).toBe(false);
-    expect(toasts.at(-1)).toBe('This selection is done. 3 leads outside it are still to call: clear the country or industry filter to carry on.');
+    expect(toasts.at(-1)).toBe('This selection is done. 3 leads outside it are still to call: press "Back to the full list" above the list to carry on.');
     expect(e.waitingOutsideSelection()).toBe(3);
     e.start();
     expect(toasts.at(-1)).toContain('Nothing left to call in this selection. 3 leads outside it are still to call');

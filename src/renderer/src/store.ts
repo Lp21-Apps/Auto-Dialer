@@ -6,7 +6,7 @@ import {
 } from '../../shared/exporter';
 import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type LeadFields } from '../../shared/importer';
 import { parseHotkey } from '../../shared/hotkey';
-import { buildDialUri, cleanDial, cleanNumber, isValidDialUri } from '../../shared/phone';
+import { buildDialUri, cleanDial, cleanNumber, isValidDialUri, recleanLead } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
 import { addPickup, fillTemplate, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
@@ -17,7 +17,7 @@ import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead,
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
 import { applyUpdates, planPush } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
-import { requeued, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
+import { isArchiveName, requeued, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
 import type { EmailDraft } from '../../shared/assist';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
 import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
@@ -223,13 +223,13 @@ export const engine = new SessionEngine({
     // Warm leads first and smart order only when the rep has not chosen a sort of their own.
     if (view.sort) return pool;
     const ordered = settings.smartOrder ? smartOrder(pool, pickup) : pool;
-    return view.warmFirst ? warmFirst(ordered, warmLeads(engine.leads, engine.records)) : ordered;
+    return view.warmFirst ? warmFirst(ordered, warmToCall()) : ordered;
   },
   // With "Warm first" a warm lead is called before fresh ones, also when it waits for a retry. Once a day: a warm lead
   // that does not answer goes back in line like any other, so the session never circles around the same few people.
   priority: (lead) => {
     const { view } = get();
-    return view.warmFirst && !view.sort && (lead.lastCalledAt || 0) < dayStart() && warmNow().has(lead.id);
+    return view.warmFirst && !view.sort && (lead.lastCalledAt || 0) < dayStart() && !skipped.has(lead.id) && warmNow().has(lead.id);
   },
   isBlocked: (lead) => dncSet.has(lead.number),
   block: (lead, reason) => void dncAdd([{ number: lead.number, name: lead.name, reason, addedAt: Date.now() }], true),
@@ -254,7 +254,8 @@ export const engine = new SessionEngine({
     const pickup = { ...get().pickup };
     addPickup(pickup, lead?.country || '', r.startedAt, r.status);
     // Today's numbers move at once; the database is read again right after.
-    set((s) => ({ pickup, today: r.endedAt >= dayStart() ? [...s.today.filter((x) => x.id !== r.id), r] : s.today }));
+    // A call was logged: an older "Undo" for a bulk change would no longer fit what is in the list.
+    set((s) => ({ pickup, bulkUndo: null, today: r.endedAt >= dayStart() ? [...s.today.filter((x) => x.id !== r.id), r] : s.today }));
     refreshDay();
   },
   deleteRecords: (ids) => {
@@ -324,6 +325,8 @@ export async function init(): Promise<void> {
     const boot = await window.api.boot();
     set({ boot, lists: boot.lists, activeListId: boot.activeListId, settings: normalizeSettings(boot.settings) });
     applyLook();
+    // Someone who already has leads does not need the newcomer's tour offered. It stays in Help.
+    if (!get().settings.tourDone && boot.lists.some((l) => l.leadCount > 0)) void saveSettings({ ...get().settings, tourDone: true }, true);
     // Problems in the window are kept for a problem report.
     window.addEventListener('error', (e) => window.api.logError(`${e.message} (${String(e.filename || '').split('/').pop()}:${e.lineno})`));
     window.addEventListener('unhandledrejection', (e) => window.api.logError('Unhandled: ' + (e.reason instanceof Error ? e.reason.stack || e.reason.message : String(e.reason))));
@@ -379,7 +382,13 @@ export function setView(patch: Partial<ListView>): void {
 
 export const startOrPause = () => engine.start();
 export const stop = () => engine.stop();
-export const skip = () => engine.skip();
+/** Leads skipped in this sitting. "Warm first" does not bring them straight back. */
+const skipped = new Set<string>();
+export const skip = () => {
+  const id = engine.current?.id;
+  if (id) skipped.add(id);
+  engine.skip();
+};
 export const redial = () => engine.redial();
 export const undo = () => engine.undo();
 export const endCall = () => {
@@ -454,6 +463,7 @@ export async function goToLead(listId: string, id: string, call = false): Promis
   if (listId !== get().activeListId) {
     if (!get().lists.some((l) => l.id === listId)) return toast('That list is no longer there.');
     if (!(await confirmLeaveCall('Switch list'))) return;
+    set({ bulkUndo: null });
     await showList(listId);
   }
   const l = engine.leads.find((x) => x.id === id);
@@ -461,7 +471,7 @@ export async function goToLead(listId: string, id: string, call = false): Promis
   closeModal();
   // Make sure the row is showing: clear the search and selection, and pick the filter that holds it.
   const filter = l.status === 'Calling' ? 'all' : l.holdUntil != null ? 'hold' : statusDef(l.status)?.removes ? l.status : 'all';
-  set((s) => ({ search: '', filter, view: DEFAULT_VIEW, focus: { id, n: (s.focus?.n || 0) + 1 }, v: s.v + 1 }));
+  set((s) => ({ search: '', filter, view: { ...DEFAULT_VIEW, warmFirst: s.view.warmFirst }, focus: { id, n: (s.focus?.n || 0) + 1 }, v: s.v + 1 }));
   if (call) await callLead(id);
 }
 
@@ -644,6 +654,12 @@ export function warmNow(): Map<string, Warmth> {
   }
   return warmMemo.map;
 }
+/** The warm leads the session puts in front: not the ones skipped in this sitting. */
+function warmToCall(): Map<string, Warmth> {
+  const warm = warmNow();
+  if (!skipped.size) return warm;
+  return new Map([...warm].filter(([id]) => !skipped.has(id)));
+}
 
 /* ---------- Old leads: back in the queue, or to the archive ------------------------------------ */
 
@@ -654,8 +670,22 @@ export async function requeueStale(ids: string[]): Promise<void> {
   const pick = new Set(ids);
   const leads = engine.leads.filter((l) => pick.has(l.id) && l.status !== 'Calling');
   if (!list || !leads.length) return;
-  rememberList(`${leads.length} old lead${leads.length === 1 ? ' was' : 's were'} put back in the queue.`);
-  engine.replaceLeads(leads.map((l) => requeued(l)));
+  if (engine.state.running || engine.callInProgress) return toast('Stop the session first, then put the old leads back.', 5000);
+  const listId = list.id;
+  set({
+    bulkUndo: {
+      text: `${leads.length} old lead${leads.length === 1 ? ' was' : 's were'} put back in the queue.`,
+      // Only these leads go back to how they were: nothing else in the list is touched.
+      restore: async () => {
+        if (get().activeListId !== listId) await showList(listId);
+        engine.replaceLeads(leads);
+        set({ bulkUndo: null });
+        toast('Brought back.');
+      },
+    },
+  });
+  // Back on the mobile: the number is worked out again.
+  engine.replaceLeads(leads.map((l) => recleanLead(requeued(l), get().settings.defaultCountry)));
   closeModal();
   toast(`${leads.length} lead${leads.length === 1 ? ' is' : 's are'} back in the queue with a fresh call count.`, 5000);
 }
@@ -664,15 +694,33 @@ export async function archiveStale(ids: string[]): Promise<void> {
   const list = activeList();
   if (!list || !ids.length) return;
   if (engine.state.running || engine.callInProgress) return toast('Stop the session first, then move the old leads.', 5000);
-  rememberList(`${ids.length} old lead${ids.length === 1 ? ' was' : 's were'} moved to the Archive list.`);
+  if (isArchiveName(list.name)) return toast('These leads are already in the Archive list.', 5000);
+  const pick = new Set(ids);
+  const places = engine.leads.filter((l) => pick.has(l.id)).map((l) => ({ id: l.id, position: l.position }));
+  const listId = list.id;
   try {
-    const res = await window.api.archiveLeads(ids, list.id);
+    const res = await window.api.archiveLeads(ids, listId);
     closeModal();
-    const lists = await window.api.boot().then((b) => b.lists);
-    set({ lists });
-    const { search, filter, view } = get();
-    await showList(list.id);
-    set({ search, filter, view });
+    const reload = async () => {
+      set({ lists: await window.api.getLists() });
+      const { search, filter, view } = get();
+      await showList(listId);
+      set({ search, filter, view });
+    };
+    await reload();
+    set({
+      bulkUndo: {
+        text: `${res.moved} old lead${res.moved === 1 ? ' was' : 's were'} moved to the Archive list.`,
+        // Only the moved leads come back, to the places they had, with their history.
+        restore: async () => {
+          if (!get().lists.some((l) => l.id === listId)) throw new Error('the list they came from is gone');
+          await window.api.unarchiveLeads(places, listId);
+          set({ bulkUndo: null });
+          await reload();
+          toast('Brought back.');
+        },
+      },
+    });
     toast(
       res.moved < ids.length
         ? `${res.moved} moved. The Archive list is full, so ${ids.length - res.moved} stayed here.`
@@ -688,11 +736,16 @@ export async function archiveStale(ids: string[]): Promise<void> {
 /* ---------- Dictation, tidy notes and email drafts ------------------------------------------- */
 
 /** Open Windows voice typing in the notes box. */
+let dictateBusy = false;
 export async function dictate(): Promise<void> {
+  if (dictateBusy) return;
+  dictateBusy = true;
   try {
     await window.api.dictate();
   } catch (e) {
     toast(errText(e), 7000);
+  } finally {
+    dictateBusy = false;
   }
 }
 
@@ -756,8 +809,9 @@ export async function sendDraft(leadId: string, subject: string, body: string): 
   if (!lead?.email) return;
   const cut = body.length > MAILTO_BODY_LIMIT;
   try {
-    if (cut) await navigator.clipboard.writeText(body).catch(() => {});
+    const copied = cut ? await navigator.clipboard.writeText(body).then(() => true, () => false) : false;
     await window.api.openEmail(lead.email, subject, body.slice(0, MAILTO_BODY_LIMIT));
+    if (cut && !copied) return toast('Email opened, but it was too long for a link and the end is missing. Press "Copy text" here and paste it into the email.', 10000);
     closeModal();
     toast(cut ? 'Email opened. It was too long for a link, so the full text was copied: paste it over the text in the email.' : `Email to ${leadName(leadId)} opened.`, cut ? 9000 : undefined);
   } catch (e) {
@@ -820,6 +874,7 @@ function rememberList(text: string, alsoList = false): void {
 export async function undoBulk(): Promise<void> {
   const u = get().bulkUndo;
   if (!u) return;
+  if (engine.state.running || engine.callInProgress) return toast('Stop the session first, then press Undo.', 5000);
   try {
     await u.restore();
   } catch (e) {
@@ -1118,6 +1173,7 @@ async function confirmLeaveCall(action: string): Promise<boolean> {
 }
 
 async function showList(id: string): Promise<void> {
+  skipped.clear();
   engine.unload();
   const data = await window.api.loadList(id);
   set({ activeListId: id, search: '', filter: 'all', view: DEFAULT_VIEW });
@@ -1133,6 +1189,7 @@ export async function switchList(id: string): Promise<void> {
     set((s) => ({ v: s.v + 1 })); // put the selector back
     return;
   }
+  set({ bulkUndo: null });
   await showList(id);
 }
 

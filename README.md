@@ -186,13 +186,14 @@ notes. Phone numbers and email addresses are not sent.
 - **Warm leads.** A lead gets a **Warm** mark when you spoke to them before, they asked for a callback, a call with
   them was long, their notes sound promising (interested, send info, demo, pricing...) or a colleague at the same
   company was pitched. Hover the mark, or look at the call card, to see why. Tick **Warm first** above the list to
-  call them before the others (once a day each: a warm lead who does not answer goes back in line). The status
+  call them before the others (once a day each: a warm lead who does not answer, or whom you skip, goes back in line). The status
   filter also has **Warm leads**. A callback without an agreed time is still never dialed by itself.
 - **Note tags.** Your quick-note phrases work as tags: pick one above the list ("Gatekeeper", "Asked for email") to
   see, and call, only the leads noted with it.
 - **Clean up old leads** (List options). Shows the leads nobody touched for 30, 60 or 90 days. Put them **back in the
   queue** with a fresh call count (notes and history stay), or **move them to the Archive list** with their history.
-  Pitched leads, meetings, removed leads and anything scheduled ahead are left alone. Both actions have Undo.
+  Pitched leads, meetings, removed leads, snoozed leads and anything scheduled ahead are left alone. Stop the session
+  first. Both actions have Undo, until your next call or a switch to another list.
 
 ## Notes and emails with less typing
 
@@ -206,7 +207,8 @@ notes. Phone numbers and email addresses are not sent.
   your mail program. You always press Send yourself.
 
 Tidy and Email from notes need the Claude API key (Pitch > Claude setup, or Settings > Connections). The lead's name,
-job, company, industry, country and notes are sent. Phone numbers and email addresses are not.
+job, company, industry, country and notes are sent. The Mobile, Work number and Email fields are never sent. Your
+notes go as you wrote them, so a number or an address typed into a note is sent with it.
 
 ## Google Sheets
 

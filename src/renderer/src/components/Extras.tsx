@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { fmtDur } from '../../../shared/format';
 import { MAILTO_BODY_LIMIT } from '../../../shared/extras';
-import { lastTouch, results, resultsSince, STALE_DAYS, trend, type ResultRow } from '../../../shared/insights';
+import { isArchiveName, lastTouch, results, resultsSince, STALE_DAYS, trend, type ResultRow } from '../../../shared/insights';
 import { statusLabel, statusToken } from '../../../shared/statuses';
 import { archiveStale, closeModal, endTour, engine, requeueStale, sendDraft, staleNow, startTour, toast, tourStep, useApp } from '../store';
 import { Modal } from './Modals';
@@ -181,6 +181,7 @@ const SHOW_MAX = 200;
 
 export function StaleModal() {
   useApp((s) => s.v);
+  const inArchive = useApp((s) => isArchiveName(s.lists.find((l) => l.id === s.activeListId)?.name || ''));
   const [days, setDays] = useState<number>(30);
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const found = staleNow(days);
@@ -204,7 +205,7 @@ export function StaleModal() {
         <>
           <span className="muted small left" data-testid="stale-count">{picked.length} of {found.length} chosen</span>
           <button onClick={closeModal}>Close</button>
-          <button data-testid="stale-archive" disabled={!ids.length} title='Move them, with their history, to a list called "Archive"' onClick={() => void archiveStale(ids)}>Move to Archive</button>
+          {!inArchive && <button data-testid="stale-archive" disabled={!ids.length} title='Move them, with their history, to a list called "Archive"' onClick={() => void archiveStale(ids)}>Move to Archive</button>}
           <button className="primary" data-testid="stale-requeue" disabled={!ids.length} title="Back to Queued with a fresh call count. Notes and history stay." onClick={() => void requeueStale(ids)}>Put back in the queue</button>
         </>
       }
@@ -216,8 +217,9 @@ export function StaleModal() {
         ))}
       </div>
       <p className="small muted">
-        Leads in this list that are still to be worked but had no call for that long. Pitched leads, meetings, removed leads and anything scheduled ahead are left alone.
-        Untick the ones you want to keep as they are. Both actions can be undone with the Undo bar that appears afterwards.
+        Leads in this list that are still to be worked but had no call for that long. Pitched leads, meetings, removed leads, snoozed leads and anything scheduled ahead are left alone.
+        Stop the session before you use this.
+        Untick the ones you want to keep as they are. Both actions can be undone with the Undo bar, until you make your next call or switch lists.
       </p>
       {found.length === 0 ? (
         <p className="muted" data-testid="stale-empty">Nothing here: no lead in this list has been waiting for {days} days or more.</p>

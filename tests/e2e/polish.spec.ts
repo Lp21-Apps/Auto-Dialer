@@ -206,6 +206,10 @@ test('my results, warm leads, note tags and cleaning up old leads', async () => 
     await page.getByTestId('filter-tag').selectOption('Gatekeeper');
     expect(await rowNames(page)).toEqual(['Maria Koleva']);
     await expect(page.getByTestId('view-bar')).toContainText('noted "Gatekeeper"');
+    // Maria is pitched, so nothing is left to call under this tag: "Show all leads" clears the tag too.
+    await page.getByTestId('clear-view').click();
+    await expect(page.getByTestId('filter-tag')).toHaveValue('');
+    await page.getByTestId('filter-tag').selectOption('Gatekeeper');
     await page.getByTestId('view-reset').click();
     await expect(rows(page)).toHaveCount(3);
 
@@ -269,9 +273,21 @@ test('my results, warm leads, note tags and cleaning up old leads', async () => 
     await key(page, 'p');
     await expect.poll(async () => (await a.dialed()).at(-1)).toBe('tel:+359884127730');
     await expect(page.getByTestId('warm-why')).toContainText('You spoke before. A call of 2 min.');
-    // She did not answer: she is not called again today, the fresh lead is next.
-    await key(page, '1');
+    // Skipped: she does not come straight back, the fresh lead is called and then the session carries on past her.
+    await key(page, 's');
     await expect.poll(async () => (await a.dialed()).at(-1)).toBe('tel:+359884127731');
+    // An Undo bar from a clean-up goes away once a call is logged: it would no longer fit the list.
+    await page.getByTestId('btn-stop').click();
+    await key(page, '1');
+    await openStale();
+    await page.getByTestId('stale-requeue').click();
+    await expect(page.getByTestId('bulk-undo')).toBeVisible();
+    await key(page, 'p');
+    await expect(toastText(page)).toContainText(/./);
+    await page.getByTestId('bulk-undo-btn').click();
+    await expect(toastText(page)).toContainText('Stop the session first, then press Undo.');
+    await key(page, '1');
+    await expect(page.getByTestId('bulk-undo')).toHaveCount(0);
   } finally {
     await a.close();
   }

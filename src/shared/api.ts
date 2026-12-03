@@ -148,6 +148,9 @@ export interface Api {
   resultRows(since: number): Promise<ResultRow[]>;
   /** Move leads and their history from a list into the "Archive" list. */
   archiveLeads(ids: string[], listId: string): Promise<{ listId: string; moved: number }>;
+  /** Take an archive move back: the leads return to their list at the places they had. */
+  unarchiveLeads(items: { id: string; position: number }[], listId: string): Promise<number>;
+  getLists(): Promise<ListInfo[]>;
   /** Note a problem that happened in the window, for a problem report. */
   logError(message: string): void;
   /** Save a text file with the app's version, set-up and recent problems. No lead details. */

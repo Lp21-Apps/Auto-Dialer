@@ -19,6 +19,7 @@ import { draftEmail, getClaudeConfig, saveClaudeConfig, tailorPitch, tidyNotes }
 import type { EmailDraftRequest, TidyRequest } from '../shared/assist';
 import { reportText, type LoggedError } from '../shared/insights';
 import { release } from 'node:os';
+import { inspect } from 'node:util';
 import type { TailorRequest } from '../shared/tailor';
 import { getSheetsConfig, readSheet, saveSheetsConfig, writeSheet } from './sheets';
 import { buildXlsx, readXlsx } from './xlsx';
@@ -63,11 +64,28 @@ function logError(where: LoggedError['where'], message: string): void {
 }
 const plainConsoleError = console.error.bind(console);
 console.error = (...args: unknown[]) => {
-  logError('main', args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+  try {
+    const text = args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : inspect(a, { depth: 2, breakLength: Infinity }))).join(' ');
+    // Electron logs every refused request from the window here, with a long stack. Those are ordinary messages
+    // the rep already saw ("Add your API key first"): one line is enough, so real problems are not pushed out.
+    logError('main', text.startsWith('Error occurred in handler for') ? text.split('\n')[0].slice(0, 300) : text);
+  } catch {
+    /* never let logging break the app */
+  }
   plainConsoleError(...args);
 };
-process.on('uncaughtException', (e) => console.error('Unexpected error:', e));
+process.on('uncaughtException', (e) => {
+  console.error('Unexpected error:', e);
+  // Say so, as Electron itself would: a broken app should not carry on in silence.
+  try {
+    dialog.showErrorBox('Auto-Next Dialer hit a problem', `${errorText(e)}\n\nIf it keeps happening, restart the app and send a problem report (Help).`);
+  } catch {
+    /* too early or too late to show a box */
+  }
+});
 process.on('unhandledRejection', (e) => console.error('Unexpected error:', e));
+
+let dictating = false;
 
 const applyZoom = (pct: unknown) => {
   const n = Number(pct);
@@ -79,6 +97,17 @@ const applyZoom = (pct: unknown) => {
  * Pressing the Windows key needs the keyboard API: SendKeys cannot do it.
  */
 async function startDictation(): Promise<void> {
+  // A second press while Windows is still opening voice typing would close it again.
+  if (dictating) return;
+  dictating = true;
+  try {
+    await openVoiceTyping();
+  } finally {
+    dictating = false;
+  }
+}
+
+async function openVoiceTyping(): Promise<void> {
   if (process.env.AUTO_DIALER_FAKE_HOTKEYS) {
     const g = globalThis as unknown as { __hotkeys?: string[] };
     (g.__hotkeys ||= []).push('dictate');
@@ -567,6 +596,9 @@ function registerIpc(): void {
   handle('dictate', () => startDictation());
   handle('resultRows', (since: number) => store.resultRows(Number(since) || 0));
   handle('archiveLeads', (ids: string[], listId: string) => store.archiveLeads(Array.isArray(ids) ? ids.map(String) : [], String(listId)));
+  handle('unarchiveLeads', (items: { id: string; position: number }[], listId: string) =>
+    store.unarchiveLeads((Array.isArray(items) ? items : []).map((i) => ({ id: String(i?.id), position: Number(i?.position) || 0 })), String(listId)));
+  handle('getLists', () => store.getLists());
   ipcMain.on('logError', (event, message) => {
     if (win && event.sender === win.webContents) logError('window', String(message ?? ''));
   });

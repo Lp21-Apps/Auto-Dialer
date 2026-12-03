@@ -373,7 +373,7 @@ export class SessionEngine {
           hours.count
             ? outsideHoursText(hours)
             : outside
-              ? `This selection is done. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: clear the country or industry filter to carry on.`
+              ? `This selection is done. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: press "Back to the full list" above the list to carry on.`
               : waiting
               ? `No other leads to call. ${label(waiting)} is still waiting: press Start to call again.`
               : 'List complete.',
@@ -415,7 +415,7 @@ export class SessionEngine {
         hours.count
           ? outsideHoursText(hours)
           : outside
-            ? `Nothing left to call in this selection. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: clear the country or industry filter.`
+            ? `Nothing left to call in this selection. ${outside} lead${outside === 1 ? '' : 's'} outside it ${outside === 1 ? 'is' : 'are'} still to call: press "Back to the full list" above the list.`
             : 'Nothing left to call. Use List options to re-queue leads.',
         hours.count || outside ? 6000 : undefined,
       );
