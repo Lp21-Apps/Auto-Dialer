@@ -52,6 +52,8 @@ export interface EngineHost {
   changed(): void;
   /** Scroll this lead's row into view. */
   focusLead?(id: string): void;
+  /** The session ran out of leads to call and stopped by itself. */
+  finished?(calls: number): void;
   /** A status was tagged: take focus out of the notes box so 1/2/3 tag the next call. */
   tagged?(): void;
   now?(): number;
@@ -131,6 +133,8 @@ export class SessionEngine {
   };
 
   private undoStack: UndoEntry[] = [];
+  /** Leads already called a second time in a row (double dial), by the day it happened. */
+  private doubled = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Short wait between hanging up and dialing the next lead. */
   private advanceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -379,6 +383,7 @@ export class SessionEngine {
               : 'List complete.',
           hours.count || waiting || outside ? 6000 : undefined,
         );
+        this.host.finished?.(this.state.sessionCalls);
       }
       this.host.changed();
       return;
@@ -526,6 +531,25 @@ export class SessionEngine {
 
     const settings = this.host.settings();
     const now = this.now();
+    // Double dial: a first No Answer is not logged. The same number is called once more right away, once a day per lead.
+    if (this.willDoubleDial(status)) {
+      this.doubled.set(l.id, now);
+      this.host.toast(`${label(l)}: no answer. Calling once more.`);
+      this.host.tagged?.();
+      const again = () => {
+        this.advanceTimer = null;
+        if (this.current?.id !== l.id || !this.state.dialed) return;
+        this.state.callStartedAt = this.now();
+        this.fire(l);
+        this.host.changed();
+      };
+      if (settings.hangupOnTag && this.host.hangup) {
+        this.endCall(true);
+        this.advanceTimer = setTimeout(again, HANGUP_WAIT_MS);
+      } else again();
+      this.host.changed();
+      return;
+    }
     const durationSec = Math.max(0, Math.round((now - this.state.callStartedAt) / 1000));
     const note = this.state.notes.trim();
     const record: CallRecord = {
@@ -631,6 +655,14 @@ export class SessionEngine {
       this.host.changed();
       this.advanceTimer = setTimeout(advance, HANGUP_WAIT_MS);
     } else advance();
+  }
+
+  /** Would tapping this result call the same lead once more (double dial) instead of logging it? */
+  willDoubleDial(status: StatusKey): boolean {
+    const l = this.current;
+    if (!l || !this.state.dialed || status !== 'No Answer' || !this.host.settings().doubleDial) return false;
+    const now = this.now();
+    return new Date(this.doubled.get(l.id) || 0).toDateString() !== new Date(now).toDateString() && !this.host.isBlocked?.(l);
   }
 
   /** End the current call in the phone app. The lead still needs a status. */

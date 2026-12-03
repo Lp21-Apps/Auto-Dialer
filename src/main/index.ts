@@ -13,7 +13,7 @@ import { parseDelimited } from '../shared/importer';
 import { isSafeSendKeys } from '../shared/hotkey';
 import { isValidDialUri } from '../shared/phone';
 import type { RowUpdate } from '../shared/sheetsync';
-import { TEXT_SIZES, type CallList, type CallRecord, type Lead, type Settings } from '../shared/types';
+import { normalizeSettings, TEXT_SIZES, type CallList, type CallRecord, type Lead, type Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
 import { draftEmail, getClaudeConfig, saveClaudeConfig, tailorPitch, tidyNotes } from './claude';
 import type { EmailDraftRequest, TidyRequest } from '../shared/assist';
@@ -275,6 +275,7 @@ function createWindow(): void {
   win.webContents.on('will-attach-webview', (e) => e.preventDefault());
   // The zoom is kept per page by Chromium and can be lost on a reload: set it from the settings each time.
   win.webContents.on('did-finish-load', () => applyZoom(store.getSettings().textSize));
+  nativeTheme.themeSource = normalizeSettings(store.getSettings()).theme;
   win.webContents.on('render-process-gone', (_e, d) => console.error('The window stopped:', d.reason));
 
   // Warn before closing when a call was dialed but has no status yet.
@@ -344,6 +345,7 @@ function registerIpc(): void {
   handle('saveSettings', (s: Settings) => {
     const saved = store.saveSettings(s);
     applyZoom(saved.textSize);
+    nativeTheme.themeSource = saved.theme;
     return saved;
   });
 
@@ -707,7 +709,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.lp21apps.autonextdialer');
-    nativeTheme.themeSource = 'system'; // follow the Windows light / dark setting
+    nativeTheme.themeSource = 'system'; // follow the Windows light / dark setting until the rep's own choice is read
     if (app.isPackaged) Menu.setApplicationMenu(null);
 
     // The page needs no camera, microphone, location or notifications. Copying the number is allowed.

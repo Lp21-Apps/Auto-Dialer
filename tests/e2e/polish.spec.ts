@@ -432,3 +432,91 @@ test('an older version says so: in the header, in a bar at the top and in Settin
   }
   expect(errors).toEqual([]);
 });
+
+const SIX = [
+  'Name\tCompany\tCountry\tMobile',
+  ...['Ana', 'Boris', 'Cveta', 'Dimo', 'Eva', 'Filip'].map((n, i) => `${n} Test\tFirm ${i}\tBulgaria\t088412774${i}`),
+].join('\n');
+
+test('dark colours, the voicemail script, double dial, the recap after a session and overdue calls at start-up', async () => {
+  const profile = newProfile();
+  let a = await launch(profile);
+  let { page } = a;
+  const errors = errorsOf(a);
+  // Asked of the app itself: on the test machine the page does not follow it, on Windows it does.
+  const dark = () => a.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource === 'dark' && nativeTheme.shouldUseDarkColors);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, SIX);
+
+    // Colours: dark and light by choice, whatever Windows uses.
+    for (const [theme, want] of [['dark', true], ['light', false], ['dark', true]] as const) {
+      await page.getByTestId('btn-settings').click();
+      await page.getByTestId('set-theme').selectOption(theme);
+      if (theme === 'dark') await page.getByTestId('set-double').check();
+      await page.getByTestId('settings-save').click();
+      await expect.poll(dark).toBe(want);
+    }
+
+    // Voicemail: key V shows what to say after the beep, with the lead's name filled in.
+    await key(page, 'v');
+    await expect(page.getByTestId('voicemail')).toBeVisible();
+    await page.getByTestId('vm-text').fill('Hi {first name}, I will call again tomorrow.');
+    await expect(page.getByTestId('vm-log')).toBeDisabled();
+    await page.getByTestId('vm-edit').click();
+    await page.getByTestId('vm-edit').click();
+    await expect(page.getByTestId('vm-read')).toHaveText('Hi Ana, I will call again tomorrow.');
+    await key(page, 'v');
+    await expect(page.getByTestId('pitch-panel')).toHaveCount(0);
+    await key(page, 'v');
+    await expect(page.getByTestId('vm-read')).toBeVisible();
+
+    // Double dial: the first No Answer calls Ana again and is not counted.
+    await page.getByTestId('btn-start').click();
+    await expect.poll(a.dialed).toEqual(['tel:+359884127740']);
+    await key(page, '1');
+    await expect(toastText(page)).toContainText('Ana Test: no answer. Calling once more.');
+    await expect.poll(a.dialed).toEqual(['tel:+359884127740', 'tel:+359884127740']);
+    await expect(page.getByTestId('current-name')).toHaveText('Ana Test');
+    // The message is left: one button logs Voicemail and the session moves on.
+    await page.getByTestId('vm-log').click();
+    await expect(toastText(page)).toContainText('Ana Test: Voicemail');
+    await expect(page.getByTestId('current-name')).toHaveText('Boris Test');
+
+    // Five more results finish the list (Ana waits for her retry): the recap opens by itself.
+    for (let i = 0; i < 5; i++) await key(page, '4');
+    await key(page, '4');
+    await expect(page.getByTestId('recap-modal')).toBeVisible();
+    await expect(page.getByTestId('recap-text')).toContainText('7');
+    await page.keyboard.press('Escape');
+  } finally {
+    await a.close();
+  }
+
+  // A callback that was promised for yesterday: the Agenda opens at start-up.
+  const db = new Database(join(profile, 'auto-next-dialer.db'));
+  db.prepare("UPDATE leads SET status = 'Callback', callback_at = ?, pending_retry = 0 WHERE name = 'Ana Test'").run(Date.now() - DAY);
+  db.close();
+  a = await launch(profile);
+  page = a.page;
+  try {
+    await expect(page.getByTestId('agenda-modal')).toBeVisible();
+    await expect(toastText(page)).toContainText('1 call you promised is overdue.');
+    expect(await dark()).toBe(true);
+    // Switched off, it stays closed.
+    await page.keyboard.press('Escape');
+    await page.getByTestId('btn-settings').click();
+    await page.getByTestId('set-agenda-start').uncheck();
+    await page.getByTestId('settings-save').click();
+  } finally {
+    await a.close();
+  }
+  a = await launch(profile);
+  try {
+    await a.page.waitForTimeout(800);
+    await expect(a.page.getByTestId('agenda-modal')).toHaveCount(0);
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});

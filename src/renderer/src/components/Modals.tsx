@@ -650,6 +650,27 @@ function SettingsModal() {
             calls per lead in total
           </div>
         </div>
+        <label>Double dial</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-double" checked={st.doubleDial} onChange={(e) => up({ doubleDial: e.target.checked })} /> When nobody
+            answers, call the same number once more right away
+          </label>
+          <div className="small muted" style={{ marginTop: 3 }}>
+            A second call in a row is often picked up. The first No Answer is not counted: only the second result is saved. Once a day per lead.
+          </div>
+        </div>
+        <label>Reminders</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-agenda-start" checked={st.agendaOnStart} onChange={(e) => up({ agendaOnStart: e.target.checked })} /> Open
+            the Agenda when the app starts and promised calls are overdue
+          </label>
+          <label className="check" style={{ marginTop: 6 }}>
+            <input type="checkbox" data-testid="set-recap-done" checked={st.recapOnDone} onChange={(e) => up({ recapOnDone: e.target.checked })} /> Show
+            today's recap when a session of 5 or more calls is finished
+          </label>
+        </div>
         <label htmlFor="s_hangup">End call shortcut</label>
         <div>
           <input id="s_hangup" data-testid="set-hangup" style={{ width: 180 }} placeholder="Ctrl+Shift+F" value={st.hangupHotkey} onChange={(e) => up({ hangupHotkey: e.target.value })} />
@@ -759,6 +780,15 @@ function SettingsModal() {
             {TEXT_SIZES.map((n) => (<option key={n} value={n}>{n}%{n === 100 ? ' (normal)' : n < 100 ? ' (smaller)' : ' (bigger)'}</option>))}
           </select>
           <div className="small muted" style={{ marginTop: 3 }}>Makes everything in the window bigger or smaller. It changes when you press Save.</div>
+        </div>
+        <label htmlFor="s_theme">Colours</label>
+        <div>
+          <select id="s_theme" data-testid="set-theme" value={st.theme} onChange={(e) => up({ theme: e.target.value as Settings['theme'] })}>
+            <option value="system">Same as Windows</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+          <div className="small muted" style={{ marginTop: 3 }}>Dark is easier on the eyes on long calling days. It changes when you press Save.</div>
         </div>
         <label>High contrast</label>
         <label className="check">
@@ -1502,6 +1532,9 @@ function HelpModal() {
           <li><b>Meeting Booked</b> (key 7) is for a call that ends with a meeting agreed. It asks when the meeting is, counts apart from Pitched, and the dialer never calls that lead by itself.</li>
           <li><b>Agenda</b> (key A) shows every callback, follow-up and meeting that is overdue, today or tomorrow, from all your lists. <b>Find</b> (key F) finds a person in any list.</li>
           <li><b>Quick notes:</b> the buttons under the notes box add a phrase with one tap. Change them in Settings.</li>
+          <li><b>Voicemail:</b> key <kbd>V</kbd> shows what to say after the beep (the Voicemail tab of the Pitch panel), with one button to log the call as Voicemail.</li>
+          <li><b>Double dial</b> (Settings): a first No Answer calls the same number once more before it is saved.</li>
+          <li><b>Dark colours:</b> Settings &gt; Look &gt; Colours.</li>
           <li><b>Objections:</b> in the Pitch panel, the Objections tab shows your standard answers. Edit them under List options.</li>
           <li><b>Local time warning:</b> the call card warns when it is early, lunch time, late or the weekend for the lead.</li>
           <li><b>Work number:</b> for a lead with both numbers, "Call this number" on the call card switches to the work number. Settings can do this by itself after two unanswered calls on the mobile.</li>
