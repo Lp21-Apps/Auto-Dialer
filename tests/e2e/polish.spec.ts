@@ -390,7 +390,13 @@ test('an older version says so: in the header, in a bar at the top and in Settin
   try {
     await page.getByTestId('tour-skip').click();
     // Up to date: just the version number next to the name.
-    await expect(page.getByTestId('app-version')).toHaveText(VERSION);
+    await expect(page.getByTestId('app-version')).toHaveText(`Version ${VERSION}`);
+    // One click on it checks for a newer version (here, outside the installed app, it says it cannot).
+    await page.getByTestId('app-version').click();
+    await expect(toastText(page)).toContainText('Updates are only checked in the installed app.');
+    await page.getByTestId('btn-help').click();
+    await expect(page.getByTestId('help-updates')).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.getByTestId('old-version')).toHaveCount(0);
     await expect(page.getByTestId('update-banner')).toHaveCount(0);
 

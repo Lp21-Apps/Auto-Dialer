@@ -248,7 +248,8 @@ Everything is saved on your computer the moment you tap a status. Closing the ap
 ## Updates
 
 The app checks for updates by itself, downloads them in the background and installs them the next time you close it.
-Your version number shows next to the app's name at the top. When a newer version exists, an **Older version** mark
+Your version number shows next to the app's name at the top. Click it to check for a newer version right away
+(Help has the same button). When a newer version exists, an **Older version** mark
 appears there and a bar at the top says which version is coming and how far the download is. If the download does not
 work, the bar gets a button that opens the page with the installer. Settings > This computer shows the same and has
 **Check for updates**.

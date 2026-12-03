@@ -19,7 +19,7 @@ import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
   dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
   testSheet, toast, useApp, agendaNow, goToLead, isOnDnc, restoreAuto, saveObjections, searchEverywhere,
-  openModal, saveReport, startTour, type ModalState,
+  checkUpdates, openModal, saveReport, startTour, type ModalState,
 } from '../store';
 
 /* ---------- Building blocks ---------------------------------------------------- */
@@ -824,7 +824,7 @@ function SettingsModal() {
         <label>Updates</label>
         <div>
           <div className="row">
-            <button data-testid="check-updates" onClick={() => void window.api.checkForUpdates()}>Check for updates</button>
+            <button data-testid="check-updates" onClick={() => void checkUpdates()}>Check for updates</button>
             <span className="small" data-testid="update-state">You have version {boot?.appVersion}. {updateText}</span>
           </div>
           <div className="small muted" style={{ marginTop: 3 }}>New versions download in the background and install when you close the app. Nothing to do by hand.</div>
@@ -1447,6 +1447,7 @@ function HelpModal() {
       footer={
         <>
           <button className="left" data-testid="help-report" title="A small text file to send when something goes wrong. No lead details are in it." onClick={() => void saveReport()}>Save a problem report...</button>
+          <button data-testid="help-updates" onClick={() => void checkUpdates()}>Check for updates</button>
           <button data-testid="help-tour" onClick={startTour}>Take the 1-minute tour</button>
           <button className="primary" onClick={closeModal}>Close</button>
         </>
@@ -1515,7 +1516,7 @@ function HelpModal() {
           <li><b>Old leads</b> (List options &gt; Clean up old leads): leads nobody touched for 30, 60 or 90 days can go back in the queue with a fresh call count, or move to the Archive list with their history.</li>
           <li><b>Dictate</b> (notes box): opens Windows voice typing so you can speak your note. The same as pressing the Windows key with H.</li>
           <li><b>Tidy with Claude</b> (notes box): rewrites rough or dictated notes as two short lines and a next step. <b>Email from notes</b> on the call card drafts a follow-up email from your notes; you read it, then it opens in your mail program. Both need the Claude API key.</li>
-          <li><b>Updates</b> install by themselves when you close the app. Settings &gt; This computer shows your version.</li>
+          <li><b>Updates</b> install by themselves when you close the app. Your version shows next to the app's name at the top: click it to check for a newer one. An &quot;Older version&quot; mark and a bar at the top appear when there is one.</li>
           <li><b>Problem report</b> (here and in Settings): saves a small text file with the version, settings and recent errors to send when something goes wrong. It contains no leads, numbers, notes or keys.</li>
           <li>No Answer and Voicemail leads go to the end of the list for another try, up to the number of calls set in Settings.</li>
           <li>The dialer cannot see when a call ends in Linkus, so your status tap moves the list forward. The call timer is the time since dialing, not exact talk time.</li>

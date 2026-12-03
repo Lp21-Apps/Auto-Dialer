@@ -1501,6 +1501,16 @@ export async function changeDataFolder(): Promise<void> {
   await fileAction(window.api.changeDataFolder, 'Data moved to'); // the page reloads on success
 }
 
+/** Look for a newer version now. The answer comes back as a message and, when there is one, as the bar at the top. */
+export async function checkUpdates(): Promise<void> {
+  toast('Checking for a newer version...');
+  try {
+    await window.api.checkForUpdates();
+  } catch (e) {
+    toast('Could not check for updates: ' + errText(e), 6000);
+  }
+}
+
 export async function installUpdate(): Promise<void> {
   if (!(await confirmLeaveCall('Restart'))) return;
   await window.api.installUpdate();

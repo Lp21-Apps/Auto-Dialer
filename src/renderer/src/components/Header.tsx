@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { groupAgenda } from '../../../shared/daily';
 import {
-  agendaNow, clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, newList, openModal,
+  agendaNow, clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, checkUpdates, newList, openModal,
   renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, switchList, testDial, togglePitch, toggleSimple, undoBulk, useApp,
 } from '../store';
 
@@ -64,7 +64,14 @@ export function Header() {
       <div className="brand">
         <span className="dot" />
         Auto-Next Dialer
-        <span className="ver" data-testid="app-version" title={newer ? `You are on version ${version}. Version ${newer} is newer.` : `Version ${version}`}>{version}</span>
+        <button
+          className="ver"
+          data-testid="app-version"
+          title={newer ? `You are on version ${version}. Version ${newer} is newer. Click to check again.` : `Version ${version}. Click to check for a newer one.`}
+          onClick={() => void checkUpdates()}
+        >
+          Version {version}
+        </button>
         {newer && <span className="tag old" data-testid="old-version">Older version</span>}
         {testMode && <span className="tag" data-testid="test-mode-badge">Test mode</span>}
       </div>

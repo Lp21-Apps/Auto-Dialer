@@ -424,5 +424,6 @@ td.st .pill.warm{margin:2px 0 0;display:inline-block}
 .listHead .warmFirst input{width:auto}
 .notesTools button{padding:4px 10px}
 .form h4{scroll-margin-top:96px}
-.brand .ver{font-size:11px;font-weight:500;color:var(--muted)}
+.brand .ver{font-size:11px;font-weight:500;color:var(--muted);padding:2px 8px;border-radius:999px;background:var(--soft)}
+.brand .ver:hover{color:var(--ink)}
 .tag.old{background:var(--ni-bg);color:var(--ni)}
