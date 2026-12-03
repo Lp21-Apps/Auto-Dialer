@@ -1,10 +1,29 @@
 import { useEffect, useState } from 'react';
-import { fillPitch, type PitchData } from '../../../shared/pitch';
+import { fillPitch, pitchBlocks, pitchHighlights, pitchParts, type PitchData } from '../../../shared/pitch';
 import { uid } from '../../../shared/types';
 import {
   clearTailored, confirmBox, copyTailorPrompt, engine, loadTailored, openModal, pasteTailored, promptBox, saveSettings, setPitch,
   setPitchTab, tag, tailorWithClaude, toast, useApp,
 } from '../store';
+
+/** A pitch laid out for reading while talking: headings stand out, points are indented, the lead's details are marked. */
+function PitchText({ text, highlights }: { text: string; highlights: string[] }) {
+  const blocks = pitchBlocks(text);
+  return (
+    <>
+      {blocks.map((b, i) => (
+        <span key={i}>
+          {b.kind === 'gap' ? <span className="pGap" /> : (
+            <span className={'pLine ' + b.kind}>
+              {pitchParts(b.text, highlights).map((p, j) => (p.mark === 'b' ? <b key={j}>{p.text}</b> : p.mark === 'hit' ? <mark key={j}>{p.text}</mark> : p.text))}
+            </span>
+          )}
+          {i < blocks.length - 1 ? '\n' : ''}
+        </span>
+      ))}
+    </>
+  );
+}
 
 /** The pitch script, kept in front of the rep during calls. Written here or loaded from a document. */
 export function PitchPanel() {
@@ -78,7 +97,7 @@ export function PitchPanel() {
   const who = target ? target.name || target.number : '';
 
   return (
-    <aside className="card pitch" data-testid="pitch-panel" aria-label="Pitch script">
+    <aside className={'card pitch' + (settings.pitchWide ? ' wide' : '')} data-testid="pitch-panel" aria-label="Pitch script">
       <div className="pitchHead">
         <h2>Pitch</h2>
         {data.scripts.length > 0 && (
@@ -88,6 +107,7 @@ export function PitchPanel() {
             ))}
           </select>
         )}
+        <button className="ghost" data-testid="pitch-wide" title={settings.pitchWide ? 'Back to the normal size' : 'Make the pitch big, for easy reading'} aria-pressed={settings.pitchWide} onClick={() => void saveSettings({ ...settings, pitchWide: !settings.pitchWide }, true)}>{settings.pitchWide ? 'Smaller' : 'Bigger'}</button>
         <button className="ghost" title="Hide the pitch. Key: T" aria-label="Hide the pitch" onClick={() => void saveSettings({ ...settings, pitchOpen: false }, true)}>✕</button>
       </div>
       <div className="seg pitchTabs">
@@ -109,7 +129,7 @@ export function PitchPanel() {
               <div className="small muted">Saved as you type. {'{first name}'}, {'{company}'} and {'{my name}'} are filled in for the lead you are calling.</div>
             </>
           ) : (
-            <div className="answer" data-testid="vm-read">{fillPitch(data.voicemail, target, settings.repName)}</div>
+            <div className="answer pitchBody" data-testid="vm-read"><PitchText text={fillPitch(data.voicemail, target, settings.repName)} highlights={pitchHighlights(target)} /></div>
           )}
           <div className="row">
             {data.voicemail.trim() && <button data-testid="vm-edit" className={vmEdit ? 'primary' : ''} onClick={() => setVmEdit((v) => !v)}>{vmEdit ? 'Done' : 'Write / edit'}</button>}
@@ -184,8 +204,8 @@ export function PitchPanel() {
           </div>
         </>
       ) : (
-        <div className={'pitchRead' + (showTailored ? ' tailored' : '')} data-testid="pitch-read" data-version={showTailored ? 'tailored' : 'script'} style={{ fontSize: settings.pitchFontSize }}>
-          {shown || <span className="muted">This pitch is empty. Press "Write / edit" to type it, or "Load document".</span>}
+        <div className={'pitchRead pitchBody' + (showTailored ? ' tailored' : '')} data-testid="pitch-read" data-version={showTailored ? 'tailored' : 'script'} style={{ fontSize: settings.pitchFontSize }}>
+          {shown ? <PitchText text={shown} highlights={pitchHighlights(engine.current)} /> : <span className="muted">This pitch is empty. Press "Write / edit" to type it, or "Load document".</span>}
         </div>
       )}
       </>)}

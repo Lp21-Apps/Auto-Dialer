@@ -66,3 +66,69 @@ export function linkedinUrl(cell: unknown): string {
 }
 
 export const isEmail = (s: unknown): s is string => typeof s === 'string' && /^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(s.trim());
+
+/* ---------- Reading view ------------------------------------------------------------ */
+
+export interface PitchBlock {
+  /** h: a heading, li: a point in a list, p: a line of text, gap: an empty line. */
+  kind: 'h' | 'li' | 'p' | 'gap';
+  text: string;
+}
+
+/**
+ * Split a pitch into the pieces the reading view shows: headings stand out, points are indented, empty lines give air.
+ * A heading is a line that starts with #, a short line that ends with a colon, or a short line in capitals.
+ */
+export function pitchBlocks(text: string): PitchBlock[] {
+  return String(text || '').replace(/\r\n?/g, '\n').split('\n').map((raw): PitchBlock => {
+    const line = raw.trimEnd();
+    const t = line.trim();
+    if (!t) return { kind: 'gap', text: '' };
+    if (/^#{1,6}\s*\S/.test(t)) return { kind: 'h', text: t.replace(/^#{1,6}\s*/, '') };
+    if (/^([-*•–]|\d{1,2}[.)])\s+\S/.test(t)) return { kind: 'li', text: t };
+    const letters = t.replace(/[^\p{L}]/gu, '');
+    const short = t.length <= 60;
+    if (short && /:$/.test(t) && !/[.!?]/.test(t.slice(0, -1))) return { kind: 'h', text: t };
+    if (short && letters.length >= 3 && letters === letters.toUpperCase() && letters !== letters.toLowerCase()) return { kind: 'h', text: t };
+    return { kind: 'p', text: line };
+  });
+}
+
+export interface PitchPart {
+  text: string;
+  /** b: written as **bold**. hit: one of the lead's own details (name, company). */
+  mark: '' | 'b' | 'hit';
+}
+
+/** Cut a line into plain text, **bold** text and the lead's own details, so the eye finds them while talking. */
+export function pitchParts(line: string, highlights: string[] = []): PitchPart[] {
+  const words = [...new Set(highlights.map((h) => h.trim()).filter((h) => h.length >= 3))].sort((a, b) => b.length - a.length);
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hit = words.length ? new RegExp(`(?<![\\p{L}\\p{N}])(${words.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'giu') : null;
+  const out: PitchPart[] = [];
+  const plain = (text: string, mark: '' | 'b') => {
+    if (!text) return;
+    if (!hit) return void out.push({ text, mark });
+    let last = 0;
+    for (const m of text.matchAll(hit)) {
+      if (m.index! > last) out.push({ text: text.slice(last, m.index), mark });
+      out.push({ text: m[0], mark: 'hit' });
+      last = m.index! + m[0].length;
+    }
+    if (last < text.length) out.push({ text: text.slice(last), mark });
+  };
+  let last = 0;
+  for (const m of line.matchAll(/\*\*([^*\n]+)\*\*/g)) {
+    plain(line.slice(last, m.index), '');
+    plain(m[1], 'b');
+    last = m.index! + m[0].length;
+  }
+  plain(line.slice(last), '');
+  return out;
+}
+
+/** The lead's details worth marking in a pitch: first name, full name and company. */
+export function pitchHighlights(lead: Lead | null): string[] {
+  if (!lead) return [];
+  return [lead.name, lead.name.trim().split(/\s+/)[0] || '', lead.company];
+}

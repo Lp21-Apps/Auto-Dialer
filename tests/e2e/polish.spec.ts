@@ -520,3 +520,39 @@ test('dark colours, the voicemail script, double dial, the recap after a session
   }
   expect(errors).toEqual([]);
 });
+
+test('the pitch is laid out for reading: headings, points, the lead marked, and a big view', async () => {
+  const a = await launch();
+  const { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+    await key(page, 't');
+    await page.getByTestId('pitch-text').fill('# Opening\nHi {first name}, I am calling **today** about {company}.\n\nIf they say no:\n- Ask why');
+    await page.getByTestId('pitch-edit').click();
+    await page.getByTestId('btn-start').click();
+    const read = page.getByTestId('pitch-read');
+    await expect(read).toHaveText('Opening\nHi Ivan, I am calling today about Balkan Freight.\n\nIf they say no:\n- Ask why');
+    await expect(read.locator('.pLine.h')).toHaveText(['Opening', 'If they say no:']);
+    await expect(read.locator('.pLine.li')).toHaveText(['- Ask why']);
+    await expect(read.locator('mark')).toHaveText(['Ivan', 'Balkan Freight']);
+    await expect(read.locator('b')).toHaveText(['today']);
+    expect(await read.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBe(17);
+
+    // Big view: the panel takes most of the window, the call card stays reachable, and it is remembered.
+    const width = async () => (await page.getByTestId('pitch-panel').boundingBox())!.width;
+    const before = await width();
+    await page.getByTestId('pitch-wide').click();
+    await expect(page.getByTestId('pitch-wide')).toHaveText('Smaller');
+    expect(await width()).toBeGreaterThan(before);
+    const card = (await page.getByTestId('status-buttons').boundingBox())!;
+    const panel = (await page.getByTestId('pitch-panel').boundingBox())!;
+    expect(card.x + card.width).toBeLessThanOrEqual(panel.x + 1);
+    await page.getByTestId('pitch-wide').click();
+    await expect(page.getByTestId('pitch-wide')).toHaveText('Bigger');
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});

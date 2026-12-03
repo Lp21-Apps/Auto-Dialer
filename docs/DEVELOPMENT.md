@@ -149,3 +149,6 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - **End of a session**: `EngineHost.finished(calls)` fires when the session stops by itself; the store opens the recap
   from `RECAP_MIN_CALLS` calls.
 - **Start-up**: `openAgendaIfOverdue()` in the store.
+- **Reading view (1.11.1)**: `pitchBlocks`, `pitchParts` and `pitchHighlights` in `src/shared/pitch.ts` turn the plain text
+  into headings, points and marked words. The text content of `pitch-read` stays the same as the plain text, which the
+  tests rely on. `Settings.pitchWide` is the big view.
