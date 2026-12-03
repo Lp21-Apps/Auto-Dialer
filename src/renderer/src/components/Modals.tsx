@@ -2,14 +2,14 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { COUNTRY_NAMES } from '../../../shared/countries';
 import { fmtDur, parseTime } from '../../../shared/format';
 import { parseHotkey } from '../../../shared/hotkey';
-import { buildLeads, FIELDS, guessMapping, parseDelimited, type FieldKey } from '../../../shared/importer';
+import { buildLeads, FIELDS, guessMapping, parseDelimited, type FieldKey, recallMapping } from '../../../shared/importer';
 import { dayRecap, dayStart, groupAgenda, recapText, type AgendaItem, type Objection, type SearchHit } from '../../../shared/daily';
 import { fmtStamp } from '../../../shared/exporter';
 import { leadTime, zoneOf } from '../../../shared/hours';
 import { statusDef, statusToken } from '../../../shared/statuses';
 import { bestHours, type EmailTemplate } from '../../../shared/extras';
 import { MAX_LEADS_PER_LIST, TEXT_SIZES, uid } from '../../../shared/types';
-import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, WritePitchModal } from './Extras';
+import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, ClaudeWriteModal, KeysModal } from './Extras';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
@@ -112,13 +112,17 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
   const [hasHeader, setHasHeader] = useState(false);
   const [map, setMap] = useState<FieldKey[]>([]);
   const [skipDup, setSkipDup] = useState(defaultSkip);
+  const [remembered, setRemembered] = useState(false);
 
   const parsed = useMemo(() => fileRows || parseDelimited(text), [fileRows, text]);
   // Guess the columns again whenever the rows change. Manual choices are kept until then.
   useEffect(() => {
     const g = guessMapping(parsed);
-    setMap(g.map);
-    setHasHeader(g.hasHeader);
+    // A sheet with the same header row as one imported before: the columns are matched the way the rep chose then.
+    const known = parsed.length > 1 ? recallMapping(useApp.getState().settings.importMaps, parsed[0]) : null;
+    setRemembered(!!known && known.join() !== g.map.join());
+    setMap(known || g.map);
+    setHasHeader(known ? true : g.hasHeader);
   }, [parsed]);
 
   const ncol = parsed.reduce((m, r) => Math.max(m, r.length), 0);
@@ -220,6 +224,7 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
               )}
             </div>
           )}
+          {remembered && <div className="small muted" data-testid="import-remembered">The columns are matched the way you chose last time for this sheet. Change any of them below if needed.</div>}
           <div className="preview">
             <table>
               <thead>
@@ -1554,6 +1559,13 @@ function HelpModal() {
           <li><b>Easy-to-read pitch:</b> a line starting with # or a short line ending with a colon becomes a heading, lines starting with - become points, **stars** make bold, and the lead's name and company are highlighted. &quot;Bigger&quot; in the Pitch panel makes it large.</li>
           <li><b>Voicemail:</b> key <kbd>V</kbd> shows what to say after the beep (the Voicemail tab of the Pitch panel), with one button to log the call as Voicemail.</li>
           <li><b>Double dial</b> (Settings): a first No Answer calls the same number once more before it is saved.</li>
+          <li><b>Claude writes more:</b> objection answers (Objections tab) and three voicemails (Voicemail tab) from your pitch, and a pitch from a document you attach under Write with Claude (PDF, Word, PowerPoint or text).</li>
+          <li><b>Star a lead:</b> the ☆ at the end of a row. A starred lead is called first and shows under the Starred filter.</li>
+          <li><b>Columns:</b> the Columns button above the list hides columns you do not need. Nothing is deleted: Show all columns brings them back.</li>
+          <li><b>The voicemail for this lead:</b> with several voicemails under headings, the Voicemail tab shows the first on the first call, then the second, then the last.</li>
+          <li><b>One document for everything:</b> Write with Claude takes a document for objection answers and voicemails too, and "Write everything in one go" writes the pitch, the answers and the voicemails together.</li>
+          <li><b>Remembered columns:</b> match the columns of a sheet once, and the next sheet with the same headers is matched the same way.</li>
+          <li><b>All keys:</b> press <kbd>?</kbd> for the shortcut card.</li>
           <li><b>Another time of day</b> (Settings, under Call again): a lead that did not answer is tried again at least 3 hours later, in the other half of its day, and not at the end of the list.</li>
           <li><b>Lower rows</b> (Settings, under Look): one line per lead, so more fit on the screen.</li>
           <li><b>Dark colours:</b> Settings &gt; Look &gt; Colours.</li>
@@ -1605,7 +1617,9 @@ export function Modals() {
   if (modal.type === 'results') return <ResultsModal />;
   if (modal.type === 'stale') return <StaleModal />;
   if (modal.type === 'emailDraft') return <EmailDraftModal leadId={modal.leadId} subject={modal.subject} body={modal.body} />;
-  if (modal.type === 'writePitch') return <WritePitchModal />;
+  if (modal.type === 'writePitch') return <ClaudeWriteModal kind="pitch" />;
+  if (modal.type === 'claudeWrite') return <ClaudeWriteModal kind={modal.kind} />;
+  if (modal.type === 'keys') return <KeysModal />;
   if (modal.type === 'improvePitch') return <ImprovePitchModal scriptId={modal.scriptId} />;
   return <HelpModal />;
 }

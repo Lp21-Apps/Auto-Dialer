@@ -247,8 +247,8 @@ table.leads tr.spacer:hover td{background:none}
 table.leads td.act{overflow:visible}
 @media (max-width:900px){.tableWrap{max-height:70vh}}
 table.leads{font-size:12.5px}
-table.leads td.st,table.leads th.st{position:sticky;right:188px;background:var(--panel);box-shadow:-6px 0 6px -6px rgba(0,0,0,.18)}
-table.leads td.calls,table.leads th.calls{position:sticky;right:142px;background:var(--panel);text-align:center}
+table.leads td.st,table.leads th.st{position:sticky;right:214px;background:var(--panel);box-shadow:-6px 0 6px -6px rgba(0,0,0,.18)}
+table.leads td.calls,table.leads th.calls{position:sticky;right:168px;background:var(--panel);text-align:center}
 table.leads td.act{box-shadow:none}
 table.leads th.st,table.leads th.calls,table.leads th.act{z-index:2}
 table.leads tr.isCurrent td.st,table.leads tr.isCurrent td.calls{background:var(--call-bg)}
@@ -563,3 +563,25 @@ table.leads.compact td.st .pill{white-space:nowrap;max-width:100%;overflow:hidde
 table.leads.compact td.st .pill.warm{margin:0 0 0 3px;max-width:none}
 table.leads.compact td.st:has(.warm) .pill:first-child{max-width:calc(100% - 46px)}
 table.leads.compact td.act button{padding:2px 7px}
+
+/* ---------- 1.15: a document for Claude to read ---------- */
+.sourceDoc{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.sourceDoc .small{flex:1 1 260px}
+.docChip{display:inline-block;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 10px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--line);font-weight:600;font-size:13px}
+.docChip i{font-style:normal;font-weight:400;color:var(--muted)}
+.objections .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+
+/* 1.16: star, column chooser, shortcut card, the voicemail for this lead */
+td.act button.star{padding:4px 5px;font-size:14px;line-height:1;color:var(--muted)}
+td.act button.star.on{color:#d99a00}
+.colMenu{padding:8px 10px;display:flex;flex-direction:column;gap:6px;width:230px}
+.colMenu label.check{display:flex;gap:8px;align-items:center;cursor:pointer}
+.colMenu input{width:auto}
+.menu .colMenu button{width:auto;align-self:flex-start;border:1px solid var(--line);padding:4px 8px}
+.keysGrid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+table.keys td:first-child{width:56px}
+kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;background:var(--soft);font:600 12px ui-monospace,Consolas,monospace}
+.vmWhich{margin-bottom:4px}
+.warnText{color:var(--warn,#b45309)}
+@media (max-width:640px){.keysGrid{grid-template-columns:1fr}}
+@media (max-width:900px){.listHead .menu{right:auto;left:0}}

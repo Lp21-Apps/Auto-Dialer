@@ -52,6 +52,8 @@ export interface Lead {
   callbackAt: number | null;
   totalCallSeconds: number;
   createdAt: number;
+  /** Marked by the rep as one to keep an eye on. */
+  starred?: boolean;
 }
 
 /** After this many calls without a pitch, a lead is not called again for HOLD_DAYS. */
@@ -165,7 +167,18 @@ export interface Settings {
   retrySpread: boolean;
   /** Lower rows in the list, so more leads fit on the screen. */
   compactRows: boolean;
+  /** Columns of the list the rep chose not to show. The data stays: this only hides it. */
+  hiddenColumns: string[];
+  /** Column choices made on import, by header row, so the same sheet layout is matched the same way next time. */
+  importMaps: Record<string, string[]>;
 }
+
+/** The columns of the list that can be hidden, in the order they show. */
+export const LIST_COLUMNS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'mobile', 'work', 'email', 'notes'] as const;
+export type ListColumn = (typeof LIST_COLUMNS)[number];
+export const LIST_COLUMN_LABELS: Record<ListColumn, string> = {
+  timezone: 'Timezone', industry: 'Industry', country: 'Country', company: 'Company', title: 'Job Title', name: 'Name', mobile: 'Mobile', work: 'Work Number', email: 'Email', notes: 'Notes',
+};
 
 export const THEMES = ['system', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
@@ -215,6 +228,8 @@ export const DEFAULT_SETTINGS: Settings = {
   recapOnDone: true,
   retrySpread: true,
   compactRows: false,
+  hiddenColumns: [],
+  importMaps: {},
 };
 
 /** Clamp and fill a settings object that came from storage or the UI. */
@@ -268,6 +283,13 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     recapOnDone: !!s.recapOnDone,
     retrySpread: !!s.retrySpread,
     compactRows: !!s.compactRows,
+    importMaps: Object.fromEntries(
+      Object.entries(s.importMaps && typeof s.importMaps === 'object' && !Array.isArray(s.importMaps) ? s.importMaps : {})
+        .filter(([k, v]) => !!k && Array.isArray(v))
+        .slice(-20)
+        .map(([k, v]) => [String(k).slice(0, 600), (v as unknown[]).slice(0, 200).map(String)]),
+    ),
+    hiddenColumns: Array.isArray(s.hiddenColumns) ? [...new Set(s.hiddenColumns.map(String))].filter((c) => (LIST_COLUMNS as readonly string[]).includes(c)) : [],
   };
 }
 

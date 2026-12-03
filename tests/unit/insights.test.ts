@@ -352,10 +352,16 @@ describe('which pitch works, and the funnel', () => {
     // Data from a version before this one: the column is added when it is opened.
     const raw = new Database(file);
     raw.exec('ALTER TABLE call_records DROP COLUMN script');
+    raw.exec('ALTER TABLE leads DROP COLUMN starred'); // the star came later still
     raw.pragma('user_version = 7');
     raw.close();
     const again = new Store(file);
     expect(again.loadList(listId).records).toHaveLength(2);
+    // A star is kept with the lead.
+    expect(again.loadList(listId).leads[0].starred).toBe(false);
+    again.saveLeads([{ ...again.loadList(listId).leads[0], starred: true }]);
+    expect(again.loadList(listId).leads[0].starred).toBe(true);
+    expect(again.resultRows(0)[0].industry).toBe('');
     again.addRecord(rec(lead.id, 'Pitched', { id: 's3', listId, script: 'After the update' }));
     expect(again.resultRows(0).map((r) => r.script)).toContain('After the update');
     again.close();

@@ -4,8 +4,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   briefSystem, briefUser, cleanBrief, cleanTidied, emailSystem, emailUser, improvePitchSystem, improvePitchUser, parseEmailDraft, parseImproved,
-  tidySystem, tidyUser, writePitchSystem, writePitchUser,
-  type BriefRequest, type EmailDraft, type EmailDraftRequest, type ImprovedPitch, type ImprovePitchRequest, type TidyRequest, type WritePitchRequest,
+  tidySystem, tidyUser, writePitchSystem, writePitchUser, objectionsSystem, objectionsUser, parseObjections, voicemailSystem, voicemailUser,
+  type BriefRequest, type EmailDraft, type EmailDraftRequest, type ImprovedPitch, type ImprovePitchRequest, type TidyRequest, type WritePitchRequest, type WriteObjectionsRequest, type WriteVoicemailRequest,
 } from '../shared/assist';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, isTailorModel, tailorSystem, tailorUser, type TailorModel, type TailorRequest } from '../shared/tailor';
 
@@ -86,7 +86,7 @@ function client(apiKey: string): Anthropic {
 }
 
 /** One question to Claude with the stored key and model. Returns the text of the answer. */
-async function ask(q: { system: string; user: string; maxTokens: number; declined: string; tooLong: string }): Promise<string> {
+async function ask(q: { system: string; user: string; maxTokens: number; declined: string; tooLong: string; pdf?: string }): Promise<string> {
   const s = load();
   const apiKey = keyOf(s);
   if (!apiKey) throw new Error('Add your Claude API key first (Pitch > Claude setup).');
@@ -98,7 +98,16 @@ async function ask(q: { system: string; user: string; maxTokens: number; decline
     output_config: { effort: 'low' as const },
     // The guidance (and for a pitch the rules and base script) is the same for every lead, so it can be served from cache.
     system: [{ type: 'text' as const, text: q.system, cache_control: { type: 'ephemeral' as const } }],
-    messages: [{ role: 'user' as const, content: q.user }],
+    // A PDF the rep attached goes along as the file itself, so Claude reads its pages as they are.
+    messages: [{
+      role: 'user' as const,
+      content: q.pdf
+        ? [
+            { type: 'document' as const, source: { type: 'base64' as const, media_type: 'application/pdf' as const, data: q.pdf } },
+            { type: 'text' as const, text: q.user },
+          ]
+        : q.user,
+    }],
   };
   try {
     const c = client(apiKey);
@@ -174,13 +183,21 @@ export async function draftEmail(req: EmailDraftRequest): Promise<EmailDraft> {
   return draft;
 }
 
-/** Ask Claude to write a first pitch from the rep's description of what they sell. */
-export async function writePitch(req: WritePitchRequest): Promise<string> {
-  if (!String(req.brief || '').trim()) throw new Error('Say in a few words what you sell and to whom first.');
+/** A document the rep attached for Claude to learn from: its text, or a PDF as base64. */
+export interface PitchSource {
+  name: string;
+  text?: string;
+  pdf?: string;
+}
+
+/** Ask Claude to write a first pitch from the rep's description of what they sell, and from a document if one is attached. */
+export async function writePitch(req: WritePitchRequest, source: PitchSource | null = null): Promise<string> {
+  if (!String(req.brief || '').trim() && !source) throw new Error('Say in a few words what you sell and to whom first.');
   const text = cleanTailored(
     await ask({
       system: writePitchSystem({ repName: String(req.repName || ''), rules: String(req.rules || '') }),
-      user: writePitchUser(String(req.brief)),
+      user: writePitchUser(String(req.brief || ''), source ? { name: source.name, text: source.text } : null),
+      pdf: source?.pdf,
       maxTokens: 8000,
       declined: 'Claude declined to write this pitch. Check your description for anything it might object to.',
       tooLong: 'The answer was cut off because it was too long. Try again with a shorter description.',
@@ -188,6 +205,40 @@ export async function writePitch(req: WritePitchRequest): Promise<string> {
   );
   if (!text) throw new Error('Claude returned an empty answer. Try again.');
   return text;
+}
+
+/** Ask Claude for answers to the objections this pitch is likely to meet. */
+export async function writeObjections(req: WriteObjectionsRequest, source: PitchSource | null = null): Promise<{ title: string; answer: string }[]> {
+  if (!String(req.pitch || '').trim() && !source) throw new Error('Write your pitch first, or attach a document: Claude works out the objections from it.');
+  const list = parseObjections(
+    await ask({
+      system: objectionsSystem({ repName: String(req.repName || ''), rules: String(req.rules || '') }),
+      user: objectionsUser(req, source ? { name: source.name, text: source.text } : null),
+      pdf: source?.pdf,
+      maxTokens: 6000,
+      declined: 'Claude declined to write these answers. Check your pitch for anything it might object to.',
+      tooLong: 'The answer was cut off because it was too long. Try again.',
+    }),
+  );
+  if (!list.length) throw new Error('Claude returned nothing usable. Try again.');
+  return list;
+}
+
+/** Ask Claude for voicemail scripts that go with this pitch. */
+export async function writeVoicemail(req: WriteVoicemailRequest, source: PitchSource | null = null): Promise<string> {
+  if (!String(req.pitch || '').trim() && !source) throw new Error('Write your pitch first, or attach a document: Claude writes the voicemails from it.');
+  const text = cleanTailored(
+    await ask({
+      system: voicemailSystem({ repName: String(req.repName || ''), rules: String(req.rules || '') }),
+      user: voicemailUser(req, source ? { name: source.name, text: source.text } : null),
+      pdf: source?.pdf,
+      maxTokens: 4000,
+      declined: 'Claude declined to write these voicemails. Check your pitch for anything it might object to.',
+      tooLong: 'The answer was cut off because it was too long. Try again.',
+    }),
+  );
+  if (!text) throw new Error('Claude returned an empty answer. Try again.');
+  return text.slice(0, 4000);
 }
 
 /** Ask Claude to improve a pitch from the rep's own results and call notes. */

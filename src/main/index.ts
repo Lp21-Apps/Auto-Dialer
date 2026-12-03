@@ -8,15 +8,15 @@ import JSZip from 'jszip';
 import type { BootData, ExportRequest, FileResult, ImportedFile, ImportedText, UpdateStatus } from '../shared/api';
 import { googleCalendarUrl, icsText, isCalendarEvent, normalizeObjections, type CalendarEvent } from '../shared/daily';
 import { MAILTO_BODY_LIMIT, normalizeTemplates, pickupStats, type DncEntry } from '../shared/extras';
-import { docxXmlToText, isEmail, linkedinUrl, normalizePitch, type PitchData } from '../shared/pitch';
+import { docxXmlToText, isEmail, linkedinUrl, normalizePitch, pptxSlideXmlToText, type PitchData } from '../shared/pitch';
 import { parseDelimited } from '../shared/importer';
 import { isSafeSendKeys } from '../shared/hotkey';
 import { isValidDialUri } from '../shared/phone';
 import type { RowUpdate } from '../shared/sheetsync';
 import { normalizeSettings, TEXT_SIZES, type CallList, type CallRecord, type Lead, type Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
-import { briefLead, draftEmail, getClaudeConfig, improvePitch, saveClaudeConfig, tailorPitch, tidyNotes, writePitch } from './claude';
-import { IMPROVE_MAX_NOTES, type BriefRequest, type WritePitchRequest } from '../shared/assist';
+import { briefLead, draftEmail, getClaudeConfig, improvePitch, saveClaudeConfig, tailorPitch, tidyNotes, writeObjections, writePitch, writeVoicemail, type PitchSource } from './claude';
+import { IMPROVE_MAX_NOTES, SOURCE_PDF_MAX_BYTES, SOURCE_TEXT_MAX, type BriefRequest, type SourceDoc, type WriteObjectionsRequest, type WritePitchRequest, type WriteVoicemailRequest } from '../shared/assist';
 import { scriptResults } from '../shared/insights';
 import type { EmailDraftRequest, TidyRequest } from '../shared/assist';
 import { reportText, type LoggedError } from '../shared/insights';
@@ -192,6 +192,37 @@ async function restoreFrom(source: string): Promise<FileResult> {
   callInProgress = false;
   win.webContents.reload();
   return { ok: true, path: source };
+}
+
+/** The document attached for the next pitch Claude writes. Kept here, not in the window. */
+let pitchSource: PitchSource | null = null;
+
+/** The text of a Word, PowerPoint or plain text file. Null when the file is not something with text in it. */
+async function documentText(file: string): Promise<string | null> {
+  const ext = extname(file).toLowerCase();
+  const data = await readFile(file);
+  if (ext === '.docx') {
+    const zip = await JSZip.loadAsync(data);
+    const xml = await zip.file('word/document.xml')?.async('string');
+    if (!xml) throw new Error('it is not a Word document');
+    return docxXmlToText(xml);
+  }
+  if (ext === '.pptx') {
+    const zip = await JSZip.loadAsync(data);
+    const slides = Object.keys(zip.files)
+      .map((n) => ({ n, i: Number(/^ppt\/slides\/slide(\d+)\.xml$/.exec(n)?.[1] || 0) }))
+      .filter((x) => x.i > 0)
+      .sort((a, b) => a.i - b.i);
+    if (!slides.length) throw new Error('it is not a PowerPoint file');
+    const parts: string[] = [];
+    for (const sl of slides) {
+      const text = pptxSlideXmlToText(await zip.file(sl.n)!.async('string'));
+      if (text) parts.push(`Slide ${sl.i}:\n${text}`);
+    }
+    return parts.join('\n\n');
+  }
+  if (data.includes(0)) return null;
+  return data.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
 }
 
 function removeDbFiles(file: string): void {
@@ -428,21 +459,52 @@ function registerIpc(): void {
     const name = basename(file, extname(file));
     try {
       const ext = extname(file).toLowerCase();
-      const data = await readFile(file);
-      if (ext === '.docx') {
-        const zip = await JSZip.loadAsync(data);
-        const xml = await zip.file('word/document.xml')?.async('string');
-        if (!xml) throw new Error('it is not a Word document');
-        return { name, text: docxXmlToText(xml) };
-      }
       if (ext === '.pdf' || ext === '.doc') {
         return { name, text: '', error: `${ext.slice(1).toUpperCase()} files cannot be read. Save the pitch as a Word (.docx) or text file, or copy and paste it in.` };
       }
-      if (data.includes(0)) return { name, text: '', error: 'That file is not text. Use a Word (.docx) or text file, or copy and paste the pitch in.' };
-      return { name, text: data.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') };
+      const text = await documentText(file);
+      if (text == null) return { name, text: '', error: 'That file is not text. Use a Word (.docx) or text file, or copy and paste the pitch in.' };
+      return { name, text };
     } catch (e) {
       return { name, text: '', error: `Could not read ${basename(file)}: ${errorText(e)}` };
     }
+  });
+  // A document for Claude to learn from when it writes a pitch (an agenda, a brochure). It stays in this process:
+  // the window only gets its name and size, and the next "write the pitch" request sends it along.
+  handle('pickPitchSource', async (): Promise<SourceDoc | null> => {
+    if (!win) return null;
+    const pick = await dialog.showOpenDialog(win, {
+      title: 'Attach a document for Claude to read',
+      properties: ['openFile'],
+      filters: [{ name: 'Documents', extensions: ['pdf', 'docx', 'pptx', 'txt', 'md'] }, { name: 'All files', extensions: ['*'] }],
+    });
+    if (pick.canceled || !pick.filePaths[0]) return null;
+    const file = pick.filePaths[0];
+    const name = basename(file).slice(0, 120);
+    const ext = extname(file).toLowerCase();
+    pitchSource = null;
+    try {
+      if (ext === '.doc' || ext === '.ppt') {
+        return { name, kind: 'text', size: 0, error: `Old ${ext.slice(1).toUpperCase()} files cannot be read. Save it as PDF or as ${ext === '.doc' ? 'Word (.docx)' : 'PowerPoint (.pptx)'} and attach that.` };
+      }
+      if (ext === '.pdf') {
+        const data = await readFile(file);
+        if (data.length > SOURCE_PDF_MAX_BYTES) return { name, kind: 'pdf', size: data.length, error: 'That PDF is larger than 10 MB. Attach a smaller one, or only the pages that matter.' };
+        if (data.subarray(0, 5).toString('latin1') !== '%PDF-') return { name, kind: 'pdf', size: data.length, error: 'That file is not a PDF.' };
+        pitchSource = { name, pdf: data.toString('base64') };
+        return { name, kind: 'pdf', size: data.length };
+      }
+      const text = (await documentText(file))?.trim();
+      if (text == null) return { name, kind: 'text', size: 0, error: 'That file cannot be read. Attach a PDF, Word (.docx), PowerPoint (.pptx) or text file.' };
+      if (!text) return { name, kind: 'text', size: 0, error: `${name} has no text in it.` };
+      pitchSource = { name, text: text.slice(0, SOURCE_TEXT_MAX) };
+      return { name, kind: 'text', size: Math.min(text.length, SOURCE_TEXT_MAX), cut: text.length > SOURCE_TEXT_MAX };
+    } catch (e) {
+      return { name, kind: 'text', size: 0, error: `Could not read ${name}: ${errorText(e)}` };
+    }
+  });
+  handle('clearPitchSource', () => {
+    pitchSource = null;
   });
   handle('openDownloads', async () => {
     await shell.openExternal('https://github.com/Lp21-Apps/Auto-Dialer/releases/latest');
@@ -592,7 +654,18 @@ function registerIpc(): void {
     return { ok: true, path: dir };
   });
 
-  handle('claudeWritePitch', (r: WritePitchRequest) => writePitch({ brief: String(r?.brief ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? '') }));
+  handle('claudeWritePitch', (r: WritePitchRequest) => {
+    // The attached document stays until the box it was attached in closes (clearPitchSource), so one document can
+    // serve the pitch, the objection answers and the voicemails written in one go.
+    return writePitch({ brief: String(r?.brief ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? '') }, r?.useDocument ? pitchSource : null);
+  });
+  handle('claudeWriteObjections', (r: WriteObjectionsRequest) =>
+    writeObjections({
+      pitch: String(r?.pitch ?? ''), wish: String(r?.wish ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? ''),
+      have: Array.isArray(r?.have) ? r.have.map((t) => String(t)).slice(0, 30) : [],
+    }, r?.useDocument ? pitchSource : null));
+  handle('claudeWriteVoicemail', (r: WriteVoicemailRequest) =>
+    writeVoicemail({ pitch: String(r?.pitch ?? ''), wish: String(r?.wish ?? ''), repName: String(r?.repName ?? ''), rules: String(r?.rules ?? '') }, r?.useDocument ? pitchSource : null));
   // The results and notes for the pitch are read here, from the database, not taken from the page.
   handle('claudeImprovePitch', (r: { script: string; pitch: string; repName: string; rules: string; wish: string }) => {
     const script = String(r?.script ?? '');

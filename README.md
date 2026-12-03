@@ -192,6 +192,46 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+## Stars, your own columns, and Claude from one document (1.16)
+
+- **Star a lead.** The ☆ at the end of a row marks a lead you want to keep an eye on. A starred lead is called
+  first (once a day, like a warm lead), carries the Warm mark, and shows by itself under the **Starred** filter.
+  Click the star again to take it off.
+- **Choose your columns.** The **Columns** button above the list hides the columns you do not need (Timezone,
+  Industry, Country, Company, Job Title, Name, Mobile, Work Number, Email, Notes). This only hides them: nothing
+  is deleted, search still finds the hidden details, they are in the Edit box and in every export, and **Show all
+  columns** brings them back. Status, Calls and the buttons always stay.
+- **The right voicemail shows by itself.** When your voicemail text has several messages under headings (First
+  voicemail:, Second voicemail:, Last voicemail:), the Voicemail tab shows the one that fits the lead: the first on
+  the first call, the second on the next, the last from then on. **Show all** shows them together.
+- **A document for objection answers and voicemails.** Write with Claude in the Objections and Voicemail tabs now
+  opens a small box where you can attach a document too. With a document it works even before you have a pitch.
+- **Write everything in one go.** In Pitch > Write with Claude, tick **Write everything in one go**: Claude writes
+  the pitch, then the objection answers and the three voicemails, from your description and the document.
+- **Results per industry.** My results has a By industry table: calls, picked up, pitched and meetings.
+- **Retries at the hour people pick up.** A lead that did not answer still comes back in the other half of the
+  day. Once you have enough calls (8 or more for that country and hour), the retry aims at the hour that country
+  picks up best for you, when it is clearly better than the first possible moment.
+- **Import remembers your columns.** When you match the columns of a sheet by hand, the app remembers it for
+  that header row. The next sheet with the same headers is matched the same way, with a note saying so.
+- **Shortcut card.** Press **?** for every key on one card.
+
+## More that Claude writes for you (1.15)
+
+All three need the Claude API key (Pitch > Claude setup) and work from the pitch that is selected.
+
+- **A pitch from a document.** In Pitch > Write with Claude, press **Attach a document** and choose an agenda, a
+  brochure or a one-pager: PDF, Word (.docx), PowerPoint (.pptx) or a text file. Claude reads it and writes the
+  pitch about it. You can add what you want from the call, or leave the description empty. The document is sent to
+  Claude for that one request and is not stored in the app. A PDF may be up to 10 MB.
+- **Objection answers.** In the Objections tab, **Write with Claude** works out the objections your pitch is likely
+  to meet and writes a short answer to each. You can name the ones you hear most. They are added to your list;
+  the answers you already have are never changed.
+- **Voicemails.** In the Voicemail tab, **Write with Claude** writes three short messages from your pitch: a first
+  one, a second one and a last one. It asks before replacing a text you already have.
+
+Read what Claude writes before you use it, and fill in anything it left in [brackets].
+
 ## Better timed retries and lower rows (1.14)
 
 - **Try again at another time of day** (on by itself; Settings > Calling > Call again switches it off). Someone who does not pick up at 10:00

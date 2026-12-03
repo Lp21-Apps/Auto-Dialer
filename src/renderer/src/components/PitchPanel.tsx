@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { fillPitch, pitchBlocks, pitchHighlights, pitchParts, type PitchData } from '../../../shared/pitch';
+import { fillPitch, pitchBlocks, pitchHighlights, pitchParts, splitVoicemails, voicemailFor, type PitchData } from '../../../shared/pitch';
 import { uid } from '../../../shared/types';
 import {
   clearTailored, confirmBox, copyTailorPrompt, engine, loadTailored, openModal, pasteTailored, promptBox, saveSettings, setPitch,
-  IMPROVE_EVERY_CALLS, setPitchTab, snoozeImprove, tag, tailorWithClaude, toast, useApp,
+  IMPROVE_EVERY_CALLS, setPitchTab, snoozeImprove, tag, tailorWithClaude, toast, useApp, openClaudeWrite,
 } from '../store';
 
 /** A pitch laid out for reading while talking: headings stand out, points are indented, the lead's details are marked. */
@@ -40,7 +40,9 @@ export function PitchPanel() {
   const tab = useApp((s) => s.pitchTab);
   const setTab = setPitchTab;
   const [vmEdit, setVmEdit] = useState(false);
+  const [vmAll, setVmAll] = useState(false);
   const [openObj, setOpenObj] = useState('');
+  const assist = useApp((s) => s.assist);
   const change = (next: PitchData, now = false) => setPitch(next, now);
 
   // The lead the pitch is for: the one on the call, or the one coming up next.
@@ -99,6 +101,10 @@ export function PitchPanel() {
   const size = (delta: number) => void saveSettings({ ...settings, pitchFontSize: settings.pitchFontSize + delta }, true);
   const shown = showTailored ? tailoredText : active ? fillPitch(active.text, engine.current, settings.repName) : '';
   const who = target ? target.name || target.number : '';
+  // The voicemail that fits this lead: by the calls made to them so far.
+  const vmParts = splitVoicemails(data.voicemail);
+  const vmCalls = target?.attempts || 0;
+  const vmPick = target ? voicemailFor(vmParts, vmCalls) : -1;
 
   return (
     <aside className={'card pitch' + (settings.pitchWide ? ' wide' : '')} data-testid="pitch-panel" aria-label="Pitch script">
@@ -133,10 +139,22 @@ export function PitchPanel() {
               <div className="small muted">Saved as you type. {'{first name}'}, {'{company}'} and {'{my name}'} are filled in for the lead you are calling.</div>
             </>
           ) : (
-            <div className="answer pitchBody" data-testid="vm-read"><PitchText text={fillPitch(data.voicemail, target, settings.repName)} highlights={pitchHighlights(target)} /></div>
+            <>
+              {vmPick >= 0 && !vmAll && (
+                <div className="vmWhich" data-testid="vm-which">
+                  <b>{vmParts[vmPick].label}</b>
+                  <span className="muted small"> {target ? `${vmCalls === 0 ? 'first call' : 'call ' + (vmCalls + 1)} to ${who || 'this lead'}` : ''}</span>
+                </div>
+              )}
+              <div className="answer pitchBody" data-testid="vm-read"><PitchText text={fillPitch(vmPick >= 0 && !vmAll ? vmParts[vmPick].text : data.voicemail, target, settings.repName)} highlights={pitchHighlights(target)} /></div>
+            </>
           )}
           <div className="row">
             {data.voicemail.trim() && <button data-testid="vm-edit" className={vmEdit ? 'primary' : ''} onClick={() => setVmEdit((v) => !v)}>{vmEdit ? 'Done' : 'Write / edit'}</button>}
+            {vmPick >= 0 && !vmEdit && <button className="ghost" data-testid="vm-all" aria-pressed={vmAll} title="The app shows the voicemail that fits this lead: the first one on the first call, then the second, then the last" onClick={() => setVmAll((v) => !v)}>{vmAll ? 'Show the one for this lead' : `Show all ${vmParts.length}`}</button>}
+            <button className="adv" data-testid="vm-write" disabled={assist !== ''} title="Claude writes three short voicemails from your pitch or from a document: a first one, a second one and a last one" onClick={() => { setVmEdit(false); openClaudeWrite('voicemail'); }}>
+              {assist === 'voicemail' ? 'Writing…' : 'Write with Claude'}
+            </button>
             <button data-testid="vm-log" disabled={!engine.callInProgress} title="Saves the call as Voicemail and moves on" onClick={() => tag('Voicemail')}>Message left: log Voicemail</button>
           </div>
         </div>
@@ -150,7 +168,12 @@ export function PitchPanel() {
               {openObj === o.id && <div className="answer" data-testid="objection-answer">{fillPitch(o.answer, target, settings.repName) || <span className="muted">No answer written yet.</span>}</div>}
             </div>
           ))}
-          <button className="ghost small" data-testid="objections-edit" onClick={() => openModal({ type: 'objections' })}>Edit the answers</button>
+          <div className="row">
+            <button className="small adv" data-testid="objections-write" disabled={assist !== ''} title="Claude works out the objections your pitch is likely to meet and writes an answer to each. They are added to your list." onClick={() => openClaudeWrite('objections')}>
+              {assist === 'objections' ? 'Writing…' : 'Write with Claude'}
+            </button>
+            <button className="ghost small" data-testid="objections-edit" onClick={() => openModal({ type: 'objections' })}>Edit the answers</button>
+          </div>
         </div>
       )}
       {tab === 'pitch' && (<>

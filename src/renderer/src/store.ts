@@ -4,12 +4,12 @@ import type { Dialer } from '../../shared/dialer';
 import {
   callLogSheet, exportRows, EXPORT_COLS, fileBase, resultsSheet, toCsv, CALL_LOG_COLS, callLogRows, CRM_COLS, crmRows, crmSheet, toTsv,
 } from '../../shared/exporter';
-import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type LeadFields } from '../../shared/importer';
+import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type LeadFields, rememberMapping } from '../../shared/importer';
 import { parseHotkey } from '../../shared/hotkey';
 import { buildDialUri, cleanDial, cleanNumber, isValidDialUri, recleanLead } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
-import { addPickup, fillTemplate, leadHistory, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
+import { addPickup, fillTemplate, leadHistory, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats, provenPickup } from '../../shared/extras';
 import { guessMapping } from '../../shared/importer';
 import { calendarEvent, dayStart, groupAgenda, type AgendaItem, type Objection, type SearchHit } from '../../shared/daily';
 import { normalizePitch, type PitchData } from '../../shared/pitch';
@@ -20,7 +20,7 @@ import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import { isArchiveName, requeued, scriptResults, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
 import type { EmailDraft, ImprovedPitch } from '../../shared/assist';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
-import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
+import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListColumn, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
 /* ---------- UI state --------------------------------------------------------- */
 
@@ -43,6 +43,8 @@ export type ModalState =
   | { type: 'stale' }
   | { type: 'emailDraft'; leadId: string; subject: string; body: string }
   | { type: 'writePitch' }
+  | { type: 'claudeWrite'; kind: 'objections' | 'voicemail' }
+  | { type: 'keys' }
   | { type: 'improvePitch'; scriptId: string }
   | null;
 
@@ -108,7 +110,7 @@ interface AppState {
   /** The step of the guided tour that is showing. Null when the tour is not running. */
   tour: number | null;
   /** Claude is working on the notes or on an email. */
-  assist: '' | 'tidy' | 'email' | 'write' | 'improve';
+  assist: '' | 'tidy' | 'email' | 'write' | 'improve' | 'objections' | 'voicemail';
   /** Row to scroll into view. */
   focus: { id: string; n: number } | null;
   /** Bumped when a status was tagged, so the notes box gives up focus. */
@@ -240,8 +242,12 @@ export const engine = new SessionEngine({
   // that does not answer goes back in line like any other, so the session never circles around the same few people.
   priority: (lead) => {
     const { view } = get();
-    return view.warmFirst && !view.sort && (lead.lastCalledAt || 0) < dayStart() && !skipped.has(lead.id) && warmNow().has(lead.id);
+    if (view.sort || (lead.lastCalledAt || 0) >= dayStart() || skipped.has(lead.id)) return false;
+    // A starred lead goes first without asking. The other warm leads do with "Warm first".
+    return !!lead.starred || (view.warmFirst && warmNow().has(lead.id));
   },
+  // Retries aim at the hour this country picks up best, by the rep's own calls.
+  pickupChance: (lead, at) => provenPickup(get().pickup, lead.country, new Date(at).getHours()),
   // The pitch counts for a call only while it is in front of the rep.
   scriptName: () => {
     const { settings, pitch } = get();
@@ -890,20 +896,82 @@ function freshName(base: string): string {
 }
 
 /** Have Claude write a first pitch from a description of the offer. It is added as a new pitch for the rep to read. */
-export async function writePitchWithClaude(brief: string): Promise<boolean> {
+export async function writePitchWithClaude(brief: string, useDocument = false): Promise<boolean> {
   const data = get().pitch;
   if (!data || needKey() || get().assist) return false;
-  if (!brief.trim()) {
-    toast('Say in a few words what you sell and to whom.');
+  if (!brief.trim() && !useDocument) {
+    toast('Say in a few words what you sell and to whom, or attach a document.');
     return false;
   }
   set({ assist: 'write' });
   try {
-    const text = await window.api.claudeWritePitch({ brief, repName: get().settings.repName, rules: get().settings.tailorRules });
+    const text = await window.api.claudeWritePitch({ brief, repName: get().settings.repName, rules: get().settings.tailorRules, useDocument });
     const id = uid();
     setPitch({ ...(get().pitch || data), scripts: [...(get().pitch || data).scripts, { id, name: freshName('Pitch by Claude'), text }], activeId: id }, true);
     set({ pitchTab: 'pitch' });
     toast('Claude wrote a pitch. Read it through and fill in anything in [brackets].', 7000);
+    return true;
+  } catch (e) {
+    toast(errText(e), 8000);
+    return false;
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/** Open the box where Claude is asked for objection answers or voicemails. Without a key it leads to the setup. */
+export function openClaudeWrite(kind: 'objections' | 'voicemail'): void {
+  if (needKey() || get().assist) return;
+  openModal({ type: 'claudeWrite', kind });
+}
+
+/**
+ * Have Claude write answers to the objections the selected pitch is likely to meet. They are added to the rep's
+ * list: answers already there are never changed.
+ */
+export async function writeObjectionsWithClaude(wish = '', useDocument = false): Promise<number> {
+  if (needKey() || get().assist) return 0;
+  const pitch = activePitchText().trim();
+  if (!pitch && !useDocument) {
+    toast('Write your pitch first, or attach a document: Claude works out the objections from it.', 6000);
+    return 0;
+  }
+  set({ assist: 'objections' });
+  try {
+    const have = get().objections;
+    const found = await window.api.claudeWriteObjections({ pitch, wish, have: have.map((o) => o.title), repName: get().settings.repName, rules: get().settings.tailorRules, useDocument });
+    const known = new Set(have.map((o) => o.title.trim().toLowerCase()));
+    const fresh = found.filter((o) => !known.has(o.title.trim().toLowerCase())).slice(0, Math.max(0, 30 - have.length));
+    if (!fresh.length) {
+      toast(have.length >= 30 ? 'The list is full (30 answers). Delete some first.' : 'Claude had nothing new to add.', 6000);
+      return 0;
+    }
+    await saveObjections([...get().objections, ...fresh.map((o) => ({ id: uid(), title: o.title, answer: o.answer }))]);
+    toast(`Claude added ${fresh.length} objection answer${fresh.length === 1 ? '' : 's'}. Read them through and fill in anything in [brackets].`, 7000);
+    return fresh.length;
+  } catch (e) {
+    toast(errText(e), 8000);
+    return 0;
+  } finally {
+    set({ assist: '' });
+  }
+}
+
+/** Have Claude write voicemail scripts from the selected pitch. They replace what is in the Voicemail tab. */
+export async function writeVoicemailWithClaude(wish = '', useDocument = false, sure = false): Promise<boolean> {
+  const data = get().pitch;
+  if (!data || needKey() || get().assist) return false;
+  const pitch = activePitchText().trim();
+  if (!pitch && !useDocument) {
+    toast('Write your pitch first, or attach a document: Claude writes the voicemails from it.', 6000);
+    return false;
+  }
+  if (!sure && data.voicemail.trim() && !(await confirmBox('Write voicemails with Claude', 'This replaces the voicemail text you have now.', 'Replace it'))) return false;
+  set({ assist: 'voicemail' });
+  try {
+    const text = await window.api.claudeWriteVoicemail({ pitch, wish, repName: get().settings.repName, rules: get().settings.tailorRules, useDocument });
+    setPitch({ ...(get().pitch || data), voicemail: text }, true);
+    toast('Claude wrote three voicemails. Read them through and fill in anything in [brackets].', 7000);
     return true;
   } catch (e) {
     toast(errText(e), 8000);
@@ -1069,7 +1137,7 @@ export function setPitch(next: PitchData, now = false): void {
   else pitchTimer = setTimeout(save, 600);
 }
 
-const activePitchText = () => {
+export const activePitchText = () => {
   const p = get().pitch;
   return p?.scripts.find((s) => s.id === p.activeId)?.text || '';
 };
@@ -1474,7 +1542,11 @@ export async function importRows(rows: string[][], map: FieldKey[], hasHeader: b
     return false;
   }
   const s = get().settings;
-  if (!quiet && s.skipDuplicates !== skipDuplicates) void saveSettings({ ...s, skipDuplicates }, true);
+  if (!quiet) {
+    // The column choices are remembered for this header row, so the same sheet is matched the same way next time.
+    const importMaps = hasHeader ? rememberMapping(s.importMaps, rows[0], map) : s.importMaps;
+    if (s.skipDuplicates !== skipDuplicates || importMaps !== s.importMaps) void saveSettings({ ...s, skipDuplicates, importMaps }, true);
+  }
   const listId = engine.listId;
   const result = buildLeads(rows, {
     listId,
@@ -1551,6 +1623,20 @@ export function saveCallNote(): void {
   const l = engine.current;
   if (l && engine.addNote(l.id, engine.state.notes)) toast('Note saved for ' + leadName(l.id) + '.');
 }
+
+/** Put a star on a lead, or take it off. Starred leads are called first. */
+export function toggleStar(id: string): void {
+  const l = engine.leads.find((x) => x.id === id);
+  if (l) engine.setStar(id, !l.starred);
+}
+
+/** Show or hide a column of the list. Hiding never touches the data. */
+export function toggleColumn(col: ListColumn): void {
+  const s = get().settings;
+  const hidden = s.hiddenColumns.includes(col) ? s.hiddenColumns.filter((c) => c !== col) : [...s.hiddenColumns, col];
+  void saveSettings({ ...s, hiddenColumns: hidden }, true);
+}
+export const showAllColumns = () => void saveSettings({ ...get().settings, hiddenColumns: [] }, true);
 
 /** Add a note to any lead from its row. */
 export async function addNoteTo(id: string): Promise<void> {

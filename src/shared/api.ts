@@ -3,7 +3,7 @@ import type { AgendaItem, CalendarEvent, Objection, SearchHit } from './daily';
 import type { DncEntry, Elsewhere, EmailTemplate, PickupStats } from './extras';
 import type { PitchData } from './pitch';
 import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
-import type { BriefRequest, EmailDraft, EmailDraftRequest, ImprovedPitch, TidyRequest, WritePitchRequest } from './assist';
+import type { BriefRequest, EmailDraft, EmailDraftRequest, ImprovedPitch, SourceDoc, TidyRequest, WriteObjectionsRequest, WritePitchRequest, WriteVoicemailRequest } from './assist';
 import type { ResultRow } from './insights';
 import type { TailorModel, TailorRequest } from './tailor';
 import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
@@ -144,6 +144,11 @@ export interface Api {
   claudeTidy(req: TidyRequest): Promise<string>;
   /** A first pitch written by Claude from the rep's description of the offer. */
   claudeWritePitch(req: WritePitchRequest): Promise<string>;
+  /** Choose a document (PDF, Word, PowerPoint, text) for Claude to read when it writes the next pitch. */
+  pickPitchSource(): Promise<SourceDoc | null>;
+  clearPitchSource(): Promise<void>;
+  claudeWriteObjections(req: WriteObjectionsRequest): Promise<{ title: string; answer: string }[]>;
+  claudeWriteVoicemail(req: WriteVoicemailRequest): Promise<string>;
   /** A pitch improved by Claude from the results and notes of the calls made with it (read from the database). */
   claudeImprovePitch(req: { script: string; pitch: string; repName: string; rules: string; wish: string }): Promise<ImprovedPitch>;
   /** Three lines to read before calling someone again. */

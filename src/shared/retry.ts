@@ -31,8 +31,12 @@ export function dayPart(lead: ZoneSource, at: number): DayPart {
  * more after the last call, that is inside calling hours and in the other half of the lead's day. If the other half
  * never falls inside calling hours (hours of 9 to 12, say), only the wait counts, so no lead waits forever.
  * It depends only on the last call, so once that moment has passed the lead stays ready.
+ *
+ * With `chance` (how likely a call at a given moment is to be picked up, from the rep's own results) the retry aims
+ * at the best hour inside that other half of the day, not just at its first minute. An hour has to be clearly
+ * better to be worth the longer wait.
  */
-export function retryTime(lead: RetrySource, s: HoursSettings): number | null {
+export function retryTime(lead: RetrySource, s: HoursSettings, chance?: (at: number) => number): number | null {
   const last = lead.lastCalledAt;
   if (!lead.pendingRetry || !last) return null;
   const earliest = last + RETRY_GAP_MS;
@@ -41,9 +45,32 @@ export function retryTime(lead: RetrySource, s: HoursSettings): number | null {
   for (let t = earliest; t <= last + LOOK_AHEAD_MS; t += STEP_MS) {
     if (!inCallingHours(lead, s, t)) continue;
     if (anyTime == null) anyTime = t;
-    if (dayPart(lead, t) !== tried) return t;
+    if (dayPart(lead, t) !== tried) return chance ? bestIn(lead, s, t, tried, chance) : t;
   }
   return anyTime ?? earliest;
+}
+
+/** A better hour has to beat the first possible one by this much (pickup chance, 0 to 1). */
+export const RETRY_BETTER_BY = 0.05;
+
+/** The best moment from `from` to the end of that half of the lead's day, on the hour. */
+function bestIn(lead: RetrySource, s: HoursSettings, from: number, tried: DayPart, chance: (at: number) => number): number {
+  let best = from;
+  let top = chance(from);
+  // Whole hours after the first possible moment, at most twelve of them (half a day).
+  const firstHour = Math.ceil(from / 3_600_000) * 3_600_000;
+  for (let t = firstHour === from ? from + 3_600_000 : firstHour; t < from + 12 * 3_600_000; t += 3_600_000) {
+    if (dayPart(lead, t) === tried) break;
+    if (!inCallingHours(lead, s, t)) continue;
+    // The last hour before closing is no use: the call would start as the lead leaves.
+    if (!inCallingHours(lead, s, t + 30 * 60 * 1000)) continue;
+    const c = chance(t);
+    if (c > top + RETRY_BETTER_BY) {
+      top = c;
+      best = t;
+    }
+  }
+  return best;
 }
 
 /** The same, or null when that moment is now or has passed. */

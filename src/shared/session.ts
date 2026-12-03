@@ -34,6 +34,8 @@ export interface EngineHost {
   callOrder?(leads: Lead[]): Lead[];
   /** A lead the rep wants called before the others (a warm lead), even when it is waiting for a retry. */
   priority?(lead: Lead): boolean;
+  /** How likely this lead is to pick up at a moment, from the rep's own results (0 to 1). Aims retries at good hours. */
+  pickupChance?(lead: Lead, at: number): number;
   /** Is this lead's number on the do-not-call list? Such a lead is never dialed by the session. */
   isBlocked?(lead: Lead): boolean;
   /** A lead was removed (Not Interested, Wrong Number): put its number on the do-not-call list. */
@@ -258,7 +260,7 @@ export class SessionEngine {
     let at: number | null;
     if (hit && hit.key === key) at = hit.at;
     else {
-      at = retryTime(l, s);
+      at = retryTime(l, s, this.host.pickupChance ? (t) => this.host.pickupChance!(l, t) : undefined);
       if (at != null) this.retryCache.set(l.id, { key, at });
     }
     return at != null && at > now ? at : null;
@@ -880,6 +882,14 @@ export class SessionEngine {
   }
 
   /** Add a note to a lead at any time, without tagging a status. */
+  /** Put a star on a lead, or take it off. */
+  setStar(id: string, on: boolean): void {
+    const next = this.patch(id, { starred: on });
+    if (!next) return;
+    this.host.saveLeads([next]);
+    this.host.changed();
+  }
+
   addNote(id: string, text: string): boolean {
     const l = this.leads.find((x) => x.id === id);
     const note = text.trim();
