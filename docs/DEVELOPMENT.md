@@ -152,3 +152,14 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - **Reading view (1.11.1)**: `pitchBlocks`, `pitchParts` and `pitchHighlights` in `src/shared/pitch.ts` turn the plain text
   into headings, points and marked words. The text content of `pitch-read` stays the same as the plain text, which the
   tests rely on. `Settings.pitchWide` is the big view.
+
+## Learning from calls (1.12.0)
+
+- **Lead time**: `src/shared/zones.ts` maps a country (or dialing code) to its main time zone and works out the difference
+  to this computer's clock with `Intl`. `zoneOf()` in `hours.ts` prefers the CRM's cell. The time functions take a whole
+  lead (`ZoneSource`) as well as a plain cell. Unit tests run with `TZ=Europe/Skopje` (see `vitest.config.ts`).
+- **Pitch per call**: `CallRecord.script` (database column `script`, schema version 8) is the name of the pitch showing when
+  the result was tapped (`EngineHost.scriptName`). `scriptResults`, `bestScript` and `funnel` in `insights.ts` feed My results.
+- **Claude**: `writePitch`, `improvePitch` and `briefLead` in `src/main/claude.ts`, prompts in `src/shared/assist.ts`.
+  The numbers and notes for an improvement are read from the database in the main process, not taken from the page.
+- **Keeps improving**: `PitchScript.reviewedCalls` and `IMPROVE_EVERY_CALLS` decide when the Pitch panel offers it.

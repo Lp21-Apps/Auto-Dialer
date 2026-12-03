@@ -3,7 +3,7 @@ import type { AgendaItem, CalendarEvent, Objection, SearchHit } from './daily';
 import type { DncEntry, Elsewhere, EmailTemplate, PickupStats } from './extras';
 import type { PitchData } from './pitch';
 import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
-import type { EmailDraft, EmailDraftRequest, TidyRequest } from './assist';
+import type { BriefRequest, EmailDraft, EmailDraftRequest, ImprovedPitch, TidyRequest, WritePitchRequest } from './assist';
 import type { ResultRow } from './insights';
 import type { TailorModel, TailorRequest } from './tailor';
 import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
@@ -142,6 +142,12 @@ export interface Api {
   onUpdateStatus(cb: (status: UpdateStatus) => void): () => void;
   /** Rough call notes rewritten by Claude as a short record with a next step. */
   claudeTidy(req: TidyRequest): Promise<string>;
+  /** A first pitch written by Claude from the rep's description of the offer. */
+  claudeWritePitch(req: WritePitchRequest): Promise<string>;
+  /** A pitch improved by Claude from the results and notes of the calls made with it (read from the database). */
+  claudeImprovePitch(req: { script: string; pitch: string; repName: string; rules: string; wish: string }): Promise<ImprovedPitch>;
+  /** Three lines to read before calling someone again. */
+  claudeBrief(req: BriefRequest): Promise<string>;
   /** A follow-up email drafted by Claude from the notes. */
   claudeEmail(req: EmailDraftRequest): Promise<EmailDraft>;
   /** Open Windows voice typing for the box that has the cursor. */

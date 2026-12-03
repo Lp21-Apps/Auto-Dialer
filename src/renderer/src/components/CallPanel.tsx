@@ -10,7 +10,8 @@ import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isCallbackDue, isDone, statusDef, statusLabel, statusToken } from '../../../shared/statuses';
 import { linkedinUrl } from '../../../shared/pitch';
 import { describeView } from '../../../shared/view';
-import { dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import type { Lead } from '../../../shared/types';
+import { briefFor, dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -40,6 +41,28 @@ function BestTime({ country }: { country: string }) {
   return (
     <div className="small muted adv" data-testid="best-time">
       {best.some((h) => h.hour === hour) ? `Good time: people in ${country} pick up most around now.` : `People in ${country} pick up most around ${hours} (from your own calls).`}
+    </div>
+  );
+}
+
+/** Three lines from Claude before calling someone again: what happened, what they care about, how to open. */
+function Brief({ lead }: { lead: Lead }) {
+  const brief = useApp((s) => s.briefs[lead.id]);
+  // Only for someone with a past: there is nothing to brief on before a first call without notes.
+  if (!(lead.attempts || 0) && !lead.notes.trim()) return null;
+  return (
+    <div className="brief adv" data-testid="brief">
+      {brief?.text && (
+        <div className="briefText" data-testid="brief-text">
+          {brief.text.split('\n').map((line, i) => {
+            const m = /^([^:]{3,20}):\s*(.*)$/.exec(line);
+            return <div key={i}>{m ? (<><b>{m[1]}:</b> {m[2]}</>) : line}</div>;
+          })}
+        </div>
+      )}
+      <button className="small" data-testid="btn-brief" disabled={!!brief?.busy} title="Claude reads the earlier calls and notes and tells you in three lines where you left off" onClick={() => void briefFor(lead.id)}>
+        {brief?.busy ? 'Reading the history…' : brief?.text ? 'Brief me again' : 'Brief me before this call'}
+      </button>
     </div>
   );
 }
@@ -120,6 +143,7 @@ function CurrentCard() {
           </div>
           {timeAdvice(next) && !isCallbackDue(next) && <div className="timeWarn" data-testid="time-warn">{timeAdvice(next)}</div>}
           <BestTime country={next.country} />
+          <Brief lead={next} />
           <div className="muted small" style={{ marginTop: 6 }}>
             {done} of {leads.length} done. Press <b>{state.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.
           </div>
@@ -165,6 +189,7 @@ function CurrentCard() {
       <h2 data-testid="current-name">{l.name || 'Unnamed lead'}</h2>
       <div className="sub">{sub || ' '}</div>
       {advice && <div className="timeWarn" data-testid="time-warn">{advice}</div>}
+      <Brief lead={l} />
       <dl>
         <dt>{viaWork ? 'Work number' : 'Mobile'}</dt>
         <dd>

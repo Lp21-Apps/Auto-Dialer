@@ -2,7 +2,11 @@ import Anthropic from '@anthropic-ai/sdk';
 import { app, net, safeStorage } from 'electron';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cleanTidied, emailSystem, emailUser, parseEmailDraft, tidySystem, tidyUser, type EmailDraft, type EmailDraftRequest, type TidyRequest } from '../shared/assist';
+import {
+  briefSystem, briefUser, cleanBrief, cleanTidied, emailSystem, emailUser, improvePitchSystem, improvePitchUser, parseEmailDraft, parseImproved,
+  tidySystem, tidyUser, writePitchSystem, writePitchUser,
+  type BriefRequest, type EmailDraft, type EmailDraftRequest, type ImprovedPitch, type ImprovePitchRequest, type TidyRequest, type WritePitchRequest,
+} from '../shared/assist';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, isTailorModel, tailorSystem, tailorUser, type TailorModel, type TailorRequest } from '../shared/tailor';
 
 /** The Claude connection: the API key (encrypted with Windows' own protection) and the chosen model. */
@@ -168,4 +172,51 @@ export async function draftEmail(req: EmailDraftRequest): Promise<EmailDraft> {
   );
   if (!draft.body) throw new Error('Claude returned an empty answer. Try again.');
   return draft;
+}
+
+/** Ask Claude to write a first pitch from the rep's description of what they sell. */
+export async function writePitch(req: WritePitchRequest): Promise<string> {
+  if (!String(req.brief || '').trim()) throw new Error('Say in a few words what you sell and to whom first.');
+  const text = cleanTailored(
+    await ask({
+      system: writePitchSystem({ repName: String(req.repName || ''), rules: String(req.rules || '') }),
+      user: writePitchUser(String(req.brief)),
+      maxTokens: 8000,
+      declined: 'Claude declined to write this pitch. Check your description for anything it might object to.',
+      tooLong: 'The answer was cut off because it was too long. Try again with a shorter description.',
+    }),
+  );
+  if (!text) throw new Error('Claude returned an empty answer. Try again.');
+  return text;
+}
+
+/** Ask Claude to improve a pitch from the rep's own results and call notes. */
+export async function improvePitch(req: ImprovePitchRequest): Promise<ImprovedPitch> {
+  if (!String(req.pitch || '').trim()) throw new Error('Write your pitch first: there is nothing to improve yet.');
+  const improved = parseImproved(
+    await ask({
+      system: improvePitchSystem({ repName: String(req.repName || ''), rules: String(req.rules || '') }),
+      user: improvePitchUser(req),
+      maxTokens: 16000,
+      declined: 'Claude declined to rewrite this pitch. Check the pitch and your notes for anything it might object to.',
+      tooLong: 'The answer was cut off because it was too long. Shorten the pitch and try again.',
+    }),
+  );
+  if (!improved.pitch) throw new Error('Claude returned an empty answer. Try again.');
+  return improved;
+}
+
+/** Ask Claude for three lines to read before calling someone again. */
+export async function briefLead(req: BriefRequest): Promise<string> {
+  const text = cleanBrief(
+    await ask({
+      system: briefSystem(),
+      user: briefUser(req),
+      maxTokens: 1500,
+      declined: 'Claude declined to write this brief.',
+      tooLong: 'The answer was cut off. Try again.',
+    }),
+  );
+  if (!text) throw new Error('Claude returned an empty answer. Try again.');
+  return text;
 }

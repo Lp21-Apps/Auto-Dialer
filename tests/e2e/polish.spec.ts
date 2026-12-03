@@ -305,7 +305,13 @@ async function fakeClaude() {
       const body = JSON.parse(data || '{}');
       const system = String(body.system?.[0]?.text || '');
       seen.push({ system, user: String(body.messages?.[0]?.content || '') });
-      const text = system.includes('follow-up email')
+      const text = system.includes('You write cold-call pitch scripts')
+        ? 'Opening:\nHi {first name}, this is {my name}. Do you have a minute?\n\nClose:\n- Book a **demo**'
+        : system.includes('You improve a cold-call pitch')
+        ? 'Changes:\n- Shorter opening, because people hung up early.\n- Added an answer about suppliers.\n---\nOpening:\nHi {first name}, quick question.\n\nIf they hesitate:\n- Many of our customers kept their supplier.'
+        : system.includes('You brief a sales rep')
+        ? 'Last time: she asked for prices.\nThey care about: cost.\nOpen with: Hi Maria, I have the prices you asked for.'
+        : system.includes('follow-up email')
         ? 'Subject: Prices for Shop Ltd\n\nHi Maria,\n\nThank you for the call. As agreed, I will send the prices by Friday.\n\nFilip'
         : '- Wants prices | has budget\nNext: send prices by Friday';
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -540,6 +546,10 @@ test('the pitch is laid out for reading: headings, points, the lead marked, and 
     await expect(read.locator('b')).toHaveText(['today']);
     expect(await read.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBe(17);
 
+    // The CRM gave no time difference: the lead's local time is worked out from the country.
+    await expect(page.getByTestId('current-tz')).toContainText('worked out from the country');
+    await expect(page.getByTestId('lead-tz').first()).toHaveText(/^[+-]\d/);
+
     // Big view: the panel takes most of the window, the call card stays reachable, and it is remembered.
     const width = async () => (await page.getByTestId('pitch-panel').boundingBox())!.width;
     const before = await width();
@@ -593,6 +603,109 @@ test('a Wrong Number lead comes back only when its number is changed', async () 
     await rows(page).filter({ hasText: 'Ivan Ivanov' }).getByRole('button', { name: 'Edit' }).click();
     await expect(page.getByTestId('edit-clean')).toContainText('+359884127799');
     await expect(page.getByTestId('edit-wrong-hint')).toHaveCount(0);
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('Claude writes and improves the pitch, briefs before a call, and My results shows the pitch table and the funnel', async () => {
+  const claude = await fakeClaude();
+  const profile = newProfile();
+  let a = await launch(profile, { AUTO_DIALER_CLAUDE_TEST_URL: claude.url });
+  let { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+    await key(page, 't');
+
+    // Without a key the button leads to the setup.
+    await page.getByTestId('pitch-write').click();
+    await page.getByTestId('write-pitch-brief').fill('We sell freight software to logistics companies. I want a demo.');
+    await page.getByTestId('write-pitch-go').click();
+    await expect(page.getByTestId('claude-modal')).toBeVisible();
+    await page.getByTestId('claude-key').fill('sk-ant-test-key');
+    await page.getByTestId('claude-save').click();
+    await expect(page.getByTestId('claude-modal')).toHaveCount(0);
+
+    // Claude writes a first pitch from the description: it becomes a new pitch, laid out for reading.
+    await page.getByTestId('pitch-write').click();
+    await page.getByTestId('write-pitch-brief').fill('We sell freight software to logistics companies. I want a demo.');
+    await page.getByTestId('write-pitch-go').click();
+    await expect(page.getByTestId('write-pitch-modal')).toHaveCount(0);
+    await expect(page.getByTestId('pitch-select')).toHaveValue(/.+/);
+    await expect(page.getByTestId('pitch-select').locator('option:checked')).toHaveText('Pitch by Claude');
+    await page.getByTestId('pitch-edit').click(); // Done: reading view
+    await expect(page.getByTestId('pitch-read').locator('.pLine.h')).toHaveText(['Opening:', 'Close:']);
+    expect(claude.seen.at(-1)!.user).toContain('We sell freight software');
+
+    // A call with the pitch open is counted for that pitch.
+    await page.getByTestId('btn-start').click();
+    await expect(page.getByTestId('current-name')).toHaveText('Ivan Ivanov');
+    await page.getByTestId('notes').fill('Already has a supplier');
+    await page.getByTestId('notes').blur();
+    await key(page, '4'); // Not Interested
+    await expect(page.getByTestId('current-name')).toHaveText('Maria Koleva');
+    await key(page, '1'); // No Answer: Maria will be called again
+    await key(page, 'p'); // pause on Elena
+
+    // Improve: Claude gets the pitch, the numbers and the note, and the result is reviewed before it is kept.
+    await page.getByTestId('pitch-improve').click();
+    await expect(page.getByTestId('improve-info')).toContainText('2 calls so far');
+    await page.getByTestId('improve-wish').fill('Shorter opening');
+    await page.getByTestId('improve-go').click();
+    await expect(page.getByTestId('improve-changes')).toContainText('Shorter opening, because people hung up early.');
+    const sent = claude.seen.at(-1)!.user;
+    expect(sent).toContain('Calls: 2');
+    expect(sent).toContain('Not interested: 1');
+    expect(sent).toContain('- [Not Interested] Already has a supplier');
+    expect(sent).toContain('<rep_asks>\nShorter opening\n</rep_asks>');
+    expect(sent).not.toContain('0884127731');
+    await page.getByTestId('improve-keep-new').click();
+    await expect(toastText(page)).toContainText('Saved as "Pitch by Claude v2"');
+    await expect(page.getByTestId('pitch-select').locator('option:checked')).toHaveText('Pitch by Claude v2');
+    await expect(page.getByTestId('pitch-select').locator('option')).toHaveText(['Pitch by Claude', 'Pitch by Claude v2']);
+    await expect(page.getByTestId('pitch-read')).toContainText('Many of our customers kept their supplier.');
+
+    // Brief: offered for someone who was called before, with the history sent along.
+    await page.getByTestId('filter').selectOption('all');
+    await key(page, '2'); // Elena: Pitched (asks for a follow-up)
+    await page.getByTestId('cb-none').click();
+    await expect(page.getByTestId('next-up')).toHaveText('Maria Koleva'); // paused: Maria is next
+    await page.getByTestId('btn-brief').click();
+    await expect(page.getByTestId('brief-text')).toContainText('Open with: Hi Maria, I have the prices you asked for.');
+    expect(claude.seen.at(-1)!.system).toContain('You brief a sales rep');
+    expect(claude.seen.at(-1)!.user).toContain('(today): No Answer');
+    expect(claude.seen.at(-1)!.user).toContain('Gatekeeper');
+
+    // My results: the funnel counts people, and each pitch has its own row.
+    await page.getByTestId('btn-results').click();
+    await expect(page.getByTestId('funnel-called')).toContainText('3');
+    await expect(page.getByTestId('funnel-reached')).toContainText('2');
+    await expect(page.getByTestId('funnel-pitched')).toContainText('1');
+    await expect(page.getByTestId('funnel-meetings')).toContainText('0');
+    const scripts = page.getByTestId('res-scripts').locator('tbody tr');
+    await expect(scripts).toHaveCount(2);
+    await expect(scripts.filter({ hasText: 'Pitch by Claude v2' })).toContainText('too few');
+    await page.keyboard.press('Escape');
+  } finally {
+    await a.close();
+    await claude.close();
+  }
+
+  // After 30 calls with a pitch the app offers to improve it; "Not now" waits for more calls.
+  const db = new Database(join(profile, 'auto-next-dialer.db'));
+  const lead = db.prepare("SELECT id, list_id FROM leads WHERE name = 'Ivan Ivanov'").get() as { id: string; list_id: string };
+  const add = db.prepare("INSERT INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, script) VALUES (?, ?, ?, ?, ?, 20, 'No Answer', '', 'uri', 'Pitch by Claude v2')");
+  for (let i = 0; i < 30; i++) add.run('bulk' + i, lead.id, lead.list_id, Date.now() - DAY - i * 60_000, Date.now() - DAY - i * 60_000 + 20_000);
+  db.close();
+  a = await launch(profile);
+  page = a.page;
+  try {
+    await expect(page.getByTestId('improve-hint')).toContainText('31 calls');
+    await page.getByTestId('improve-hint-later').click();
+    await expect(page.getByTestId('improve-hint')).toHaveCount(0);
   } finally {
     await a.close();
   }

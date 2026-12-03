@@ -52,6 +52,8 @@ export interface EngineHost {
   changed(): void;
   /** Scroll this lead's row into view. */
   focusLead?(id: string): void;
+  /** The name of the pitch the rep has in front of them, or '' when the Pitch panel is closed. */
+  scriptName?(): string;
   /** The session ran out of leads to call and stopped by itself. */
   finished?(calls: number): void;
   /** A status was tagged: take focus out of the notes box so 1/2/3 tag the next call. */
@@ -563,6 +565,7 @@ export class SessionEngine {
       note,
       source: this.host.dialSource(),
       userName: settings.repName || undefined,
+      script: this.host.scriptName?.() || undefined,
     };
 
     this.undoStack.push({

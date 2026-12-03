@@ -9,7 +9,7 @@ import { leadTime, zoneOf } from '../../../shared/hours';
 import { statusDef, statusToken } from '../../../shared/statuses';
 import { bestHours, type EmailTemplate } from '../../../shared/extras';
 import { MAX_LEADS_PER_LIST, TEXT_SIZES, uid } from '../../../shared/types';
-import { EmailDraftModal, ResultsModal, StaleModal } from './Extras';
+import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, WritePitchModal } from './Extras';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
@@ -1534,6 +1534,10 @@ function HelpModal() {
           <li><b>Meeting Booked</b> (key 7) is for a call that ends with a meeting agreed. It asks when the meeting is, counts apart from Pitched, and the dialer never calls that lead by itself.</li>
           <li><b>Agenda</b> (key A) shows every callback, follow-up and meeting that is overdue, today or tomorrow, from all your lists. <b>Find</b> (key F) finds a person in any list.</li>
           <li><b>Quick notes:</b> the buttons under the notes box add a phrase with one tap. Change them in Settings.</li>
+          <li><b>Pitch by Claude:</b> &quot;Write with Claude&quot; writes a first pitch from your description. &quot;Improve with Claude&quot; rewrites it from your own results and call notes, and you choose whether to keep it. After every 30 calls with a pitch the app offers to improve it again.</li>
+          <li><b>Which pitch works:</b> keep the Pitch panel open while you call. My results then shows the numbers per pitch, and a funnel from called to meeting.</li>
+          <li><b>Brief me:</b> before calling someone again, Claude sums up the earlier calls in three lines.</li>
+          <li><b>Lead time:</b> when the Timezone cell is empty, the lead's local time is worked out from the country or the number.</li>
           <li><b>Easy-to-read pitch:</b> a line starting with # or a short line ending with a colon becomes a heading, lines starting with - become points, **stars** make bold, and the lead's name and company are highlighted. &quot;Bigger&quot; in the Pitch panel makes it large.</li>
           <li><b>Voicemail:</b> key <kbd>V</kbd> shows what to say after the beep (the Voicemail tab of the Pitch panel), with one button to log the call as Voicemail.</li>
           <li><b>Double dial</b> (Settings): a first No Answer calls the same number once more before it is saved.</li>
@@ -1586,5 +1590,7 @@ export function Modals() {
   if (modal.type === 'results') return <ResultsModal />;
   if (modal.type === 'stale') return <StaleModal />;
   if (modal.type === 'emailDraft') return <EmailDraftModal leadId={modal.leadId} subject={modal.subject} body={modal.body} />;
+  if (modal.type === 'writePitch') return <WritePitchModal />;
+  if (modal.type === 'improvePitch') return <ImprovePitchModal scriptId={modal.scriptId} />;
   return <HelpModal />;
 }

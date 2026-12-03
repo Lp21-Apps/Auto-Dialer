@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { fmtDur } from '../../../shared/format';
 import { MAILTO_BODY_LIMIT } from '../../../shared/extras';
-import { isArchiveName, lastTouch, results, resultsSince, STALE_DAYS, trend, type ResultRow } from '../../../shared/insights';
+import { bestScript, funnel, isArchiveName, lastTouch, results, resultsSince, SCRIPT_MIN_CONVERSATIONS, scriptResults, STALE_DAYS, stepRate, trend, type Funnel, type ResultRow } from '../../../shared/insights';
+import type { ImprovedPitch } from '../../../shared/assist';
 import { statusLabel, statusToken } from '../../../shared/statuses';
-import { archiveStale, closeModal, endTour, engine, requeueStale, sendDraft, staleNow, startTour, toast, tourStep, useApp } from '../store';
+import { archiveStale, closeModal, endTour, engine, improvePitchWithClaude, keepImprovedPitch, requeueStale, sendDraft, staleNow, startTour, toast, tourStep, useApp, writePitchWithClaude } from '../store';
 import { Modal } from './Modals';
 
 /* ---------- Guided tour ------------------------------------------------------------ */
@@ -103,6 +104,11 @@ export function ResultsModal() {
     void window.api.resultRows(resultsSince(30)).then(setRows).catch(() => setRows([]));
   }, []);
   const r = useMemo(() => results(rows || [], days), [rows, days]);
+  // The pitch table and the funnel look at the same period.
+  const since = r.days[0]?.day || 0;
+  const scripts = useMemo(() => scriptResults(rows || [], since), [rows, since]);
+  const winner = bestScript(scripts);
+  const fun = useMemo(() => funnel(rows || [], since), [rows, since]);
   const max = Math.max(1, ...r.days.map((d) => d.calls));
   const tile = (label: string, value: string | number, id: string, sub = '') => (
     <div className="recapItem" data-testid={'res-' + id}><b>{value}</b><span>{label}</span>{sub && <span className="small muted">{sub}</span>}</div>
@@ -169,6 +175,38 @@ export function ResultsModal() {
               </table>
             </div>
           </div>
+          <h4 className="resTitle">From called to meeting <span className="small muted">(people, each counted once)</span></h4>
+          <FunnelBars f={fun.all} testId="res-funnel" />
+          {fun.lists.length > 1 && (
+            <table className="mini" data-testid="res-funnel-lists">
+              <thead><tr><th>List</th><th>Called</th><th>Reached</th><th>Pitched</th><th>Meetings</th></tr></thead>
+              <tbody>
+                {fun.lists.slice(0, 8).map((f) => (
+                  <tr key={f.name}><td>{f.name}</td><td>{f.called}</td><td>{f.reached} <span className="muted">{stepRate(f.reached, f.called)}</span></td><td>{f.pitched} <span className="muted">{stepRate(f.pitched, f.reached)}</span></td><td>{f.meetings} <span className="muted">{stepRate(f.meetings, f.pitched)}</span></td></tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <h4 className="resTitle">Which pitch works <span className="small muted">(calls made while that pitch was open)</span></h4>
+          {scripts.length ? (
+            <>
+              <table className="mini" data-testid="res-scripts">
+                <thead><tr><th>Pitch</th><th>Calls</th><th>Conversations</th><th>Pitched</th><th>Meetings</th><th title="Share of conversations that ended as Pitched or Meeting Booked">Win rate</th></tr></thead>
+                <tbody>
+                  {scripts.slice(0, 8).map((s) => (
+                    <tr key={s.script} className={winner?.script === s.script ? 'best' : ''}>
+                      <td>{s.script}{winner?.script === s.script && <span className="pill warm" data-testid="res-script-best"> Best</span>}</td>
+                      <td>{s.calls}</td><td>{s.conversations}</td><td>{s.pitches}</td><td>{s.meetings}</td>
+                      <td>{s.conversations >= SCRIPT_MIN_CONVERSATIONS ? pct(s.winRate) : <span className="muted" title={`Needs ${SCRIPT_MIN_CONVERSATIONS} conversations`}>too few</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="small muted">Win rate: conversations that ended as Pitched or Meeting Booked. A pitch needs {SCRIPT_MIN_CONVERSATIONS} conversations before it is compared.</p>
+            </>
+          ) : (
+            <p className="small muted" data-testid="res-scripts-empty">Nothing yet. Keep the Pitch panel open while you call (key T) and each call is counted for the pitch that was showing.</p>
+          )}
         </>
       )}
     </Modal>
@@ -284,6 +322,126 @@ export function EmailDraftModal({ leadId, subject: s0, body: b0 }: { leadId: str
         <p className="small muted" style={{ marginTop: 8 }} data-testid="draft-long">
           This is long for an email link. The full text is copied when you open it, so you can paste it into the email.
         </p>
+      )}
+    </Modal>
+  );
+}
+
+/* ---------- Funnel ------------------------------------------------------------------------- */
+
+function FunnelBars({ f, testId }: { f: Funnel; testId: string }) {
+  const steps: [string, number, number][] = [['Called', f.called, f.called], ['Reached', f.reached, f.called], ['Pitched', f.pitched, f.reached], ['Meetings', f.meetings, f.pitched]];
+  return (
+    <div className="funnel" data-testid={testId}>
+      {steps.map(([label, n, of], i) => (
+        <div className="fStep" key={label} data-testid={'funnel-' + label.toLowerCase()}>
+          <span className="fLabel">{label}</span>
+          <div className="fBar"><i style={{ width: (f.called ? Math.max(n ? 2 : 0, (n / f.called) * 100) : 0) + '%' }} /></div>
+          <b>{n}</b>
+          <span className="small muted fRate">{i ? stepRate(n, of) && `${stepRate(n, of)} of ${steps[i - 1][0].toLowerCase()}` : ''}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ---------- Pitch written and improved by Claude ------------------------------------------------- */
+
+export function WritePitchModal() {
+  const busy = useApp((s) => s.assist === 'write');
+  const [brief, setBrief] = useState('');
+  const go = async () => {
+    if (await writePitchWithClaude(brief)) closeModal();
+  };
+  return (
+    <Modal
+      title="Write a pitch with Claude"
+      testId="write-pitch-modal"
+      onClose={closeModal}
+      footer={
+        <>
+          <span className="muted small left">It is added as a new pitch. Your other pitches stay as they are.</span>
+          <button onClick={closeModal}>Cancel</button>
+          <button className="primary" data-testid="write-pitch-go" disabled={busy || !brief.trim()} onClick={() => void go()}>{busy ? 'Writing…' : 'Write the pitch'}</button>
+        </>
+      }
+    >
+      <p className="small muted" style={{ marginTop: 0 }}>
+        Tell Claude in your own words what you sell, who you call, and what you want from the call. A few sentences are enough.
+        Claude only uses what you write here: it does not make up prices or results.
+      </p>
+      <textarea
+        data-testid="write-pitch-brief"
+        data-autofocus
+        rows={8}
+        style={{ width: '100%' }}
+        placeholder={'For example:\nWe sell freight management software to logistics companies with 20 to 200 trucks. It cuts empty kilometres. I call operations directors and want a 20-minute demo.'}
+        value={brief}
+        onChange={(e) => setBrief(e.target.value)}
+      />
+    </Modal>
+  );
+}
+
+export function ImprovePitchModal({ scriptId }: { scriptId: string }) {
+  const script = useApp((s) => s.pitch?.scripts.find((x) => x.id === scriptId));
+  const calls = useApp((s) => (script ? s.scriptCalls[script.name] || 0 : 0));
+  const busy = useApp((s) => s.assist === 'improve');
+  const [wish, setWish] = useState('');
+  const [result, setResult] = useState<ImprovedPitch | null>(null);
+  const [text, setText] = useState('');
+  if (!script) return null;
+  const run = async () => {
+    const r = await improvePitchWithClaude(scriptId, wish);
+    if (r) {
+      setResult(r);
+      setText(r.pitch);
+    }
+  };
+  return (
+    <Modal
+      title={`Improve "${script.name}" with Claude`}
+      size="wide"
+      testId="improve-modal"
+      onClose={closeModal}
+      footer={
+        result ? (
+          <>
+            <span className="muted small left">Read it through. You can still edit the text here.</span>
+            <button data-testid="improve-again" disabled={busy} onClick={() => void run()}>{busy ? 'Writing…' : 'Try again'}</button>
+            <button data-testid="improve-replace" disabled={!text.trim()} onClick={() => keepImprovedPitch(scriptId, text, false)}>Replace my pitch</button>
+            <button className="primary" data-testid="improve-keep-new" disabled={!text.trim()} onClick={() => keepImprovedPitch(scriptId, text, true)}>Save as a new version</button>
+          </>
+        ) : (
+          <>
+            <button onClick={closeModal}>Cancel</button>
+            <button className="primary" data-testid="improve-go" disabled={busy} onClick={() => void run()}>{busy ? 'Reading your results…' : 'Improve the pitch'}</button>
+          </>
+        )
+      }
+    >
+      {!result ? (
+        <>
+          <p style={{ marginTop: 0 }} data-testid="improve-info">
+            Claude reads this pitch together with how your calls with it went ({calls} call{calls === 1 ? '' : 's'} so far) and the notes you wrote on those
+            calls, and suggests a better version. Nothing changes until you choose to keep it.
+          </p>
+          {calls < 10 && <p className="small muted" data-testid="improve-few">With few calls there is little to learn from yet, so expect small changes. It gets better the more you call with the Pitch panel open.</p>}
+          <label htmlFor="imp_wish" className="small">Anything you want changed? (optional)</label>
+          <textarea id="imp_wish" data-testid="improve-wish" rows={3} style={{ width: '100%' }} placeholder="For example: shorter opening, or answer the objection that they already have a supplier" value={wish} onChange={(e) => setWish(e.target.value)} />
+          <p className="small muted">Sent to Claude: the pitch, your numbers for it, and up to 40 recent call notes as you wrote them. Phone numbers and email addresses of leads are not sent.</p>
+        </>
+      ) : (
+        <>
+          {result.changes.length > 0 && (
+            <div className="improveChanges" data-testid="improve-changes">
+              <b>What Claude changed</b>
+              <ul>{result.changes.map((c, i) => (<li key={i}>{c}</li>))}</ul>
+            </div>
+          )}
+          <textarea data-testid="improve-text" rows={16} style={{ width: '100%' }} value={text} onChange={(e) => setText(e.target.value)} />
+          <p className="small muted">"Save as a new version" keeps your current pitch too, so My results can show which one does better.</p>
+        </>
       )}
     </Modal>
   );

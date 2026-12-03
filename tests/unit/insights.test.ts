@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,7 +27,7 @@ const lead = (over: Partial<Lead> = {}): Lead => ({ ...makeLead({ name: 'Person 
 const rec = (leadId: string, status: CallRecord['status'], over: Partial<CallRecord> = {}): CallRecord => ({
   id: 'r' + ++n, leadId, listId: 'L', startedAt: NOW - DAY, endedAt: NOW - DAY + 30_000, durationSec: 30, status, note: '', source: 'uri', ...over,
 });
-const row = (daysAgo: number, status: string, country = 'Germany', hour = 10, durationSec = 60): ResultRow => ({ startedAt: at(daysAgo, hour), durationSec, status, country });
+const row = (daysAgo: number, status: string, country = 'Germany', hour = 10, durationSec = 60, more: Partial<ResultRow> = {}): ResultRow => ({ startedAt: at(daysAgo, hour), durationSec, status, country, leadId: 'x', listName: 'Main', script: '', ...more });
 
 describe('my results', () => {
   it('counts calls, conversations and pitches per day for the chosen period', () => {
@@ -207,7 +208,7 @@ describe('old leads', () => {
     expect(store.loadList(listId).records).toHaveLength(1);
     expect(store.agenda().map((x) => x.id)).toEqual([a.id]);
     expect(store.unarchiveLeads([{ id: b.id, position: 2 }], 'no-such-list')).toBe(0);
-    expect(store.resultRows(0)).toEqual([{ startedAt: NOW - DAY, durationSec: 30, status: 'No Answer', country: '' }]);
+    expect(store.resultRows(0)).toMatchObject([{ startedAt: NOW - DAY, durationSec: 30, status: 'No Answer', country: '', script: '' }]);
     store.close();
   });
 });
@@ -285,5 +286,132 @@ describe('notes and email with Claude', () => {
   it('splits the answer into subject and text', () => {
     expect(parseEmailDraft('Subject: Prices for Acme\n\nHi Ana,\n\nAs agreed.\n\nFilip')).toEqual({ subject: 'Prices for Acme', body: 'Hi Ana,\n\nAs agreed.\n\nFilip' });
     expect(parseEmailDraft('Hi Ana,\nAs agreed.')).toEqual({ subject: 'Following up on our call', body: 'Hi Ana,\nAs agreed.' });
+  });
+});
+
+describe('which pitch works, and the funnel', () => {
+  const call = (leadId: string, status: string, script = '', listName = 'Main', daysAgo = 1): ResultRow => row(daysAgo, status, 'Germany', 10, 60, { leadId, script, listName });
+
+  it('counts the calls of each pitch and names the best one only with enough conversations', async () => {
+    const { scriptResults, bestScript, SCRIPT_MIN_CONVERSATIONS } = await import('../../src/shared/insights');
+    const rows: ResultRow[] = [];
+    // "Old": 12 conversations, 3 of them pitched. "New v2": 10 conversations, 5 pitched (one a meeting).
+    for (let i = 0; i < 12; i++) rows.push(call('o' + i, i < 3 ? 'Pitched' : 'Not Interested', 'Old'));
+    for (let i = 0; i < 4; i++) rows.push(call('n' + i, 'No Answer', 'Old'));
+    for (let i = 0; i < 10; i++) rows.push(call('v' + i, i === 0 ? 'Meeting Booked' : i < 5 ? 'Pitched' : 'Callback', 'New v2'));
+    rows.push(call('x', 'Pitched', '')); // no pitch was open: not counted
+    rows.push(call('y', 'Pitched', 'Tiny'));
+    const list = scriptResults(rows);
+    expect(list.map((s) => s.script)).toEqual(['Old', 'New v2', 'Tiny']);
+    expect(list[0]).toMatchObject({ calls: 16, conversations: 12, pitches: 3, meetings: 0, notInterested: 9, winRate: 0.25 });
+    expect(list[1]).toMatchObject({ calls: 10, conversations: 10, pitches: 5, meetings: 1, winRate: 0.5 });
+    expect(bestScript(list)?.script).toBe('New v2');
+    expect(SCRIPT_MIN_CONVERSATIONS).toBe(10);
+    // One pitch alone has nothing to be compared with.
+    expect(bestScript(list.slice(0, 1))).toBeNull();
+    expect(bestScript([])).toBeNull();
+    // Only calls since a moment.
+    expect(scriptResults(rows, NOW)).toEqual([]);
+  });
+
+  it('counts each person once, at the furthest step they reached', async () => {
+    const { funnel, stepRate } = await import('../../src/shared/insights');
+    const rows = [
+      call('a', 'No Answer'), call('a', 'Callback'), call('a', 'Meeting Booked'),
+      call('b', 'Pitched'), call('b', 'No Answer'),
+      call('c', 'Not Interested'),
+      call('d', 'Voicemail'), call('d', 'No Answer'),
+      call('e', 'Wrong Number', '', 'Second'),
+      call('f', 'Pitched', '', 'Second'),
+    ];
+    const f = funnel(rows);
+    expect(f.all).toEqual({ name: 'All lists', called: 6, reached: 4, pitched: 3, meetings: 1 });
+    expect(f.lists).toEqual([
+      { name: 'Main', called: 4, reached: 3, pitched: 2, meetings: 1 },
+      { name: 'Second', called: 2, reached: 1, pitched: 1, meetings: 0 },
+    ]);
+    expect(funnel([]).all).toEqual({ name: 'All lists', called: 0, reached: 0, pitched: 0, meetings: 0 });
+    expect(stepRate(1, 4)).toBe('25%');
+    expect(stepRate(0, 0)).toBe('');
+  });
+
+  it('keeps the pitch of a call in the database, and old data without it still opens', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'auto-dialer-script-')), 'auto-next-dialer.db');
+    const store = new Store(file);
+    const listId = store.getLists()[0].id;
+    const lead = makeLead({ name: 'Elena', mobile: '+359884127730', country: 'Bulgaria' }, listId, 1);
+    store.saveLeads([lead]);
+    store.addRecord(rec(lead.id, 'Pitched', { id: 's1', listId, script: 'My pitch', note: 'Wants a demo' }));
+    store.addRecord(rec(lead.id, 'No Answer', { id: 's2', listId, startedAt: NOW - 2 * DAY }));
+    expect(store.loadList(listId).records.map((r) => r.script)).toEqual(['My pitch', undefined]);
+    expect(store.resultRows(0).map((r) => [r.script, r.leadId === lead.id, r.listName !== ''])).toEqual([['', true, true], ['My pitch', true, true]]);
+    expect(store.scriptNotes('My pitch')).toEqual([{ status: 'Pitched', note: 'Wants a demo' }]);
+    expect(store.scriptNotes('Other')).toEqual([]);
+    store.close();
+
+    // Data from a version before this one: the column is added when it is opened.
+    const raw = new Database(file);
+    raw.exec('ALTER TABLE call_records DROP COLUMN script');
+    raw.pragma('user_version = 7');
+    raw.close();
+    const again = new Store(file);
+    expect(again.loadList(listId).records).toHaveLength(2);
+    again.addRecord(rec(lead.id, 'Pitched', { id: 's3', listId, script: 'After the update' }));
+    expect(again.resultRows(0).map((r) => r.script)).toContain('After the update');
+    again.close();
+  });
+});
+
+describe('pitch by Claude and the brief before a call', () => {
+  it('asks for a pitch from the description only, in the format the reading view shows', async () => {
+    const { writePitchSystem, writePitchUser } = await import('../../src/shared/assist');
+    const sys = writePitchSystem({ repName: 'Filip', rules: 'Always in English.' });
+    expect(sys).toContain('Never invent prices');
+    expect(sys).toContain('{first name}');
+    expect(sys).toContain('Always in English.');
+    expect(sys).toContain("The rep's name is Filip.");
+    expect(writePitchUser('  We sell software  ')).toBe('Write the pitch for this offer.\n\n<offer>\nWe sell software\n</offer>');
+  });
+
+  it('sends the pitch, its numbers and the notes to improve it, and reads the answer', async () => {
+    const { improvePitchUser, improvePitchSystem, parseImproved, IMPROVE_MAX_NOTES } = await import('../../src/shared/assist');
+    const notes = Array.from({ length: 50 }, (_, i) => ({ status: 'Not Interested', note: `Already has a supplier ${i}` }));
+    const user = improvePitchUser({
+      pitch: 'Hi {first name}', repName: '', rules: '', wish: 'Shorter opening',
+      stats: { calls: 40, conversations: 20, pitches: 4, meetings: 1, notInterested: 12 }, notes: [{ status: 'Pitched', note: '' }, ...notes],
+    });
+    expect(user).toContain('<current_pitch>\nHi {first name}\n</current_pitch>');
+    expect(user).toContain('Calls: 40');
+    expect(user).toContain('Not interested: 12');
+    expect(user).toContain('- [Not Interested] Already has a supplier 0');
+    expect(user.match(/Already has a supplier/g)).toHaveLength(IMPROVE_MAX_NOTES);
+    expect(user).toContain('<rep_asks>\nShorter opening\n</rep_asks>');
+    expect(improvePitchUser({ pitch: 'x', repName: '', rules: '', wish: '', stats: { calls: 0, conversations: 0, pitches: 0, meetings: 0, notInterested: 0 }, notes: [] })).toContain('No notes were written on these calls.');
+    expect(improvePitchSystem({ repName: '', rules: '' })).toContain('Keep the offer and every fact exactly');
+
+    expect(parseImproved('Changes:\n- Shorter opening, because calls were cut off.\n- Added an answer about suppliers.\n---\nOpening:\nHi {first name}.')).toEqual({
+      changes: ['Shorter opening, because calls were cut off.', 'Added an answer about suppliers.'],
+      pitch: 'Opening:\nHi {first name}.',
+    });
+    // No dividing line: everything is the pitch.
+    expect(parseImproved('Opening:\nHi.')).toEqual({ changes: [], pitch: 'Opening:\nHi.' });
+  });
+
+  it('builds the brief from the history and keeps three clean lines', async () => {
+    const { briefUser, briefSystem, cleanBrief } = await import('../../src/shared/assist');
+    const now = new Date(2026, 11, 3, 12, 0).getTime();
+    const user = briefUser({
+      lead: { name: 'Elena Petrova', company: 'Balkan Freight', title: 'CEO', industry: 'Logistics', country: 'Bulgaria', notes: 'Wants prices' },
+      history: [{ at: now - DAY, status: 'Callback', note: 'Call  after\nlunch' }, { at: now - 5 * DAY, status: 'No Answer', note: '' }],
+      callbackAt: now, now,
+    });
+    expect(user).toContain('Name: Elena Petrova');
+    expect(user).toContain('- 2026-12-02 (yesterday): Callback. Note: Call after lunch');
+    expect(user).toContain('- 2026-11-28 (5 days ago): No Answer');
+    expect(user).toContain('<all_notes>\nWants prices\n</all_notes>');
+    expect(user).toContain('The next call was agreed for 2026-12-03.');
+    expect(user).not.toContain('+359');
+    expect(briefSystem()).toContain('Open with:');
+    expect(cleanBrief('- **Last time:** asked for prices\n\nThey care about: cost\nOpen with: Hi Elena\nextra\nmore')).toBe('Last time: asked for prices\nThey care about: cost\nOpen with: Hi Elena\nextra');
   });
 });

@@ -948,3 +948,16 @@ describe('a Wrong Number lead comes back only with a new number', () => {
     expect(e.leads.map((l) => l.status)).toEqual(['Wrong Number', 'Queued']);
   });
 });
+
+describe('the pitch that was showing', () => {
+  it('is kept with the call record, and left out when no pitch was open', () => {
+    const r = rig(2);
+    let open = 'Cold pitch v2';
+    (r.engine as unknown as { host: EngineHost }).host.scriptName = () => open;
+    r.engine.start();
+    r.engine.tag('Pitched');
+    open = '';
+    r.engine.tag('Pitched');
+    expect(r.engine.records.map((x) => x.script)).toEqual(['Cold pitch v2', undefined]);
+  });
+});
