@@ -1274,7 +1274,7 @@ export function requeueNoAnswer(): void {
 export async function resetStatuses(): Promise<void> {
   const list = activeList();
   if (!list) return;
-  if (!(await confirmBox('Reset all statuses', `Set every lead in "${list.name}" back to Queued? Notes are kept, call counts and history are cleared.`, 'Reset statuses', true))) return;
+  if (!(await confirmBox('Reset all statuses', `Set every lead in "${list.name}" back to Queued? Notes are kept, call counts and history are cleared. Wrong Number leads stay out until they get a new number.`, 'Reset statuses', true))) return;
   rememberList(`All statuses in "${list.name}" were reset.`);
   engine.resetStatuses();
   toast('All leads are Queued again.');

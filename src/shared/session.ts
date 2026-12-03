@@ -763,10 +763,26 @@ export class SessionEngine {
   updateLead(id: string, edit: LeadEdit): void {
     const l = this.leads.find((x) => x.id === id);
     if (!l) return;
-    const dial = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, this.host.settings().defaultCountry, !!l.dialWork);
-    const { number, warning } = dial;
+    const country = this.host.settings().defaultCountry;
+    let dial = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, country, !!l.dialWork);
+    let viaWork = !!l.dialWork;
     const calling = l.status === 'Calling';
-    const status = calling ? l.status : edit.status;
+    // A Wrong Number lead comes back only with a new number: when the mobile or the work number was changed.
+    const wasWrong = l.status === 'Wrong Number';
+    const digits = (s: string) => String(s || '').replace(/\D/g, '');
+    const workChanged = digits(edit.workRaw) !== digits(l.workRaw);
+    const numbersChanged = workChanged || digits(edit.mobileRaw) !== digits(l.mobileRaw);
+    if (wasWrong && dial.number === l.number && workChanged && dial.source !== 'work') {
+      // The mobile was the wrong one and a work number was given: that is the number to try now.
+      const work = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, country, true);
+      if (work.source === 'work' && work.number && work.number !== l.number) {
+        dial = work;
+        viaWork = true;
+      }
+    }
+    const { number, warning } = dial;
+    const newNumber = wasWrong && numbersChanged && !!number && number !== l.number;
+    const status = calling ? l.status : wasWrong ? (newNumber ? (edit.status === 'Wrong Number' ? 'Queued' : edit.status) : 'Wrong Number') : edit.status;
     const next = this.patch(id, {
       name: edit.name.trim(),
       company: edit.company.trim(),
@@ -782,7 +798,7 @@ export class SessionEngine {
       number,
       numberWarning: warning,
       // The choice of the work number ends when that number is taken away.
-      dialWork: !!l.dialWork && dial.source === 'work' && /\d/.test(edit.mobileRaw),
+      dialWork: viaWork && dial.source === 'work' && /\d/.test(edit.mobileRaw),
       status,
       // Changing the status by hand ends a hold (for example back to Queued, or to Pitched).
       holdUntil: status !== l.status || statusDef(status)?.noHold ? null : l.holdUntil,
@@ -793,8 +809,11 @@ export class SessionEngine {
     // Bringing a removed lead back by hand also takes it off the do-not-call list; removing one by hand puts it on.
     const wasRemoved = !!statusDef(l.status)?.removes;
     const nowRemoved = !!statusDef(next.status)?.removes;
-    if (wasRemoved && !nowRemoved) this.host.unblock?.(l);
+    // A wrong number stays on the do-not-call list: the lead comes back on its new number.
+    if (wasRemoved && !nowRemoved && !wasWrong) this.host.unblock?.(l);
     else if (!wasRemoved && nowRemoved) this.host.block?.(next, next.status);
+    if (wasWrong && newNumber && !nowRemoved) this.host.toast(`${label(next)} has a new number and is back in the queue.`, 5000);
+    else if (wasWrong && !newNumber && edit.status !== 'Wrong Number') this.host.toast(`${label(next)} stays Wrong Number until the mobile or work number is changed.`, 6000);
     this.host.changed();
   }
 
@@ -849,7 +868,8 @@ export class SessionEngine {
     this.unload();
     this.undoStack = [];
     this.state.undoDepth = 0;
-    this.leads = this.leads.map((l) => ({
+    // A Wrong Number lead stays out: it comes back only when it gets a new number.
+    this.leads = this.leads.map((l) => l.status === 'Wrong Number' ? { ...l, prevStatus: null, pendingRetry: false, holdUntil: null, callbackAt: null } : ({
       ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, priorCalls: [], lastCalledAt: null, holdUntil: null, callbackAt: null, totalCallSeconds: 0,
     }));
     this.records = [];

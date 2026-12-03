@@ -192,6 +192,13 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+### Wrong Number leads come back only with a new number
+
+A lead tagged Wrong Number stays out of the calling queue. It returns by itself, as Queued, only when its mobile or work
+number is changed: in **Edit**, or by a new import that brings another number. Setting the status back by hand or
+"Reset all statuses" does not bring it back. The old, wrong number stays on the do-not-call list. A mistaken tap can
+still be taken back with **Undo** right after it.
+
 ### A pitch that is easy to read
 
 The pitch is laid out for reading while you talk. No special setup is needed, just write it the natural way:

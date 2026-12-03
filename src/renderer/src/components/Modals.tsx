@@ -486,6 +486,7 @@ function EditLeadModal({ leadId }: { leadId: string }) {
               <option key={s}>{s}</option>
             ))}
           </select>
+          {lead.status === 'Wrong Number' && <span className="small muted" data-testid="edit-wrong-hint" style={{ flexBasis: '100%' }}>Stays Wrong Number until you change the mobile or work number. With a new number the lead goes back in the queue by itself.</span>}
           <label className="check small">
             <input type="checkbox" checked={f.pendingRetry} onChange={(e) => setF((p) => ({ ...p, pendingRetry: e.target.checked }))} /> Retry queued
           </label>
@@ -1509,6 +1510,7 @@ function HelpModal() {
         <h4>Good to know</h4>
         <ul>
           <li>Numbers are cleaned automatically: spaces, dashes and brackets are removed, 00 becomes +, and the country's dialing code is added when it is missing.</li>
+          <li><b>Wrong Number</b> leads come back only with a new number: change the mobile or work number (Edit, or a new import) and the lead is Queued again. The old number stays on the do-not-call list.</li>
           <li><b>Not Interested</b> and <b>Wrong Number</b> take the lead out of the list and it is never called again. It stays in your exports, and you can see it again with the status filters &quot;Not Interested (removed)&quot; and &quot;Wrong Number (removed)&quot;. To bring it back, press Edit there and set the status to Queued.</li>
           <li>Notes: type in the notes box during a call. They are saved with the status you tap, or right away with <b>Save note</b>. The <b>Note</b> button on a row adds a note to any lead.</li>
           <li>A lead with a mobile is always called on the mobile. If it only has a work number, that is called instead.</li>

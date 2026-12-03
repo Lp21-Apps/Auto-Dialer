@@ -894,3 +894,57 @@ describe('double dial and the end of a session', () => {
     expect(done).toEqual([2]);
   });
 });
+
+describe('a Wrong Number lead comes back only with a new number', () => {
+  const edit = (l: Lead, over: Partial<Parameters<SessionEngine['updateLead']>[1]> = {}) => ({
+    name: l.name, company: l.company, title: l.title, country: l.country, timezone: l.timezone, industry: l.industry,
+    mobileRaw: l.mobileRaw, workRaw: l.workRaw, email: l.email, notes: l.notes, status: l.status, pendingRetry: l.pendingRetry, ...over,
+  });
+  const wrong = () => {
+    const r = rig(2);
+    const blocked: string[] = [];
+    const unblocked: string[] = [];
+    const host = (r.engine as unknown as { host: EngineHost }).host;
+    host.block = (l) => void blocked.push(l.number);
+    host.unblock = (l) => void unblocked.push(l.number);
+    r.engine.start();
+    r.engine.tag('Wrong Number');
+    r.engine.stop();
+    return { r, e: r.engine, blocked, unblocked };
+  };
+
+  it('stays Wrong Number when the numbers are not changed, whatever status is picked', () => {
+    const { r, e, unblocked } = wrong();
+    e.updateLead(byName(e, 'Elena').id, edit(byName(e, 'Elena'), { status: 'Queued', company: 'New Co' }));
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Wrong Number', company: 'New Co' });
+    expect(r.toasts.at(-1)).toBe('Elena stays Wrong Number until the mobile or work number is changed.');
+    expect(unblocked).toEqual([]);
+    // The same number written another way is not a new number.
+    e.updateLead(byName(e, 'Elena').id, edit(byName(e, 'Elena'), { mobileRaw: '+359 88 412 7730' }));
+    expect(byName(e, 'Elena').status).toBe('Wrong Number');
+  });
+
+  it('is queued again when the mobile is changed, and the old number stays blocked', () => {
+    const { r, e, blocked, unblocked } = wrong();
+    e.updateLead(byName(e, 'Elena').id, edit(byName(e, 'Elena'), { mobileRaw: '+359884127799' }));
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Queued', number: '+359884127799', pendingRetry: false, holdUntil: null });
+    expect(r.toasts.at(-1)).toBe('Elena has a new number and is back in the queue.');
+    expect(blocked).toEqual([NUMBERS[0]]);
+    expect(unblocked).toEqual([]);
+    // She is called again, on the new number.
+    expect(e.pickNext()?.name).toBe('Elena');
+    expect(r.db.get(byName(e, 'Elena').id)?.status).toBe('Queued');
+  });
+
+  it('dials the work number when that is the one that was added', () => {
+    const { e } = wrong();
+    e.updateLead(byName(e, 'Elena').id, edit(byName(e, 'Elena'), { workRaw: '+35924445566' }));
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'Queued', number: '+35924445566', dialWork: true });
+  });
+
+  it('is left out when all statuses are reset', () => {
+    const { e } = wrong();
+    e.resetStatuses();
+    expect(e.leads.map((l) => l.status)).toEqual(['Wrong Number', 'Queued']);
+  });
+});
