@@ -11,7 +11,7 @@ import {
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lists (
@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS call_records (
   note TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'uri',
   user_name TEXT,
-  script TEXT
+  script TEXT,
+  reason TEXT
 );
 CREATE INDEX IF NOT EXISTS records_list ON call_records(list_id, ended_at);
 CREATE INDEX IF NOT EXISTS records_lead ON call_records(lead_id);
@@ -91,7 +92,7 @@ interface LeadRow {
 }
 interface RecordRow {
   id: string; lead_id: string; list_id: string; started_at: number; ended_at: number; duration_sec: number;
-  status: string; note: string; source: string; user_name: string | null; script?: string | null;
+  status: string; note: string; source: string; user_name: string | null; script?: string | null; reason?: string | null;
 }
 
 const parseStamps = (json: string | null): number[] => {
@@ -121,6 +122,7 @@ const toRecord = (r: RecordRow): CallRecord => ({
   id: r.id, leadId: r.lead_id, listId: r.list_id, startedAt: r.started_at, endedAt: r.ended_at, durationSec: r.duration_sec,
   status: r.status as StatusKey, note: r.note, source: r.source === 'api' ? 'api' : 'uri', userName: r.user_name || undefined,
   ...(r.script ? { script: r.script } : {}),
+  ...(r.reason ? { reason: r.reason } : {}),
 });
 
 /** Throws when the file is not an Auto-Next Dialer database. */
@@ -205,7 +207,11 @@ export class Store {
         // 1.16: a star on a lead.
         this.db.exec('ALTER TABLE leads ADD COLUMN starred INTEGER NOT NULL DEFAULT 0;');
       }
-      // Future schema changes: add "if (v < 10) { ... }" steps here.
+      if (v < 10) {
+        // 1.17: why a lead said no.
+        this.db.exec('ALTER TABLE call_records ADD COLUMN reason TEXT;');
+      }
+      // Future schema changes: add "if (v < 11) { ... }" steps here.
     }
     if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
@@ -349,10 +355,10 @@ export class Store {
   addRecord(r: CallRecord): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, user_name, script)
-         VALUES (@id, @leadId, @listId, @startedAt, @endedAt, @durationSec, @status, @note, @source, @userName, @script)`,
+        `INSERT OR REPLACE INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, user_name, script, reason)
+         VALUES (@id, @leadId, @listId, @startedAt, @endedAt, @durationSec, @status, @note, @source, @userName, @script, @reason)`,
       )
-      .run({ ...r, userName: r.userName || null, script: r.script ? String(r.script).slice(0, 80) : null });
+      .run({ ...r, userName: r.userName || null, script: r.script ? String(r.script).slice(0, 80) : null, reason: r.reason ? String(r.reason).slice(0, 60) : null });
   }
 
   deleteRecords(ids: string[]): void {
@@ -419,12 +425,12 @@ export class Store {
     return (this.db
       .prepare(
         `SELECT r.started_at AS started_at, r.duration_sec AS duration_sec, r.status AS status, l.country AS country, l.industry AS industry,
-                r.lead_id AS lead_id, s.name AS list_name, r.script AS script
+                r.lead_id AS lead_id, s.name AS list_name, r.script AS script, r.reason AS reason
          FROM call_records r JOIN leads l ON l.id = r.lead_id JOIN lists s ON s.id = r.list_id
          WHERE r.started_at >= ? ORDER BY r.started_at`,
       )
-      .all(Number(since) || 0) as { started_at: number; duration_sec: number; status: string; country: string; industry: string; lead_id: string; list_name: string; script: string | null }[])
-      .map((r) => ({ startedAt: r.started_at, durationSec: r.duration_sec, status: r.status, country: r.country, industry: r.industry || '', leadId: r.lead_id, listName: r.list_name, script: r.script || '' }));
+      .all(Number(since) || 0) as { started_at: number; duration_sec: number; status: string; country: string; industry: string; lead_id: string; list_name: string; script: string | null; reason: string | null }[])
+      .map((r) => ({ startedAt: r.started_at, durationSec: r.duration_sec, status: r.status, country: r.country, industry: r.industry || '', leadId: r.lead_id, listName: r.list_name, script: r.script || '', reason: r.reason || '' }));
   }
 
   /** The notes written on calls made with one pitch, newest first, for improving that pitch. */
@@ -432,6 +438,13 @@ export class Store {
     return this.db
       .prepare("SELECT status, note FROM call_records WHERE script = ? AND TRIM(note) <> '' ORDER BY started_at DESC LIMIT ?")
       .all(String(script), Math.max(1, Math.min(200, Number(limit) || 40))) as { status: string; note: string }[];
+  }
+
+  /** Notes written on calls since a moment, newest first, with the result of the call. For the coach. */
+  notesSince(since: number, limit = 50): { status: string; note: string }[] {
+    return this.db
+      .prepare("SELECT status, note FROM call_records WHERE started_at >= ? AND TRIM(note) <> '' ORDER BY started_at DESC LIMIT ?")
+      .all(Number(since) || 0, Math.max(1, Math.min(200, Number(limit) || 50))) as { status: string; note: string }[];
   }
 
   /**
@@ -460,6 +473,26 @@ export class Store {
       }
     })();
     return { listId, moved };
+  }
+
+  /** Move leads, with their call history, to another list, after the leads already there. As many as fit. */
+  moveLeads(ids: string[], fromListId: string, toListId: string): { moved: number } {
+    let moved = 0;
+    if (fromListId === toListId) return { moved };
+    this.db.transaction(() => {
+      if (!this.db.prepare('SELECT 1 FROM lists WHERE id = ?').get(toListId)) return;
+      let pos = ((this.db.prepare('SELECT MAX(position) AS m FROM leads WHERE list_id = ?').get(toListId) as { m: number | null }).m || 0) + 1;
+      const room = MAX_LEADS_PER_LIST - (this.db.prepare('SELECT COUNT(*) AS n FROM leads WHERE list_id = ?').get(toListId) as { n: number }).n;
+      const move = this.db.prepare("UPDATE leads SET list_id = ?, position = ?, status = CASE WHEN status = 'Calling' THEN COALESCE(prev_status, 'Queued') ELSE status END WHERE id = ? AND list_id = ?");
+      const moveRecords = this.db.prepare('UPDATE call_records SET list_id = ? WHERE lead_id = ?');
+      for (const id of ids.slice(0, Math.max(0, room))) {
+        if (move.run(toListId, pos++, String(id), fromListId).changes) {
+          moveRecords.run(toListId, String(id));
+          moved++;
+        }
+      }
+    })();
+    return { moved };
   }
 
   /** Take an archive move back: the leads return to their list, at the places they had, with their call history. */
@@ -501,6 +534,23 @@ export class Store {
       )
       .all(...keys) as { id: string; list_id: string; list_name: string; name: string; company: string; number: string; status: string; callback_at: number; timezone: string }[];
     return rows.map((r) => ({ id: r.id, listId: r.list_id, listName: r.list_name, name: r.name, company: r.company, number: r.number, status: r.status, callbackAt: r.callback_at, timezone: r.timezone || '' }));
+  }
+  /**
+   * Starred leads nobody called since `before`: still to be worked, with no call agreed. `callbackAt` holds the
+   * time of the last call (or when the lead was added, if it was never called).
+   */
+  starredIdle(before: number): AgendaItem[] {
+    const gone = STATUSES.filter((s) => s.removes || s.noAutoCall).map((s) => s.key);
+    const rows = this.db
+      .prepare(
+        `SELECT l.id, l.list_id, s.name AS list_name, l.name, l.company, l.number, l.status, COALESCE(l.last_called_at, l.created_at) AS touched, l.timezone
+         FROM leads l JOIN lists s ON s.id = l.list_id
+         WHERE l.starred = 1 AND l.callback_at IS NULL AND l.hold_until IS NULL AND lower(trim(s.name)) <> 'archive'
+           AND l.status NOT IN (${gone.map(() => '?').join(',')}) AND COALESCE(l.last_called_at, l.created_at) < ?
+         ORDER BY touched LIMIT 200`,
+      )
+      .all(...gone, Number(before) || 0) as { id: string; list_id: string; list_name: string; name: string; company: string; number: string; status: string; touched: number; timezone: string }[];
+    return rows.map((r) => ({ id: r.id, listId: r.list_id, listName: r.list_name, name: r.name, company: r.company, number: r.number, status: r.status, callbackAt: r.touched, timezone: r.timezone || '' }));
   }
   /** Find people by name, company, email, number or note, in every list. */
   searchLeads(query: string): SearchHit[] {

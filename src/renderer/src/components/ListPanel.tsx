@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { COUNTRY_NAMES, normKey } from '../../../shared/countries';
 import { inCallingHours, leadTime, offsetText, parseOffset, zoneOf } from '../../../shared/hours';
 
@@ -12,15 +12,20 @@ import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, sta
 import { LIST_COLUMNS, LIST_COLUMN_LABELS, type Lead, type ListColumn } from '../../../shared/types';
 import { arrange, BLANK, describeView, distinct, isNarrowed, nextSort, type SortKey } from '../../../shared/view';
 import { noteTags, warmFirst, type Warmth } from '../../../shared/insights';
-import { addLead, addNoteTo, callLead, engine, importFile, isOnDnc, loadSample, openModal, setView, showAllColumns, toggleColumn, toggleStar, useApp, warmNow } from '../store';
+import {
+  addLead, addNoteTo, bulkDelete, bulkMove, bulkRequeue, bulkStar, callLead, clearSelection, engine, importFile, isOnDnc, loadSample, moveColumn, openModal, resetColumns,
+  selectAll, setColumnWidth, setView, toggleColumn, toggleSelect, toggleStar, useApp, warmNow,
+} from '../store';
 import { Dropdown } from './Header';
 
 // Fixed column widths keep the table fast with thousands of rows (the browser does not re-measure every row).
 // #, Timezone, Industry, Country, Company, Job Title, Name, Mobile, Work Number, Email, Notes, Status, Calls, actions
 // Status, Calls and the action buttons stay pinned on the right while the other columns scroll sideways.
 const COL_W: Record<ListColumn, number> = { timezone: 70, industry: 106, country: 100, company: 150, title: 140, name: 150, mobile: 128, work: 128, email: 170, notes: 170 };
-/** The widths of the columns on screen: #, the ones not hidden, then Status, Calls and the buttons. */
-const colWidths = (hidden: string): number[] => [40, ...LIST_COLUMNS.filter((c) => !hidden.includes(c)).map((c) => COL_W[c]), 150, 46, 168];
+/** The columns on screen, in the rep's order: the ones dragged to a place first, then the rest, without the hidden ones. */
+export const shownColumns = (order: string[], hidden: string[]): ListColumn[] =>
+  [...LIST_COLUMNS.filter((c) => order.includes(c)).sort((a, b) => order.indexOf(a) - order.indexOf(b)), ...LIST_COLUMNS.filter((c) => !order.includes(c))].filter((c) => !hidden.includes(c));
+const SORTABLE: Partial<Record<ListColumn, SortKey>> = { timezone: 'timezone', industry: 'industry', country: 'country', company: 'company', title: 'title', name: 'name' };
 
 const SORT_LABELS: Record<SortKey, string> = {
   timezone: 'Timezone', industry: 'Industry', country: 'Country', company: 'Company', title: 'Job Title', name: 'Name', status: 'Status', calls: 'Calls',
@@ -39,9 +44,11 @@ const C = ({ children, title }: { children: ReactNode; title?: string }) => (
 );
 
 // `due` is passed in so a row redraws when its callback time comes, even though the lead itself did not change.
-const Row = memo(function Row({ lead, index, current, countdown, due, clock, auto, closed, blocked, warm, hidden }: {
-  /** The hidden columns, as one string ("email,notes"). */
-  hidden: string;
+const Row = memo(function Row({ lead, index, current, countdown, due, clock, auto, closed, blocked, warm, cols, selected }: {
+  /** The columns to draw, in order, as one string ("name,company,mobile"). */
+  cols: string;
+  /** Ticked for a bulk action. */
+  selected: boolean;
   /** Why this lead is marked warm. Empty when it is not. */
   warm: string;
   lead: Lead; index: number; current: boolean; countdown: boolean; due: boolean;
@@ -57,38 +64,62 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, aut
   const removed = isHidden(lead);
   const viaWork = dialsWorkNumber(lead);
   const upNext = current && countdown;
-  const on = (c: ListColumn) => !hidden.includes(c);
+  const cells: Record<ListColumn, ReactNode> = {
+    timezone: (
+      <td key="timezone" className={'tz' + (closed ? ' closed' : '')} data-testid="lead-tz" title={clock ? `${clock} for this lead now${closed ? ', outside calling hours' : ''}` : auto ? `${auto}h, worked out from the country or number` : lead.timezone}>
+        <div className={'c' + (auto ? ' muted' : '')}>{auto || lead.timezone}</div>
+        {clock && <div className="clock" data-testid="lead-clock">{clock}{closed ? ' ⏾' : ''}</div>}
+      </td>
+    ),
+    industry: (
+      <td key="industry" data-testid="lead-industry"><C title={lead.industry}>{lead.industry}</C></td>
+    ),
+    country: (
+      <td key="country"><C title={lead.country}>{lead.country}</C></td>
+    ),
+    company: (
+      <td key="company" data-testid="lead-company"><C title={lead.company}>{lead.company}</C></td>
+    ),
+    title: (
+      <td key="title" data-testid="lead-title"><C title={lead.title}>{lead.title}</C></td>
+    ),
+    name: (
+      <td key="name">
+        <div className="c nm" title={lead.name}>{lead.name || <span className="muted">No name</span>}</div>
+      </td>
+    ),
+    mobile: (
+      <td key="mobile" className="mob" data-testid="lead-mobile">
+        {viaWork ? '' : lead.number || lead.mobileRaw}
+        {!viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
+      </td>
+    ),
+    work: (
+      <td key="work" className={'mob work' + (viaWork ? '' : ' unused')} data-testid="lead-work" title={viaWork ? 'No mobile: the dialer calls this work number' : lead.workRaw ? 'Not dialed: the mobile is called' : ''}>
+        {viaWork ? lead.number : lead.workRaw}
+        {viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
+      </td>
+    ),
+    email: (
+      <td key="email" className="email" data-testid="lead-email"><C title={lead.email}>{lead.email}</C></td>
+    ),
+    notes: (
+      <td key="notes" className="notes"><C title={lead.notes}>{lead.notes}</C></td>
+    ),
+  };
   return (
     <tr
       data-id={lead.id}
       data-testid="lead-row"
-      className={current ? 'isCurrent' : ''}
+      className={(current ? 'isCurrent' : '') + (selected ? ' isPicked' : '')}
       onDoubleClick={(e) => {
         if (!(e.target as HTMLElement).closest('button')) openModal({ type: 'edit', leadId: lead.id });
       }}
     >
-      <td className="num">{index + 1}</td>
-      {on('timezone') && <td className={'tz' + (closed ? ' closed' : '')} data-testid="lead-tz" title={clock ? `${clock} for this lead now${closed ? ', outside calling hours' : ''}` : auto ? `${auto}h, worked out from the country or number` : lead.timezone}>
-        <div className={'c' + (auto ? ' muted' : '')}>{auto || lead.timezone}</div>
-        {clock && <div className="clock" data-testid="lead-clock">{clock}{closed ? ' ⏾' : ''}</div>}
-      </td>}
-      {on('industry') && <td data-testid="lead-industry"><C title={lead.industry}>{lead.industry}</C></td>}
-      {on('country') && <td><C title={lead.country}>{lead.country}</C></td>}
-      {on('company') && <td data-testid="lead-company"><C title={lead.company}>{lead.company}</C></td>}
-      {on('title') && <td data-testid="lead-title"><C title={lead.title}>{lead.title}</C></td>}
-      {on('name') && <td>
-        <div className="c nm" title={lead.name}>{lead.name || <span className="muted">No name</span>}</div>
-      </td>}
-      {on('mobile') && <td className="mob" data-testid="lead-mobile">
-        {viaWork ? '' : lead.number || lead.mobileRaw}
-        {!viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
-      </td>}
-      {on('work') && <td className={'mob work' + (viaWork ? '' : ' unused')} data-testid="lead-work" title={viaWork ? 'No mobile: the dialer calls this work number' : lead.workRaw ? 'Not dialed: the mobile is called' : ''}>
-        {viaWork ? lead.number : lead.workRaw}
-        {viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
-      </td>}
-      {on('email') && <td className="email" data-testid="lead-email"><C title={lead.email}>{lead.email}</C></td>}
-      {on('notes') && <td className="notes"><C title={lead.notes}>{lead.notes}</C></td>}
+      <td className="num">
+        <label className="pick"><input type="checkbox" data-testid="row-select" aria-label={'Select ' + (lead.name || 'this lead')} checked={selected} onChange={() => toggleSelect(lead.id)} /><span>{index + 1}</span></label>
+      </td>
+      {(cols ? cols.split(',') : []).map((c) => cells[c as ListColumn])}
       <td className="st">
         <span className={'pill ' + (upNext ? 'call' : statusToken(lead.status)) + (due && !upNext ? ' due' : '')} data-testid="lead-status" title={statusLabel(lead)}>
           {upNext ? 'Up next' : blocked ? 'Do not call' : statusLabel(lead)}
@@ -152,9 +183,62 @@ export function ListPanel() {
   const view = useApp((s) => s.view);
   const wrapRef = useRef<HTMLDivElement>(null);
   const rowH = hours.compactRows ? ROW_H_COMPACT : ROW_H;
-  const hidden = hours.hiddenColumns.join(',');
-  const COL_WIDTHS = colWidths(hidden);
-  const col = (c: ListColumn) => !hidden.includes(c);
+  const columns = shownColumns(hours.columnOrder, hours.hiddenColumns);
+  const cols = columns.join(',');
+  // While a column edge is dragged its width follows the mouse; it is saved when the mouse is let go.
+  const [dragW, setDragW] = useState<{ col: ListColumn; w: number } | null>(null);
+  const widthOf = (c: ListColumn) => (dragW?.col === c ? dragW.w : hours.columnWidths[c] || COL_W[c]);
+  const COL_WIDTHS = [58, ...columns.map(widthOf), 150, 46, 168];
+  const col = (c: ListColumn) => !hours.hiddenColumns.includes(c);
+  const selected = useApp((s) => s.selected);
+  const picked = useMemo(() => new Set(selected), [selected]);
+  const [dragCol, setDragCol] = useState<ListColumn | null>(null);
+  const grip = (c: ListColumn) => (
+    <span
+      className="colGrip"
+      data-testid={'grip-' + c}
+      title="Drag to make this column wider or narrower"
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX;
+        const startW = widthOf(c);
+        let w = startW;
+        const move = (ev: MouseEvent) => {
+          w = Math.max(50, Math.min(600, Math.round(startW + ev.clientX - startX)));
+          setDragW({ col: c, w });
+        };
+        const up = () => {
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('mouseup', up);
+          setDragW(null);
+          if (w !== startW) setColumnWidth(c, w);
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+      }}
+    />
+  );
+  // A header can be dragged onto another one: the column moves to that place.
+  const dragProps = (c: ListColumn) => ({
+    draggable: true,
+    'data-col': c,
+    onDragStart: (e: DragEvent<HTMLTableCellElement>) => {
+      setDragCol(c);
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', c);
+    },
+    onDragOver: (e: DragEvent<HTMLTableCellElement>) => {
+      if (dragCol && dragCol !== c) e.preventDefault();
+    },
+    onDrop: (e: DragEvent<HTMLTableCellElement>) => {
+      e.preventDefault();
+      if (dragCol && dragCol !== c) moveColumn(dragCol, c);
+      setDragCol(null);
+    },
+    onDragEnd: () => setDragCol(null),
+  });
   // Adding a lead by hand is rare next to pasting a list, so its row of boxes stays folded away until asked for.
   const [addOpen, setAddOpen] = useState(false);
 
@@ -248,7 +332,7 @@ export function ListPanel() {
   const countries = useMemo(() => distinct(leads, 'country'), [leads]);
   const industries = useMemo(() => distinct(leads, 'industry'), [leads]);
   // A header you can click to sort: ascending, descending, then back to the list order.
-  const sortHead = (key: SortKey, label: string, title = '', className = '') => {
+  const sortHead = (key: SortKey, label: string, title = '', className = '', more: Record<string, unknown> = {}, tail: ReactNode = null) => {
     const on = view.sort?.key === key ? view.sort.dir : null;
     return (
       <th
@@ -257,9 +341,11 @@ export function ListPanel() {
         title={(title ? title + '. ' : '') + 'Click to sort. The dialer calls in the order shown.'}
         aria-sort={on === 'asc' ? 'ascending' : on === 'desc' ? 'descending' : 'none'}
         onClick={() => setView({ sort: nextSort(view.sort, key) })}
+        {...more}
       >
         {label}
         <span className="arrow">{on === 'asc' ? ' ▲' : on === 'desc' ? ' ▼' : ''}</span>
+        {tail}
       </th>
     );
   };
@@ -326,7 +412,10 @@ export function ListPanel() {
                 <input type="checkbox" data-testid={'col-' + c} checked={col(c)} onChange={() => toggleColumn(c)} /> {LIST_COLUMN_LABELS[c]}
               </label>
             ))}
-            {hours.hiddenColumns.length > 0 && <button className="ghost small" data-testid="col-all" onClick={showAllColumns}>Show all columns</button>}
+            <div className="small muted">Drag a column title in the list to move it, or its right edge to change its width.</div>
+            {(hours.hiddenColumns.length > 0 || hours.columnOrder.length > 0 || Object.keys(hours.columnWidths).length > 0) && (
+              <button className="ghost small" data-testid="col-all" title="Every column back, in the standard order and width" onClick={resetColumns}>Show all columns, standard layout</button>
+            )}
           </div>
         </Dropdown>
         <button data-testid="btn-add-lead" className={addOpen ? 'primary' : ''} aria-expanded={addOpen} title="Add one lead by hand" onClick={() => setAddOpen((o) => !o)}>+ Add lead</button>
@@ -341,6 +430,22 @@ export function ListPanel() {
           <button className="ghost" data-testid="view-reset" onClick={() => setView({ sort: null, country: '', industry: '', tag: '', warmFirst: false })}>Back to the full list</button>
         </div>
       )}
+      {selected.length > 0 && (
+        <div className="bulkBar" data-testid="bulk-bar">
+          <b data-testid="bulk-count">{selected.length} selected</b>
+          <button className="small" data-testid="bulk-star" onClick={() => bulkStar(true)}>★ Star</button>
+          <button className="small" data-testid="bulk-unstar" onClick={() => bulkStar(false)}>Remove star</button>
+          <button className="small" data-testid="bulk-requeue" title="Back to Queued with a fresh call count" onClick={() => void bulkRequeue()}>Back in the queue</button>
+          {lists.length > 1 && (
+            <select data-testid="bulk-move" title="Move the selected leads, with their history, to another list" value="" onChange={(e) => e.target.value && void bulkMove(e.target.value)}>
+              <option value="">Move to…</option>
+              {lists.filter((l) => l.id !== activeListId).map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}
+            </select>
+          )}
+          <button className="small danger" data-testid="bulk-delete" onClick={() => void bulkDelete()}>Delete</button>
+          <button className="small ghost" data-testid="bulk-clear" onClick={clearSelection}>Clear</button>
+        </div>
+      )}
       {addOpen && <AddLeadRow />}
       <div className="tableWrap" ref={wrapRef}>
         {leads.length > 0 && (
@@ -350,14 +455,15 @@ export function ListPanel() {
             </colgroup>
             <thead>
               <tr>
-                <th>#</th>
-                {col('timezone') && sortHead('timezone', 'Timezone', 'Timezone vs Skopje')}
-                {col('industry') && sortHead('industry', 'Industry')}
-                {col('country') && sortHead('country', 'Country')}
-                {col('company') && sortHead('company', 'Company')}
-                {col('title') && sortHead('title', 'Job Title')}
-                {col('name') && sortHead('name', 'Name')}
-                {col('mobile') && <th>Mobile</th>}{col('work') && <th>Work Number</th>}{col('email') && <th>Email</th>}{col('notes') && <th>Notes</th>}
+                <th className="num">
+                  <input type="checkbox" data-testid="select-all" aria-label="Select all the leads shown" title="Select all the leads shown"
+                    checked={visible.length > 0 && visible.every((x) => picked.has(x.lead.id))} onChange={() => selectAll(visible.map((x) => x.lead.id))} />
+                </th>
+                {columns.map((c) =>
+                  SORTABLE[c]
+                    ? sortHead(SORTABLE[c]!, LIST_COLUMN_LABELS[c], c === 'timezone' ? 'Timezone vs Skopje' : '', dragCol === c ? 'dragging' : '', { key: c, ...dragProps(c) }, grip(c))
+                    : <th key={c} className={dragCol === c ? 'dragging' : ''} {...dragProps(c)}>{LIST_COLUMN_LABELS[c]}{grip(c)}</th>,
+                )}
                 {sortHead('status', 'Status', '', 'st')}
                 {sortHead('calls', 'Calls', 'Number of calls made to this lead', 'calls')}
                 <th className="act" />
@@ -369,7 +475,8 @@ export function ListPanel() {
                 <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)}
                   clock={hours.callingHours && parseOffset(lead) != null ? leadTime(lead) : ''}
                   auto={autoText(lead)}
-                  hidden={hidden}
+                  cols={cols}
+                  selected={picked.has(lead.id)}
                   blocked={isOpen(lead) && isOnDnc(lead.number)}
                   warm={warm.get(lead.id)?.reasons.join('. ') || ''}
                   closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead, hours)}

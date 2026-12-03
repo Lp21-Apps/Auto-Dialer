@@ -245,15 +245,16 @@ export interface BriefRequest {
 
 export const BRIEF_MAX_CALLS = 12;
 
-const BRIEF_GUIDE = `You brief a sales rep seconds before they phone someone they have called before. From the history of earlier calls and the rep's notes, write exactly three short lines:
+const BRIEF_GUIDE = `You brief a sales rep seconds before they phone someone they have called before. From the history of earlier calls and the rep's notes, write exactly four short lines:
 
 Last time: what happened on the most recent contact, in one sentence.
 They care about: what this person seems to want or worry about, in one sentence. If the notes do not say, write "not clear yet".
 Open with: one sentence the rep can say to pick the conversation up naturally.
+Next step: what the rep should aim for on this call (for example a demo, sending prices, a call with the decision maker), in one sentence.
 
 Rules:
 - Use only what the history and notes say. Never invent facts, names, prices, dates or promises.
-- Each line under 25 words. Keep the three labels exactly as written above, in that order.
+- Each line under 25 words. Keep the four labels exactly as written above, in that order.
 - Write the text after the labels in the language of the notes.
 - Plain text only, no markdown, no commentary.`;
 
@@ -278,6 +279,75 @@ export function briefUser(r: BriefRequest): string {
 /** Keep the three lines of a brief, whatever else came back. */
 export function cleanBrief(text: string): string {
   return cleanTailored(text).split('\n').map((l) => l.replace(/^[-*•]\s+/, '').replace(/\*\*/g, '').trim()).filter(Boolean).slice(0, 4).join('\n').slice(0, 900);
+}
+
+/* ---------- Coach: what to change, from a week of calls ------------------------------------------- */
+
+export interface CoachRequest {
+  /** How many days the numbers cover. */
+  days: number;
+  stats: { calls: number; conversations: number; pitches: number; meetings: number; talkMinutes: number };
+  /** The same number of days before that, to compare. */
+  prev: { calls: number; conversations: number; pitches: number };
+  bestHours: { hour: number; calls: number; rate: number }[];
+  countries: { country: string; calls: number; rate: number; pitches: number }[];
+  industries: { industry: string; calls: number; rate: number; pitches: number; meetings: number }[];
+  /** Why people said no. */
+  reasons: { reason: string; count: number }[];
+  /** What the rep wrote down on calls, newest first, each with its result. No names or numbers of leads. */
+  notes: { status: string; note: string }[];
+  repName: string;
+  rules: string;
+}
+
+export const COACH_MAX_NOTES = 50;
+/** Fewer calls than this say too little to coach on. */
+export const COACH_MIN_CALLS = 10;
+
+const COACH_GUIDE = `You coach a sales rep who cold-calls businesses by phone. You are given the rep's own numbers for the last days and notes written during the calls.
+
+Give exactly three things to change next week, the most useful first. For each one write three lines with these labels, exactly:
+Change: what to do differently, in one concrete sentence.
+Why: the number or note from the data that shows it, in one sentence.
+Try: one thing to say or do on the very next call, in one sentence.
+
+Rules:
+- Use only the data given. Never invent numbers, and do not guess at things the data does not show. With little data say so in the Why line.
+- Be specific and practical: hours to call, which countries or industries to focus on, how to open, how to answer the reason people give for saying no. No general sales advice that would fit anyone.
+- Friendly and direct, no praise, no pressure tactics, nothing dishonest.
+- Leave one empty line between the three. Plain text only, no markdown, no introduction and no closing remark. Write in the language of the notes, or in English when there are none.`;
+
+export function coachSystem(r: Pick<CoachRequest, 'repName' | 'rules'>): string {
+  return [
+    COACH_GUIDE,
+    r.rules.trim() ? `The rep's own instructions for their pitch (for context):\n${r.rules.trim().slice(0, 1500)}` : '',
+    r.repName.trim() ? `The rep's name is ${r.repName.trim()}.` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+export function coachUser(r: CoachRequest): string {
+  const pc = (x: number) => Math.round(x * 100) + '%';
+  const s = r.stats;
+  const notes = r.notes.slice(0, COACH_MAX_NOTES).map((n) => `- ${n.status}: ${String(n.note).replace(/\s+/g, ' ').trim().slice(0, 300)}`);
+  return [
+    `<numbers days="${r.days}">\nCalls: ${s.calls} (the ${r.days} days before: ${r.prev.calls})\nPicked up: ${s.conversations} (${pc(s.calls ? s.conversations / s.calls : 0)}; before: ${r.prev.conversations})\nPitched: ${s.pitches} (before: ${r.prev.pitches})\nMeetings booked: ${s.meetings}\nTime on calls: ${s.talkMinutes} minutes\n</numbers>`,
+    r.bestHours.length ? `<best_hours>\n${r.bestHours.map((h) => `- ${String(h.hour).padStart(2, '0')}:00, ${pc(h.rate)} picked up of ${h.calls} calls`).join('\n')}\n</best_hours>` : '',
+    r.countries.length ? `<by_country>\n${r.countries.map((c) => `- ${c.country}: ${c.calls} calls, ${pc(c.rate)} picked up, ${c.pitches} pitched`).join('\n')}\n</by_country>` : '',
+    r.industries.length ? `<by_industry>\n${r.industries.map((c) => `- ${c.industry}: ${c.calls} calls, ${pc(c.rate)} picked up, ${c.pitches} pitched, ${c.meetings} meetings`).join('\n')}\n</by_industry>` : '',
+    r.reasons.length ? `<why_people_said_no>\n${r.reasons.map((x) => `- ${x.reason}: ${x.count}`).join('\n')}\n</why_people_said_no>` : '',
+    `<call_notes>\n${notes.length ? notes.join('\n') : 'No notes were written.'}\n</call_notes>`,
+  ].filter(Boolean).join('\n\n');
+}
+
+/** Claude's three points, tidied: no markdown, at most three blocks of three lines. */
+export function cleanCoach(text: string): string {
+  return cleanTailored(text)
+    .split(/\n\s*\n/)
+    .map((b) => b.split('\n').map((l) => l.replace(/^(?:[-*•]|\d+[.)])\s+/, '').replace(/\*\*/g, '').trim()).filter(Boolean).slice(0, 4).join('\n'))
+    .filter(Boolean)
+    .slice(0, 3)
+    .join('\n\n')
+    .slice(0, 2500);
 }
 
 /* ---------- Objection answers and voicemail scripts written by Claude -------------------------- */

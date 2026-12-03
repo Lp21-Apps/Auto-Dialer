@@ -15,9 +15,9 @@ import { isValidDialUri } from '../shared/phone';
 import type { RowUpdate } from '../shared/sheetsync';
 import { normalizeSettings, TEXT_SIZES, type CallList, type CallRecord, type Lead, type Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
-import { briefLead, draftEmail, getClaudeConfig, improvePitch, saveClaudeConfig, tailorPitch, tidyNotes, writeObjections, writePitch, writeVoicemail, type PitchSource } from './claude';
-import { IMPROVE_MAX_NOTES, SOURCE_PDF_MAX_BYTES, SOURCE_TEXT_MAX, type BriefRequest, type SourceDoc, type WriteObjectionsRequest, type WritePitchRequest, type WriteVoicemailRequest } from '../shared/assist';
-import { scriptResults } from '../shared/insights';
+import { briefLead, coach, draftEmail, getClaudeConfig, improvePitch, saveClaudeConfig, tailorPitch, tidyNotes, writeObjections, writePitch, writeVoicemail, type PitchSource } from './claude';
+import { COACH_MAX_NOTES, IMPROVE_MAX_NOTES, SOURCE_PDF_MAX_BYTES, SOURCE_TEXT_MAX, type BriefRequest, type SourceDoc, type WriteObjectionsRequest, type WritePitchRequest, type WriteVoicemailRequest } from '../shared/assist';
+import { results, resultsSince, scriptResults, scrub } from '../shared/insights';
 import type { EmailDraftRequest, TidyRequest } from '../shared/assist';
 import { reportText, type LoggedError } from '../shared/insights';
 import { release } from 'node:os';
@@ -147,8 +147,31 @@ async function autoBackup(): Promise<void> {
     else await write(join(dir, 'auto-latest.db'));
     const old = readdirSync(dir).filter((f) => /^auto-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(KEEP_AUTO_BACKUPS);
     for (const f of old) rmSync(join(dir, f), { force: true });
+    await copyToBackupFolder(today);
   } catch (e) {
     console.error('Automatic backup failed:', e);
+  }
+}
+
+const OWN_BACKUP = /^Auto-Next Dialer backup \d{4}-\d{2}-\d{2}\.db$/;
+/**
+ * A copy of the daily backup in a folder the rep chose (OneDrive, a network drive), so a lost or broken PC does not
+ * cost the lists. One file per day, the last 7 are kept. Returns an error text when it did not work.
+ */
+async function copyToBackupFolder(source: string, folder = store.getSettings().backupFolder): Promise<string> {
+  if (!folder) return '';
+  try {
+    if (!existsSync(folder) || !statSync(folder).isDirectory()) return 'the folder is not there';
+    const target = join(folder, `Auto-Next Dialer backup ${stamp()}.db`);
+    if (existsSync(source)) copyFileSync(source, target + '.tmp');
+    else await store.backupTo(target + '.tmp');
+    renameSync(target + '.tmp', target);
+    const old = readdirSync(folder).filter((f) => OWN_BACKUP.test(f)).sort().reverse().slice(KEEP_AUTO_BACKUPS);
+    for (const f of old) rmSync(join(folder, f), { force: true });
+    return '';
+  } catch (e) {
+    console.error('Copy to the backup folder failed:', e);
+    return errorText(e);
   }
 }
 
@@ -428,6 +451,7 @@ function registerIpc(): void {
   });
   handle('recordsSince', (since: number) => store.recordsSince(Number(since) || 0));
   handle('agenda', () => store.agenda());
+  handle('starredIdle', (before: number) => store.starredIdle(Number(before) || 0));
   handle('searchLeads', (q: string) => store.searchLeads(String(q ?? '')));
   handle('getObjections', () => normalizeObjections(store.getJson('objections')));
   handle('saveObjections', (list: unknown) => store.setJson('objections', normalizeObjections(Array.isArray(list) ? list : [])));
@@ -600,6 +624,24 @@ function registerIpc(): void {
     return restoreFrom(pick.filePaths[0]);
   });
 
+  // The rep picks a folder of their own for a daily copy. A first copy is made at once, to prove the folder works.
+  handle('pickBackupFolder', async (): Promise<FileResult> => {
+    if (!win) return { ok: false };
+    const pick = await dialog.showOpenDialog(win, { title: 'Folder for the daily backup copy', properties: ['openDirectory', 'createDirectory'] });
+    if (pick.canceled || !pick.filePaths[0]) return { ok: false };
+    const folder = pick.filePaths[0];
+    if (folder === dataDir() || folder.startsWith(join(dataDir(), 'backups'))) return { ok: false, error: 'That is the folder the app keeps its own data in. Choose another one, for example a folder in OneDrive.' };
+    const tmp = join(dataDir(), 'backups', `copy-${Date.now()}.db`);
+    try {
+      mkdirSync(join(dataDir(), 'backups'), { recursive: true });
+      await store.backupTo(tmp);
+      const err = await copyToBackupFolder(tmp, folder);
+      if (err) return { ok: false, error: `Could not write to that folder: ${err}` };
+      return { ok: true, path: folder };
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  });
   handle('autoBackups', () => {
     const dir = join(dataDir(), 'backups');
     if (!existsSync(dir)) return [];
@@ -679,6 +721,23 @@ function registerIpc(): void {
       notes: store.scriptNotes(script, IMPROVE_MAX_NOTES),
     });
   });
+  // The numbers and notes for the coach are read here, from the database, not taken from the page.
+  handle('claudeCoach', (r: { repName: string; rules: string }) => {
+    const days = 7;
+    const res = results(store.resultRows(resultsSince(days)), days);
+    return coach({
+      days,
+      stats: { calls: res.calls, conversations: res.conversations, pitches: res.pitches, meetings: res.meetings, talkMinutes: Math.round(res.talkSec / 60) },
+      prev: res.prev,
+      bestHours: res.bestHours,
+      countries: res.countries.map((c) => ({ country: c.country, calls: c.calls, rate: c.rate, pitches: c.pitches })),
+      industries: res.industries,
+      reasons: res.reasons,
+      notes: store.notesSince(res.days[0]?.day || 0, COACH_MAX_NOTES).map((n) => ({ status: n.status, note: scrub(n.note) })),
+      repName: String(r?.repName ?? ''),
+      rules: String(r?.rules ?? ''),
+    });
+  });
   handle('claudeBrief', (r: BriefRequest) =>
     briefLead({
       lead: r?.lead || ({} as BriefRequest['lead']),
@@ -697,6 +756,7 @@ function registerIpc(): void {
   handle('dictate', () => startDictation());
   handle('resultRows', (since: number) => store.resultRows(Number(since) || 0));
   handle('archiveLeads', (ids: string[], listId: string) => store.archiveLeads(Array.isArray(ids) ? ids.map(String) : [], String(listId)));
+  handle('moveLeads', (ids: string[], from: string, to: string) => store.moveLeads(Array.isArray(ids) ? ids.map(String).slice(0, 10_000) : [], String(from), String(to)));
   handle('unarchiveLeads', (items: { id: string; position: number }[], listId: string) =>
     store.unarchiveLeads((Array.isArray(items) ? items : []).map((i) => ({ id: String(i?.id), position: Number(i?.position) || 0 })), String(listId)));
   handle('getLists', () => store.getLists());

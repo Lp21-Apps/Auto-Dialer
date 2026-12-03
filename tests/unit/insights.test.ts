@@ -353,6 +353,7 @@ describe('which pitch works, and the funnel', () => {
     const raw = new Database(file);
     raw.exec('ALTER TABLE call_records DROP COLUMN script');
     raw.exec('ALTER TABLE leads DROP COLUMN starred'); // the star came later still
+    raw.exec('ALTER TABLE call_records DROP COLUMN reason'); // and so did the reason for a no
     raw.pragma('user_version = 7');
     raw.close();
     const again = new Store(file);

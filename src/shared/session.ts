@@ -571,7 +571,7 @@ export class SessionEngine {
   }
 
   /** Save the outcome of the current call and move on. Only allowed once the number was dialed. */
-  tag(status: StatusKey, opts: { callbackAt?: number | null } = {}): void {
+  tag(status: StatusKey, opts: { callbackAt?: number | null; reason?: string } = {}): void {
     const l = this.current;
     const def = statusDef(status);
     if (!l) {
@@ -602,7 +602,9 @@ export class SessionEngine {
       return;
     }
     const durationSec = Math.max(0, Math.round((now - this.state.callStartedAt) / 1000));
-    const note = this.state.notes.trim();
+    const reason = String(opts.reason || '').trim().slice(0, 60);
+    // The reason is part of the note too, so it shows in the history, the exports and the CRM sheet.
+    const note = [this.state.notes.trim(), reason ? 'Reason: ' + reason.toLowerCase() : ''].filter(Boolean).join(' | ');
     const record: CallRecord = {
       id: uid(),
       leadId: l.id,
@@ -615,6 +617,7 @@ export class SessionEngine {
       source: this.host.dialSource(),
       userName: settings.repName || undefined,
       script: this.host.scriptName?.() || undefined,
+      reason: reason || undefined,
     };
 
     this.undoStack.push({
@@ -882,6 +885,38 @@ export class SessionEngine {
   }
 
   /** Add a note to a lead at any time, without tagging a status. */
+  /** Star several leads at once, or take their stars off. Returns how many changed. */
+  setStars(ids: string[], on: boolean): number {
+    const pick = new Set(ids);
+    const changed: Lead[] = [];
+    this.leads = this.leads.map((l) => {
+      if (!pick.has(l.id) || !!l.starred === on) return l;
+      const next = { ...l, starred: on };
+      changed.push(next);
+      return next;
+    });
+    if (changed.length) {
+      this.host.saveLeads(changed);
+      this.host.changed();
+    }
+    return changed.length;
+  }
+
+  /** Delete several leads and their call history. The lead on the call is let go first. */
+  deleteLeads(ids: string[]): number {
+    const pick = new Set(ids);
+    if (this.state.currentLeadId && pick.has(this.state.currentLeadId)) this.releaseCurrent();
+    const before = this.leads.length;
+    this.leads = this.leads.filter((l) => !pick.has(l.id));
+    this.records = this.records.filter((r) => !pick.has(r.leadId));
+    const gone = before - this.leads.length;
+    if (gone) {
+      this.host.deleteLeads(ids);
+      this.host.changed();
+    }
+    return gone;
+  }
+
   /** Put a star on a lead, or take it off. */
   setStar(id: string, on: boolean): void {
     const next = this.patch(id, { starred: on });

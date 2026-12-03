@@ -363,7 +363,7 @@ test('CRM sheet: timezone and industry are imported, shown in the list and on th
     '+1\tLogistics\tBulgaria\tBalkan Freight Group\tHead of Procurement\tElena Petrova\t+359 88 412 7730\t+359 2 555 0100\telena@example.com\tlinkedin.com/in/elena\tMet at the expo\tWarm\t2026-12-10\t',
     '-6\tRetail\tUSA\tAcme Stores\tBuyer\tJohn Smith\t(415) 555-2671\t\t\t\t\t\t\t',
   ].join('\n'));
-  await expect(page.locator('thead th')).toHaveText(['#', 'Timezone', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'Notes', 'Status', 'Calls', '']);
+  await expect(page.locator('thead th')).toHaveText(['', 'Timezone', 'Industry', 'Country', 'Company', 'Job Title', 'Name', 'Mobile', 'Work Number', 'Email', 'Notes', 'Status', 'Calls', '']);
   await expect(page.getByTestId('lead-tz')).toHaveText(['+1', '-6']);
   await expect(page.getByTestId('lead-industry')).toHaveText(['Logistics', 'Retail']);
   await expect(page.getByTestId('lead-company')).toHaveText(['Balkan Freight Group', 'Acme Stores']);

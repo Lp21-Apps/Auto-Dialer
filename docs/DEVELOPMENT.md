@@ -192,6 +192,22 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.
 
 
+## Reasons, day plan, bulk actions, coach (1.17.0)
+
+- `CallRecord.reason` (database schema 10: `call_records.reason`). `store.tag` opens `ReasonModal` for Not Interested
+  when `settings.askReason`; `engine.tag(status, { reason })` also appends "Reason: ..." to the note. `results().reasons`.
+  The e2e harness starts with `askReason: false`; a test that wants the question passes its own `AUTO_DIALER_TEST_SETTINGS`.
+- `src/shared/plan.ts`: `dayPlan` (countries, their window today in the rep's time, best pickup hour) and `pickupGrid`
+  (the chart in My results), both from the pickup stats that smart order already uses.
+- Bulk actions: `selected` in the store, `engine.setStars` / `engine.deleteLeads`, `db.moveLeads` (undo goes through
+  `unarchiveLeads`). `db.starredIdle(before)` feeds the Agenda section; `settings.starDays`.
+- Columns: `settings.columnOrder` and `settings.columnWidths`; `shownColumns()` in `ListPanel.tsx` gives the order on
+  screen. Headers are HTML5-draggable, the `colGrip` span resizes.
+- Coach: `coachSystem/User`, `cleanCoach` in `assist.ts`; the main process builds the request from the database
+  (`results`, `notesSince`, notes passed through `scrub`). The brief has a fourth line, "Next step:".
+- `settings.backupFolder`: `copyToBackupFolder` runs after each automatic backup; `pickBackupFolder` writes a first
+  copy at once to prove the folder works.
+
 ## Stars, columns, one document for everything (1.16.0)
 
 - `Lead.starred` (database schema 9: `leads.starred`). `engine.setStar`; a star is a warm reason in `warmLeads`

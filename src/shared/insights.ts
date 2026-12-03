@@ -13,6 +13,8 @@ export interface ResultRow {
   country: string;
   /** The lead's industry. Missing in rows from before 1.16. */
   industry?: string;
+  /** Why the person said no, on a Not Interested call. Missing in rows from before 1.17. */
+  reason?: string;
   leadId: string;
   listName: string;
   /** The pitch that was showing during the call, or '' when none was. */
@@ -44,6 +46,9 @@ export interface Results {
   prev: { calls: number; conversations: number; pitches: number };
   bestHours: { hour: number; calls: number; rate: number }[];
   countries: { country: string; calls: number; conversations: number; pitches: number; rate: number }[];
+  /** Why people said no, most common first. `none` is the Not Interested calls without a reason. */
+  reasons: { reason: string; count: number }[];
+  noReason: number;
   /** The same per industry, for seeing where the pitch lands. */
   industries: { industry: string; calls: number; conversations: number; pitches: number; meetings: number; rate: number }[];
   /** The day with the most calls, or null when there were none. */
@@ -81,10 +86,11 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
   const prevFrom = resultsSince(days, now);
   const r: Results = {
     days: points, calls: 0, conversations: 0, pitches: 0, meetings: 0, talkSec: 0, pickupRate: 0, pitchRate: 0,
-    prev: { calls: 0, conversations: 0, pitches: 0 }, bestHours: [], countries: [], industries: [], bestDay: null, activeDays: 0,
+    prev: { calls: 0, conversations: 0, pitches: 0 }, bestHours: [], countries: [], industries: [], reasons: [], noReason: 0, bestDay: null, activeDays: 0,
   };
   const hours = new Map<number, { calls: number; conv: number }>();
   const countries = new Map<string, { country: string; calls: number; conversations: number; pitches: number }>();
+  const reasons = new Map<string, number>();
   const industries = new Map<string, { industry: string; calls: number; conversations: number; pitches: number; meetings: number }>();
   for (const row of rows) {
     if (row.startedAt > now + DAY_MS) continue;
@@ -123,6 +129,11 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
     if (conv) c.conversations++;
     if (pitch) c.pitches++;
     countries.set(key, c);
+    if (row.status === 'Not Interested') {
+      const why = (row.reason || '').trim();
+      if (why) reasons.set(why, (reasons.get(why) || 0) + 1);
+      else r.noReason++;
+    }
     const ik = normKey(row.industry || '') || '-';
     const ind = industries.get(ik) || { industry: (row.industry || '').trim() || 'No industry', calls: 0, conversations: 0, pitches: 0, meetings: 0 };
     ind.calls++;
@@ -146,6 +157,7 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
     .map((c) => ({ ...c, rate: c.conversations / c.calls }))
     .sort((a, b) => b.calls - a.calls || a.industry.localeCompare(b.industry))
     .slice(0, 8);
+  r.reasons = [...reasons.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)).slice(0, 8);
   r.activeDays = points.filter((p) => p.calls > 0).length;
   r.bestDay = points.reduce<DayPoint | null>((best, p) => (p.calls > 0 && (!best || p.calls > best.calls) ? p : best), null);
   return r;

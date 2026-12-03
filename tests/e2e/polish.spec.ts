@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched } from './harness';
@@ -318,6 +318,8 @@ async function fakeClaude() {
         ? 'First voicemail:\nHi {first name}, this is {my name}. I am calling about freight costs at {company}.\n\nSecond voicemail:\nHi {first name}, {my name} again.\n\nLast voicemail:\nHi {first name}, my last try for now.'
         : system.includes('You improve a cold-call pitch')
         ? 'Changes:\n- Shorter opening, because people hung up early.\n- Added an answer about suppliers.\n---\nOpening:\nHi {first name}, quick question.\n\nIf they hesitate:\n- Many of our customers kept their supplier.'
+        : system.includes('You coach a sales rep')
+        ? '1. **Change:** Call Bulgaria before 11:00.\nWhy: most pickups were in the morning.\nTry: start with the Bulgarian leads tomorrow.\n\nChange: Answer the budget worry early.\nWhy: No budget was the reason given.\nTry: ask what they spend today.\n\nChange: Write a note on every call.\nWhy: few calls have notes.\nTry: one line after each call.'
         : system.includes('You brief a sales rep')
         ? 'Last time: she asked for prices.\nThey care about: cost.\nOpen with: Hi Maria, I have the prices you asked for.'
         : system.includes('follow-up email')
@@ -790,7 +792,12 @@ test('retries wait for another time of day, and the list can have lower rows', a
     await expect(page.getByTestId('current-name')).toHaveText('Maria Koleva');
     await key(page, '3'); // Voicemail
     await expect(page.getByTestId('current-name')).toHaveText('Elena Petrova');
-    await key(page, '4'); // Not Interested
+    await key(page, '4'); // Not Interested: one more click says why
+    await expect(page.getByTestId('reason-modal')).toContainText('Elena Petrova said no');
+    await expect(page.getByTestId('current-name')).toHaveText('Elena Petrova'); // nothing is saved before the answer
+    await page.keyboard.press('2');
+    await expect(page.getByTestId('reason-modal')).toHaveCount(0);
+    await expect(rows(page).filter({ hasText: 'Elena Petrova' })).toHaveCount(0); // out of the list, like every Not Interested
 
     // Only the two that did not answer are left: they are not dialed again now.
     await expect(page.getByTestId('current-card')).toHaveAttribute('data-state', 'retry-wait');
@@ -804,6 +811,7 @@ test('retries wait for another time of day, and the list can have lower rows', a
     await expect(page.getByTestId('current-name')).toHaveText('Ivan Ivanov');
     expect(await a.dialed()).toHaveLength(4);
     await key(page, '4');
+    await page.getByTestId('reason-skip').click(); // no reason is fine too
 
     // Switched off, the lead that is left is next again right away.
     await page.getByTestId('btn-settings').click();
@@ -978,7 +986,7 @@ test('stars, hidden columns, the shortcut card and remembered import columns', a
     await page.getByTestId('col-industry').uncheck();
     await expect(page.getByTestId('lead-email')).toHaveCount(0);
     await expect(page.getByTestId('lead-industry')).toHaveCount(0);
-    await expect(page.locator('table.leads thead th')).toHaveText([/^#$/, /Timezone/, /Country/, /Company/, /Job Title/, /Name/, 'Mobile', 'Work Number', 'Notes', /Status/, /Calls/, '']);
+    await expect(page.locator('table.leads thead th')).toHaveText(['', /Timezone/, /Country/, /Company/, /Job Title/, /Name/, 'Mobile', 'Work Number', 'Notes', /Status/, /Calls/, '']);
     await expect(page.getByTestId('btn-columns')).toContainText('Columns (2 hidden)');
     await page.keyboard.press('Escape');
     await expect(rows(page).first().getByTestId('lead-status')).toBeVisible();
@@ -1030,6 +1038,163 @@ test('stars, hidden columns, the shortcut card and remembered import columns', a
     await expect(rows(page).filter({ hasText: 'Georgi Georgiev' }).getByTestId('lead-company')).toHaveText('Beta Ltd');
   } finally {
     await a.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('reasons for a no, the day plan, several leads at once, movable columns, the coach and the backup folder', async () => {
+  const claude = await fakeClaude();
+  const profile = newProfile();
+  const env = { AUTO_DIALER_CLAUDE_TEST_URL: claude.url, AUTO_DIALER_TEST_SETTINGS: '{"retrySpread":false}' }; // the reason question as a new user gets it
+  let a = await launch(profile, env);
+  let { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await page.getByTestId('tour-skip').click();
+    await pasteList(page, TEAM);
+
+    // Not Interested asks why. Cancel keeps the call; a click saves the result with the reason.
+    await rows(page).filter({ hasText: 'Ivan Ivanov' }).getByTestId('row-call').click();
+    await key(page, '4');
+    await expect(page.getByTestId('reason-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('current-name')).toHaveText('Ivan Ivanov');
+    await key(page, '4');
+    await page.getByTestId('reason-1').click();
+    await expect(rows(page)).toHaveCount(2);
+    await page.getByTestId('btn-results').click();
+    await expect(page.getByTestId('res-reasons')).toContainText('No budget');
+    // The chart of pickups by country and hour.
+    await expect(page.getByTestId('res-heat').locator('tbody th')).toHaveText(['Bulgaria']);
+    await expect(page.getByTestId('res-heat').locator('tbody td:not(.none)')).toHaveText(['100']);
+    // The coach needs a week with enough calls in it.
+    await page.getByTestId('btn-coach').click();
+    await page.getByTestId('coach-go').click();
+    await page.getByTestId('claude-key').fill('sk-ant-test-key');
+    await page.getByTestId('claude-save').click();
+    await expect(page.getByTestId('claude-modal')).toHaveCount(0);
+    await page.getByTestId('btn-results').click();
+    await page.getByTestId('btn-coach').click();
+    await page.getByTestId('coach-go').click();
+    await expect(toastText(page)).toContainText('There are only 1 call(s) in the last 7 days');
+    await page.keyboard.press('Escape');
+
+    // Plan my day: one line per country with leads still to call, and a way to work on just that country.
+    await page.getByTestId('btn-plan').click();
+    await expect(page.getByTestId('plan-row')).toHaveCount(1);
+    await expect(page.getByTestId('plan-row').locator('td').nth(0)).toHaveText('Bulgaria');
+    await expect(page.getByTestId('plan-row').locator('td').nth(1)).toHaveText('2');
+    if (await page.getByTestId('plan-work').count()) {
+      await page.getByTestId('plan-work').click();
+      await expect(page.getByTestId('filter-country')).toHaveValue('Bulgaria');
+      await page.getByTestId('view-reset').click();
+    } else await page.keyboard.press('Escape'); // late in the evening Bulgaria is closed for today
+
+    // Several leads at once: tick, then star them together.
+    const maria = rows(page).filter({ hasText: 'Maria Koleva' });
+    const elena = rows(page).filter({ hasText: 'Elena Petrova' });
+    await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+    await maria.getByTestId('row-select').check();
+    await expect(page.getByTestId('bulk-count')).toHaveText('1 selected');
+    await page.getByTestId('select-all').check();
+    await expect(page.getByTestId('bulk-count')).toHaveText('2 selected');
+    await page.getByTestId('bulk-star').click();
+    await expect(maria.getByTestId('row-star')).toHaveAttribute('aria-pressed', 'true');
+    await expect(elena.getByTestId('row-star')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('select-all').uncheck();
+    await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+    // Delete with undo.
+    await elena.getByTestId('row-select').check();
+    await page.getByTestId('bulk-delete').click();
+    await expect(page.getByTestId('ask-dialog')).toContainText('Delete 1 lead and their call history?');
+    await page.getByTestId('ask-ok').click();
+    await expect(rows(page)).toHaveCount(1);
+    await page.getByTestId('bulk-undo-btn').click();
+    await expect(rows(page)).toHaveCount(2);
+    // Move to another list, with undo.
+    await page.getByTestId('list-options').click();
+    await page.getByRole('menuitem', { name: 'New list' }).click();
+    await page.getByTestId('ask-input').fill('Second');
+    await page.getByTestId('ask-ok').click();
+    await expect(page.getByTestId('list-title')).toContainText('Second');
+    await page.getByTestId('list-select').selectOption({ index: 0 });
+    await expect(rows(page)).toHaveCount(2);
+    await elena.getByTestId('row-select').check();
+    await page.getByTestId('bulk-move').selectOption({ label: 'Second' });
+    await expect(rows(page)).toHaveCount(1);
+    await expect(toastText(page)).toContainText('1 lead moved to "Second", with their history.');
+    await expect(page.getByTestId('list-select').locator('option')).toHaveText([/\(2\)/, 'Second (1)']); // 1 shown and Ivan, who is removed
+    await page.getByTestId('bulk-undo-btn').click();
+    await expect(rows(page)).toHaveCount(2);
+
+    // Columns: drag a title onto another to move it, drag its edge to make it wider.
+    const heads = page.locator('table.leads thead th');
+    await expect(heads.nth(1)).toContainText('Timezone');
+    await page.locator('th[data-col="industry"]').dragTo(page.locator('th[data-col="timezone"]'));
+    await expect(heads.nth(1)).toContainText('Industry');
+    await expect(heads.nth(2)).toContainText('Timezone');
+    await expect(rows(page).first().locator('td').nth(1)).toHaveText('Retail');
+    const before = (await page.locator('th[data-col="industry"]').boundingBox())!.width;
+    const grip = (await page.getByTestId('grip-industry').boundingBox())!;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + grip.width / 2 + 70, grip.y + grip.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.round((await page.locator('th[data-col="industry"]').boundingBox())!.width - before)).toBe(70);
+    await expect(heads.nth(1)).toContainText('Industry'); // making it wider did not sort or move anything
+    await expect(page.getByTestId('view-bar')).toHaveCount(0);
+
+    // A folder of your own gets a copy of the backup, at once and then every day.
+    const copies = join(profile, 'my-onedrive');
+    mkdirSync(copies);
+    await page.getByTestId('btn-settings').click();
+    await expect(page.getByTestId('set-ask-reason')).toBeChecked();
+    await a.openFrom(copies);
+    await page.getByTestId('btn-backup-folder').click();
+    await expect(page.getByTestId('backup-folder')).toContainText('my-onedrive');
+    expect(readdirSync(copies).filter((f) => /^Auto-Next Dialer backup \d{4}-\d{2}-\d{2}\.db$/.test(f))).toHaveLength(1);
+    await page.getByTestId('settings-save').click();
+    await a.close();
+
+    // A week later in the data: twelve more calls, and the starred leads were added long ago.
+    const db = new Database(join(profile, 'auto-next-dialer.db'));
+    const one = db.prepare('SELECT id, list_id FROM leads WHERE name = ?').get('Maria Koleva') as { id: string; list_id: string };
+    const add = db.prepare("INSERT INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source) VALUES (?, ?, ?, ?, ?, 30, ?, ?, 'manual')");
+    for (let i = 0; i < 12; i++) add.run('seed' + i, one.id, one.list_id, Date.now() - DAY - i * 60_000, Date.now() - DAY - i * 60_000 + 30_000, i % 3 ? 'No Answer' : 'Pitched', i === 0 ? 'Asked about price, call 0884127732' : '');
+    db.prepare('UPDATE leads SET created_at = ? WHERE starred = 1').run(Date.now() - 30 * DAY);
+    db.close();
+
+    a = await launch(profile, env);
+    page = a.page;
+    // The column layout was kept. "Standard layout" puts it back.
+    await expect(page.locator('table.leads thead th').nth(1)).toContainText('Industry');
+    await page.getByTestId('btn-columns').click();
+    await page.getByTestId('col-all').click();
+    await expect(page.locator('table.leads thead th').nth(1)).toContainText('Timezone');
+    await page.keyboard.press('Escape');
+
+    // The Agenda reminds of starred leads nobody called for a week.
+    await page.getByTestId('btn-agenda').click();
+    await expect(page.getByTestId('agenda-stars')).toContainText('Starred, not called for 7 days or more (2)');
+    await expect(page.getByTestId('agenda-star').first()).toContainText('30 days');
+    await page.keyboard.press('Escape');
+
+    // The coach: three points, from numbers and notes without the lead's phone number.
+    await page.getByTestId('btn-results').click();
+    await page.getByTestId('btn-coach').click();
+    await page.getByTestId('coach-go').click();
+    await expect(page.getByTestId('coach-text').locator('.coachPoint')).toHaveCount(3);
+    await expect(page.getByTestId('coach-text')).toContainText('Change: Call Bulgaria before 11:00.');
+    const sent = claude.seen.at(-1)!;
+    expect(sent.system).toContain('You coach a sales rep');
+    expect(sent.user).toContain('Calls: 13');
+    expect(sent.user).toContain('- No budget: 1');
+    expect(sent.user).toContain('- Pitched: Asked about price, call [number]');
+    expect(sent.user).not.toContain('0884127732');
+    expect(sent.user).not.toContain('Maria');
+  } finally {
+    await a.close();
+    await claude.close();
   }
   expect(errors).toEqual([]);
 });

@@ -585,3 +585,28 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
 .warnText{color:var(--warn,#b45309)}
 @media (max-width:640px){.keysGrid{grid-template-columns:1fr}}
 @media (max-width:900px){.listHead .menu{right:auto;left:0}}
+
+/* 1.17: reasons, day plan, best hours chart, bulk select, column drag */
+.reasonGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.reasonGrid button{text-align:left;padding:10px 12px}
+.heatWrap{overflow-x:auto}
+table.heat{border-collapse:separate;border-spacing:2px;font-size:12px;width:auto}
+table.heat th,table.heat td{border-bottom:0;position:static;background:none;vertical-align:middle}
+table.heat th{font-weight:500;color:var(--muted);padding:2px 6px;text-align:center;white-space:nowrap}
+table.heat tbody th{text-align:left;color:var(--text,inherit);max-width:150px;overflow:hidden;text-overflow:ellipsis}
+table.heat td{width:34px;min-width:34px;height:26px;padding:0;text-align:center;border-radius:4px;font-variant-numeric:tabular-nums}
+table.heat td.none{background:var(--soft);opacity:.5}
+table.heat td.few{opacity:.55}
+td.num .pick{display:flex;align-items:center;gap:5px;cursor:pointer}
+td.num .pick input,th.num input{width:auto;margin:0}
+table.leads td.num,table.leads th.num{width:58px}
+tr.isPicked td,table.leads tr.isPicked td.st,table.leads tr.isPicked td.calls,table.leads tr.isPicked td.act,table.leads tbody tr.isPicked:hover td{background:var(--accent-soft)}
+.bulkBar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--accent-soft)}
+.bulkBar select{max-width:170px}
+table.leads thead th[draggable=true]{cursor:grab}
+table.leads thead th.dragging{opacity:.45}
+.colGrip{position:absolute;top:0;right:0;width:7px;height:100%;cursor:col-resize}
+.colGrip:hover{background:var(--accent);opacity:.35}
+.coachPoint{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);line-height:1.5}
+.coachPoint:last-child{border-bottom:0}
+.coachNum{flex:none;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px}
