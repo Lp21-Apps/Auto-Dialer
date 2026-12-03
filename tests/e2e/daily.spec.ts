@@ -215,10 +215,13 @@ test('quick notes, the local time warning, and switching to the work number', as
   await page.getByTestId('btn-stop').click();
   await key(page, '1'); // No Answer
   await expect(rows(page).filter({ hasText: 'Elena Petrova' })).toContainText('Gatekeeper, Asked for email');
-  // Ivan has no timezone: no warning.
+  // Ivan has no Timezone cell: his time is worked out from the country, and the warning follows the clock in Sofia.
   await rows(page).filter({ hasText: 'Ivan Ivanov' }).getByTestId('row-call').click();
   await expect(currentName(page)).toHaveText('Ivan Ivanov');
-  await expect(page.getByTestId('time-warn')).toHaveCount(0);
+  const sofia = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Sofia' }));
+  const poorMoment = [0, 6].includes(sofia.getDay()) || sofia.getHours() < 8 || sofia.getHours() === 12 || sofia.getHours() >= 18;
+  // Not checked in the minute before or after the hour turns, when the app and this test may read different hours.
+  if (sofia.getMinutes() > 0 && sofia.getMinutes() < 59) await expect(page.getByTestId('time-warn')).toHaveCount(poorMoment ? 1 : 0);
   await expect(page.getByTestId('use-work')).toHaveCount(0);
   await key(page, '4');
 
