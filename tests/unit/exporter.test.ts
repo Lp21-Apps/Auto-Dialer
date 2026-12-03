@@ -175,7 +175,7 @@ describe('pitch script helpers', () => {
     for (const bad of ['', 'https://evil.example/linkedin.com', 'https://linkedin.com.evil.example/in/x', 'javascript:alert(1)', 'file:///c:/x', 'notlinkedin.com/in/x']) expect(linkedinUrl(bad)).toBe('');
     expect(isEmail('elena@example.com')).toBe(true);
     for (const bad of ['', 'elena', 'a@b', 'a b@c.com', 'a@b.com?subject=x&body=<script>', null]) expect(isEmail(bad)).toBe(false);
-    expect(normalizePitch({ scripts: [{ id: 'a', name: 'One', text: 'x' }, { nope: 1 }], activeId: 'zzz' })).toEqual({ scripts: [{ id: 'a', name: 'One', text: 'x' }], activeId: 'a' });
-    expect(normalizePitch(null)).toEqual({ scripts: [], activeId: '' });
+    expect(normalizePitch({ scripts: [{ id: 'a', name: 'One', text: 'x' }, { nope: 1 }], activeId: 'zzz', voicemail: 'Hi {first name}' })).toEqual({ scripts: [{ id: 'a', name: 'One', text: 'x' }], activeId: 'a', voicemail: 'Hi {first name}' });
+    expect(normalizePitch(null)).toEqual({ scripts: [], activeId: '', voicemail: '' });
   });
 });

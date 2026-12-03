@@ -9,9 +9,11 @@ export interface PitchScript {
 export interface PitchData {
   scripts: PitchScript[];
   activeId: string;
+  /** What the rep says after the beep when a call goes to voicemail. */
+  voicemail: string;
 }
 
-export const EMPTY_PITCH: PitchData = { scripts: [], activeId: '' };
+export const EMPTY_PITCH: PitchData = { scripts: [], activeId: '', voicemail: '' };
 
 export function normalizePitch(input: unknown): PitchData {
   const d = (input && typeof input === 'object' ? input : {}) as Partial<PitchData>;
@@ -19,7 +21,7 @@ export function normalizePitch(input: unknown): PitchData {
     .filter((s) => s && typeof s.id === 'string')
     .map((s) => ({ id: s.id, name: String(s.name || 'Pitch').slice(0, 80), text: String(s.text || '').slice(0, 200_000) }));
   const activeId = scripts.some((s) => s.id === d.activeId) ? d.activeId! : scripts[0]?.id || '';
-  return { scripts, activeId };
+  return { scripts, activeId, voicemail: String(d.voicemail || '').slice(0, 4000) };
 }
 
 /**

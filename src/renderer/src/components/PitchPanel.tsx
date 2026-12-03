@@ -3,7 +3,7 @@ import { fillPitch, type PitchData } from '../../../shared/pitch';
 import { uid } from '../../../shared/types';
 import {
   clearTailored, confirmBox, copyTailorPrompt, engine, loadTailored, openModal, pasteTailored, promptBox, saveSettings, setPitch,
-  tailorWithClaude, toast, useApp,
+  setPitchTab, tag, tailorWithClaude, toast, useApp,
 } from '../store';
 
 /** The pitch script, kept in front of the rep during calls. Written here or loaded from a document. */
@@ -17,7 +17,9 @@ export function PitchPanel() {
   // Which version is showing: the tailored one when there is one, unless the rep asked for their own script.
   const [wantScript, setWantScript] = useState(false);
   const objections = useApp((s) => s.objections);
-  const [tab, setTab] = useState<'pitch' | 'objections'>('pitch');
+  const tab = useApp((s) => s.pitchTab);
+  const setTab = setPitchTab;
+  const [vmEdit, setVmEdit] = useState(false);
   const [openObj, setOpenObj] = useState('');
   const change = (next: PitchData, now = false) => setPitch(next, now);
 
@@ -41,14 +43,14 @@ export function PitchPanel() {
     if (active) change({ ...data, scripts: data.scripts.map((s) => (s.id === active.id ? { ...s, text } : s)) });
     else {
       const id = uid();
-      change({ scripts: [{ id, name: 'My pitch', text }], activeId: id });
+      change({ ...data, scripts: [{ id, name: 'My pitch', text }], activeId: id });
     }
   };
   const addScript = async () => {
     const name = (await promptBox('New pitch', 'Name for this pitch, for example an industry or a product:', 'New pitch', 'Create'))?.trim();
     if (!name) return;
     const id = uid();
-    change({ scripts: [...data.scripts, { id, name, text: '' }], activeId: id }, true);
+    change({ ...data, scripts: [...data.scripts, { id, name, text: '' }], activeId: id }, true);
     setEditing(true);
   };
   const rename = async () => {
@@ -59,7 +61,7 @@ export function PitchPanel() {
   const remove = async () => {
     if (!active || !(await confirmBox('Delete pitch', `Delete the pitch "${active.name}"?`, 'Delete pitch', true))) return;
     const scripts = data.scripts.filter((s) => s.id !== active.id);
-    change({ scripts, activeId: scripts[0]?.id || '' }, true);
+    change({ ...data, scripts, activeId: scripts[0]?.id || '' }, true);
   };
   const load = async () => {
     const file = await window.api.importPitchFile();
@@ -67,7 +69,7 @@ export function PitchPanel() {
     if (file.error) return toast(file.error, 7000);
     if (!file.text.trim()) return toast(`${file.name} has no text in it.`, 5000);
     const id = uid();
-    change({ scripts: [...data.scripts, { id, name: file.name.slice(0, 80), text: file.text }], activeId: id }, true);
+    change({ ...data, scripts: [...data.scripts, { id, name: file.name.slice(0, 80), text: file.text }], activeId: id }, true);
     setEditing(false);
     toast(`Pitch loaded from ${file.name}.`);
   };
@@ -91,7 +93,30 @@ export function PitchPanel() {
       <div className="seg pitchTabs">
         <button className={tab === 'pitch' ? 'on' : ''} data-testid="tab-pitch" onClick={() => setTab('pitch')}>Pitch</button>
         <button className={tab === 'objections' ? 'on' : ''} data-testid="tab-objections" onClick={() => setTab('objections')}>Objections ({objections.length})</button>
+        <button className={tab === 'voicemail' ? 'on' : ''} data-testid="tab-voicemail" title="What to say after the beep. Key: V" onClick={() => setTab('voicemail')}>Voicemail</button>
       </div>
+      {tab === 'voicemail' && (
+        <div className="objections" data-testid="voicemail" style={{ fontSize: settings.pitchFontSize }}>
+          {vmEdit || !data.voicemail.trim() ? (
+            <>
+              <textarea
+                className="vmEdit"
+                data-testid="vm-text"
+                placeholder={'What you say after the beep, for example:\n\nHi {first name}, this is {my name}. I am calling about ... I will try you again tomorrow.'}
+                value={data.voicemail}
+                onChange={(e) => change({ ...data, voicemail: e.target.value })}
+              />
+              <div className="small muted">Saved as you type. {'{first name}'}, {'{company}'} and {'{my name}'} are filled in for the lead you are calling.</div>
+            </>
+          ) : (
+            <div className="answer" data-testid="vm-read">{fillPitch(data.voicemail, target, settings.repName)}</div>
+          )}
+          <div className="row">
+            {data.voicemail.trim() && <button data-testid="vm-edit" className={vmEdit ? 'primary' : ''} onClick={() => setVmEdit((v) => !v)}>{vmEdit ? 'Done' : 'Write / edit'}</button>}
+            <button data-testid="vm-log" disabled={!engine.callInProgress} title="Saves the call as Voicemail and moves on" onClick={() => tag('Voicemail')}>Message left: log Voicemail</button>
+          </div>
+        </div>
+      )}
       {tab === 'objections' && (
         <div className="objections" data-testid="objections" style={{ fontSize: settings.pitchFontSize }}>
           {objections.length === 0 && <div className="muted">No objection answers yet.</div>}

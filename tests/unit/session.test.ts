@@ -837,3 +837,60 @@ describe('a pitched lead does not answer: new follow-up time', () => {
     expect(r.toasts.at(-1)).toBe('Elena: No Answer (still Pitched, no follow-up set)');
   });
 });
+
+describe('double dial and the end of a session', () => {
+  it('calls the same number once more on a first No Answer, and logs only the second result', () => {
+    const r = rig(2, { doubleDial: true });
+    const e = r.engine;
+    e.start();
+    expect(e.willDoubleDial('Pitched')).toBe(false);
+    expect(e.willDoubleDial('No Answer')).toBe(true);
+    vi.advanceTimersByTime(20_000);
+    e.tag('No Answer');
+    // Still on Elena, nothing logged, the number went out again and the call clock started over.
+    expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[0]]);
+    expect(e.current?.name).toBe('Elena');
+    expect(e.records).toHaveLength(0);
+    expect(byName(e, 'Elena').attempts).toBe(0);
+    expect(r.toasts.at(-1)).toBe('Elena: no answer. Calling once more.');
+    expect(e.willDoubleDial('No Answer')).toBe(false);
+    vi.advanceTimersByTime(15_000);
+    e.tag('No Answer');
+    expect(e.records).toHaveLength(1);
+    expect(e.records[0].durationSec).toBe(15);
+    expect(byName(e, 'Elena')).toMatchObject({ status: 'No Answer', attempts: 1, pendingRetry: true });
+    expect(e.current?.name).toBe('Marko');
+    e.tag('Pitched');
+    // Elena comes round again the same day: no second double dial.
+    expect(e.current?.name).toBe('Elena');
+    e.tag('No Answer');
+    expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[0], NUMBERS[1], NUMBERS[0]]);
+    expect(e.records).toHaveLength(3);
+  });
+
+  it('hangs up before the second call when that is switched on, and stays off by default', () => {
+    const r = rig(2, { doubleDial: true, hangupOnTag: true });
+    r.engine.start();
+    r.engine.tag('No Answer');
+    expect(r.hangups).toBe(1);
+    expect(r.dialed).toEqual([NUMBERS[0]]);
+    vi.advanceTimersByTime(1000);
+    expect(r.dialed).toEqual([NUMBERS[0], NUMBERS[0]]);
+
+    const off = rig(2);
+    off.engine.start();
+    off.engine.tag('No Answer');
+    expect(off.dialed).toEqual([NUMBERS[0], NUMBERS[1]]);
+  });
+
+  it('tells the host when the list is finished, with the number of calls', () => {
+    const r = rig(2);
+    const done: number[] = [];
+    (r.engine as unknown as { host: EngineHost }).host.finished = (n) => done.push(n);
+    r.engine.start();
+    r.engine.tag('Pitched');
+    expect(done).toEqual([]);
+    r.engine.tag('Pitched');
+    expect(done).toEqual([2]);
+  });
+});

@@ -11,7 +11,7 @@ import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
 import { addPickup, fillTemplate, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats } from '../../shared/extras';
 import { guessMapping } from '../../shared/importer';
-import { calendarEvent, dayStart, type AgendaItem, type Objection, type SearchHit } from '../../shared/daily';
+import { calendarEvent, dayStart, groupAgenda, type AgendaItem, type Objection, type SearchHit } from '../../shared/daily';
 import { normalizePitch, type PitchData } from '../../shared/pitch';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead, type TailorModel } from '../../shared/tailor';
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
@@ -20,7 +20,7 @@ import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import { isArchiveName, requeued, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
 import type { EmailDraft } from '../../shared/assist';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
-import { MAX_LEADS_PER_LIST, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
+import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, type CallRecord, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
 /* ---------- UI state --------------------------------------------------------- */
 
@@ -89,6 +89,8 @@ interface AppState {
   /** Scheduled callbacks, follow-ups and meetings in every list. */
   agenda: AgendaItem[];
   objections: Objection[];
+  /** The tab that shows in the Pitch panel. */
+  pitchTab: 'pitch' | 'objections' | 'voicemail';
   /** A way back after a bulk action (reset, remove all, delete list). */
   bulkUndo: { text: string; restore: () => Promise<void> } | null;
   /** The rep's pitch scripts. Null until loaded. */
@@ -129,6 +131,7 @@ export const useApp = create<AppState>(() => ({
   today: [],
   agenda: [],
   objections: [],
+  pitchTab: 'pitch',
   bulkUndo: null,
   pitch: null,
   claude: { hasKey: false, model: DEFAULT_TAILOR_MODEL },
@@ -230,6 +233,10 @@ export const engine = new SessionEngine({
   priority: (lead) => {
     const { view } = get();
     return view.warmFirst && !view.sort && (lead.lastCalledAt || 0) < dayStart() && !skipped.has(lead.id) && warmNow().has(lead.id);
+  },
+  finished: (calls) => {
+    // A real session is over: show the day's numbers, unless something else is already open.
+    if (calls >= RECAP_MIN_CALLS && get().settings.recapOnDone && !get().modal && !get().tour) setTimeout(() => { if (!get().modal) openModal({ type: 'recap' }); }, 400);
   },
   isBlocked: (lead) => dncSet.has(lead.number),
   block: (lead, reason) => void dncAdd([{ number: lead.number, name: lead.name, reason, addedAt: Date.now() }], true),
@@ -357,6 +364,7 @@ export async function init(): Promise<void> {
     // Leads whose two weeks on hold are over come back by themselves.
     checkCallbacks(true);
     setInterval(() => checkCallbacks(), 20_000);
+    void openAgendaIfOverdue();
     setInterval(() => {
       const n = engine.releaseExpiredHolds();
       if (n) toast(`${n} lead${n === 1 ? ' is' : 's are'} back from the 2-week hold.`, 5000);
@@ -370,6 +378,14 @@ export async function init(): Promise<void> {
 /* ---------- Session actions (buttons and hotkeys) --------------------------------- */
 
 export const togglePitch = () => void saveSettings({ ...get().settings, pitchOpen: !get().settings.pitchOpen }, true);
+export const setPitchTab = (pitchTab: 'pitch' | 'objections' | 'voicemail') => set({ pitchTab });
+/** Show what to say after the beep. Pressing it again while it shows hides the panel. */
+export function showVoicemail(): void {
+  const { settings, pitchTab } = get();
+  if (settings.pitchOpen && pitchTab === 'voicemail') return togglePitch();
+  set({ pitchTab: 'voicemail' });
+  if (!settings.pitchOpen) togglePitch();
+}
 
 /** Open the lead's LinkedIn profile, or a new email to the lead. */
 export async function openLink(kind: 'linkedin' | 'email', value: string): Promise<void> {
@@ -404,7 +420,7 @@ export const endCall = () => {
 export const tag = (status: StatusKey) => {
   // Callback asks when to call again before the result is saved.
   const prev = engine.current?.prevStatus;
-  if (!engine.callInProgress) engine.tag(status);
+  if (!engine.callInProgress || engine.willDoubleDial(status)) engine.tag(status);
   else if (statusDef(status)?.schedules) openModal({ type: 'callback', status });
   // A pitched lead did not answer: it stays Pitched, so ask for the new follow-up time.
   else if (statusDef(status)?.retryable && prev && statusDef(prev)?.sticky && !statusDef(prev)?.noAutoCall) openModal({ type: 'callback', status, keeps: prev });
@@ -491,6 +507,23 @@ export async function searchEverywhere(query: string): Promise<SearchHit[]> {
 export async function restoreAuto(name: string): Promise<void> {
   if (!(await confirmLeaveCall('Restore'))) return;
   await fileAction(() => window.api.restoreAuto(name), 'Restored from'); // the page reloads on success
+}
+
+/** At start-up: when calls that were promised are overdue, show them before anything else. */
+async function openAgendaIfOverdue(): Promise<void> {
+  const s = get().settings;
+  if (!s.agendaOnStart || !s.tourDone) return;
+  try {
+    const agenda = await window.api.agenda();
+    set({ agenda });
+  } catch {
+    return;
+  }
+  if (get().modal || get().tour || engine.state.running || engine.callInProgress) return;
+  const n = groupAgenda(agendaNow()).overdue.length;
+  if (!n) return;
+  openModal({ type: 'agenda' });
+  toast(`${n} call${n === 1 ? ' you promised is' : 's you promised are'} overdue. Press Start and ${n === 1 ? 'it is' : 'they are'} called first.`, 8000);
 }
 
 const announcedCallbacks = new Set<string>();

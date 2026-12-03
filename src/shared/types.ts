@@ -149,7 +149,20 @@ export interface Settings {
   textSize: number;
   /** Stronger colours and borders. */
   highContrast: boolean;
+  /** Light or dark colours, or whatever Windows uses. */
+  theme: Theme;
+  /** A first No Answer calls the same number once more right away, before it is logged. */
+  doubleDial: boolean;
+  /** Open the Agenda when the app starts and callbacks are overdue. */
+  agendaOnStart: boolean;
+  /** Show today's recap when a calling session of some length finishes by itself. */
+  recapOnDone: boolean;
 }
+
+export const THEMES = ['system', 'light', 'dark'] as const;
+export type Theme = (typeof THEMES)[number];
+/** A session with at least this many calls ends with the recap. */
+export const RECAP_MIN_CALLS = 5;
 
 export const TEXT_SIZES = [90, 100, 110, 125, 150] as const;
 
@@ -187,6 +200,10 @@ export const DEFAULT_SETTINGS: Settings = {
   simpleMode: false,
   textSize: 100,
   highContrast: false,
+  theme: 'system',
+  doubleDial: false,
+  agendaOnStart: true,
+  recapOnDone: true,
 };
 
 /** Clamp and fill a settings object that came from storage or the UI. */
@@ -233,6 +250,10 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     simpleMode: !!s.simpleMode,
     textSize: (TEXT_SIZES as readonly number[]).includes(Number(s.textSize)) ? Number(s.textSize) : 100,
     highContrast: !!s.highContrast,
+    theme: (THEMES as readonly string[]).includes(s.theme) ? s.theme : 'system',
+    doubleDial: !!s.doubleDial,
+    agendaOnStart: !!s.agendaOnStart,
+    recapOnDone: !!s.recapOnDone,
   };
 }
 

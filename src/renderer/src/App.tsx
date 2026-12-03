@@ -6,7 +6,7 @@ import { ListPanel } from './components/ListPanel';
 import { PitchPanel } from './components/PitchPanel';
 import { AskDialog, Modals, Toasts } from './components/Modals';
 import { Tour, TourBanner } from './components/Extras';
-import { closeModal, endCall, endTour, init, openModal, openSnooze, togglePitch, redial, skip, startOrPause, tag, undo, useApp } from './store';
+import { closeModal, endCall, endTour, init, openModal, openSnooze, showVoicemail, togglePitch, redial, skip, startOrPause, tag, undo, useApp } from './store';
 
 /**
  * The digit a key press stands for. Numpad digits count (with NumLock on), and the top row works by
@@ -63,6 +63,7 @@ function useHotkeys(): void {
       else if (k === 'u') { e.preventDefault(); undo(); }
       else if (k === 'h') { e.preventDefault(); endCall(); }
       else if (k === 't') { e.preventDefault(); togglePitch(); }
+      else if (k === 'v') { e.preventDefault(); showVoicemail(); }
       else if (k === 'z') { e.preventDefault(); openSnooze(); }
       else if (k === 'a') { e.preventDefault(); openModal({ type: 'agenda' }); }
       else if (k === 'f') { e.preventDefault(); openModal({ type: 'search' }); }

@@ -136,3 +136,16 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - **Updates.** The repository is meant to be public so `electron-updater` can read GitHub releases without a token.
   A release is made by pushing a tag `vX.Y.Z` that matches `package.json`. The installer is not code signed, so Windows
   SmartScreen shows a warning on a first manual install; updates installed by the app itself normally do not show it (not verified on a real PC).
+
+## Small helpers (1.11.0)
+
+- **Theme**: `Settings.theme` (`system`, `light`, `dark`) is put on `nativeTheme.themeSource` in the main process, at start
+  and on every save. The style sheet keeps using `prefers-color-scheme`. Under xvfb the page does not follow it, so the
+  e2e test asks `nativeTheme` itself.
+- **Voicemail script**: `PitchData.voicemail`, shown in the third tab of the Pitch panel. The open tab lives in the
+  store (`pitchTab`) so key `V` can open it.
+- **Double dial**: `SessionEngine.willDoubleDial()` and the first lines of `tag()`. Nothing is recorded for the first
+  No Answer; the store skips the follow-up question for it.
+- **End of a session**: `EngineHost.finished(calls)` fires when the session stops by itself; the store opens the recap
+  from `RECAP_MIN_CALLS` calls.
+- **Start-up**: `openAgendaIfOverdue()` in the store.

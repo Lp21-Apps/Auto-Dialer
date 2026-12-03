@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtDur, ordinal } from '../../../shared/format';
-import { colleagues, leadHistory } from '../../../shared/extras';
+import { bestHours, colleagues, leadHistory } from '../../../shared/extras';
 import { fmtStamp } from '../../../shared/exporter';
 import { leadTime } from '../../../shared/hours';
 import { outsideHoursText } from '../../../shared/session';
@@ -27,6 +27,20 @@ function Timer({ since }: { since: number }) {
     <span className="timer" data-testid="call-timer" title="Time since dialing. The app cannot see when the call ends in Linkus.">
       {fmtDur((Date.now() - since) / 1000)}
     </span>
+  );
+}
+
+/** When people in this lead's country pick up most, from the rep's own calls. Nothing until there are enough calls. */
+function BestTime({ country }: { country: string }) {
+  const pickup = useApp((s) => s.pickup);
+  const best = country ? bestHours(pickup, country) : [];
+  if (!best.length) return null;
+  const hour = new Date().getHours();
+  const hours = best.map((h) => `${String(h.hour).padStart(2, '0')}:00`).join(', ');
+  return (
+    <div className="small muted adv" data-testid="best-time">
+      {best.some((h) => h.hour === hour) ? `Good time: people in ${country} pick up most around now.` : `People in ${country} pick up most around ${hours} (from your own calls).`}
+    </div>
   );
 }
 
@@ -105,6 +119,7 @@ function CurrentCard() {
             {isCallbackDue(next) ? (next.status === 'Pitched' ? ' (follow-up due)' : ' (callback due)') : next.pendingRetry ? ` (${ordinal((next.attempts || 0) + 1)} attempt)` : ''}
           </div>
           {timeAdvice(next.timezone) && !isCallbackDue(next) && <div className="timeWarn" data-testid="time-warn">{timeAdvice(next.timezone)}</div>}
+          <BestTime country={next.country} />
           <div className="muted small" style={{ marginTop: 6 }}>
             {done} of {leads.length} done. Press <b>{state.running ? 'Resume' : 'Start'}</b> or <kbd>P</kbd>.
           </div>

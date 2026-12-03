@@ -178,6 +178,20 @@ notes. Phone numbers and email addresses are not sent.
 - **Text size and high contrast** (Settings > Look). Make everything in the window bigger or smaller (90% to 150%),
   and turn on stronger text, borders and colours.
 
+## Small helpers while you call (1.11)
+
+- **Voicemail script.** Key `V` shows what to say after the beep, in the Voicemail tab of the Pitch panel, with the
+  lead's name filled in. One button logs the call as Voicemail and moves on.
+- **Double dial.** Switch it on in Settings: when nobody answers, the same number is called once more right away.
+  The first No Answer is not counted, only the second result is saved. Once a day per lead.
+- **Best time hint.** Under "Next up" the app says at which hours people in that lead's country pick up most, once
+  you have made enough calls there (about 8 per hour of the day).
+- **Overdue calls at start-up.** When calls you promised are overdue, the Agenda opens by itself when the app starts.
+- **Recap after a session.** When a session of 5 or more calls is finished, today's recap opens by itself.
+- **Dark colours.** Settings > Look > Colours: Light, Dark, or the same as Windows.
+
+The last three can be switched off in Settings.
+
 ## Know your numbers and your list
 
 - **My results** (under the counters). Your own calls, conversations and pitches per day for the last 7, 14 or 30
