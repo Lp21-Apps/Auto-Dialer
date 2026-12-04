@@ -433,8 +433,8 @@ Then:
 - **Sheet > Send results to Google Sheets** writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each
   called lead's row. A comment already typed in Status / comment is kept, for example "Pitched - Warm lead".
 - **Send each result to the sheet by itself** is on: every result you tap goes to the sheet right away.
-- **Row colors**: each row is painted in the color of its result. Not Interested red, Wrong Number grey, Pitched and
-  Meeting Booked green, Callback yellow, No Answer orange, Voicemail purple. A row of a lead that was never called is
+- **Row colors**: each row is painted in the color of its result. Not Interested red, Wrong Number grey, Pitched
+  green, Meeting Booked blue, Callback yellow, No Answer orange, Voicemail purple. The colors are strong, not pastel. A row of a lead that was never called is
   left as it is. A script pasted before 1.21 cannot paint: in Sheets setup press **Make a new script and key** and
   **Copy the script**, paste it over the old one in Apps Script, Save, then **Deploy > Manage deployments > Edit >
   Version: New version > Deploy** (the Web app URL stays the same), and press **Save and test** in the dialer.

@@ -1587,7 +1587,7 @@ function SheetsModal() {
           <li><b>Sheet &gt; Get leads from Google Sheets</b> reads the tab. New people are added and people already in the list are updated.</li>
           <li><b>Sheet &gt; Send results to Google Sheets</b> writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each lead's row.</li>
           <li data-testid="sheets-colors">
-            <b>Row colors:</b> each row is painted in the color of its result: Not Interested red, Wrong Number grey, Pitched and Meeting Booked green,
+            <b>Row colors:</b> each row is painted in the color of its result: Not Interested red, Wrong Number grey, Pitched green, Meeting Booked blue,
             Callback yellow, No Answer orange, Voicemail purple.
           </li>
           <li>

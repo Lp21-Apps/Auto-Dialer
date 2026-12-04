@@ -33,15 +33,17 @@ export interface RowUpdate {
 
 /** The row color in the sheet for each result. A status that is not here leaves the row as it is. */
 export const SHEET_COLORS: Record<string, string> = {
-  'Not Interested': '#f4cccc', // red
-  'Wrong Number': '#d9d9d9', // grey
-  Pitched: '#d9ead3', // green
-  'Meeting Booked': '#b6d7a8', // stronger green
-  Callback: '#fff2cc', // yellow
-  'No Answer': '#fce5cd', // orange
-  Voicemail: '#d9d2e9', // purple
+  'Not Interested': '#ea4335', // red
+  'Wrong Number': '#999999', // grey
+  Pitched: '#34a853', // green
+  'Meeting Booked': '#4285f4', // blue
+  Callback: '#fbbc04', // yellow
+  'No Answer': '#ff9900', // orange
+  Voicemail: '#a479e2', // purple
 };
-const OUR_COLORS = new Set(Object.values(SHEET_COLORS));
+/** The lighter colors of 1.21.0: still known as the dialer's own, so they are replaced or taken away like the current ones. */
+const OLD_COLORS = ['#f4cccc', '#d9d9d9', '#d9ead3', '#b6d7a8', '#fff2cc', '#fce5cd', '#d9d2e9'];
+const OUR_COLORS = new Set([...Object.values(SHEET_COLORS), ...OLD_COLORS]);
 const normColor = (c: string | undefined) => String(c || '').trim().toLowerCase();
 
 export interface SheetWriteResult {
