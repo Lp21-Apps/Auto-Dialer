@@ -6,11 +6,12 @@ import { buildLeads, FIELDS, guessMapping, parseDelimited, type FieldKey, recall
 import { dayRecap, dayStart, groupAgenda, recapText, type AgendaItem, type Objection, type SearchHit } from '../../../shared/daily';
 import { fmtStamp } from '../../../shared/exporter';
 import { streak, streakText } from '../../../shared/streaks';
+import { weekProgress } from '../../../shared/pipeline';
 import { leadTime, zoneOf } from '../../../shared/hours';
 import { statusDef, statusToken } from '../../../shared/statuses';
 import { bestHours, type EmailTemplate } from '../../../shared/extras';
 import { MAX_LEADS_PER_LIST, TEXT_SIZES, uid } from '../../../shared/types';
-import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, ClaudeWriteModal, CoachModal, KeysModal, PlanModal, ReasonModal } from './Extras';
+import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, ClaudeWriteModal, CoachModal, KeysModal, PipelineModal, PlanModal, ReasonModal } from './Extras';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
 import { isScriptUrl } from '../../../shared/sheetsync';
@@ -780,6 +781,12 @@ function SettingsModal() {
           <input data-testid="set-goal-pitches" type="number" min={0} max={999} style={{ width: 80 }} value={st.goalPitches || ''} placeholder="0" onChange={(e) => up({ goalPitches: +e.target.value || 0 })} /> pitches a day
           <span className="muted">Leave empty for no goal. Meetings booked count as pitches.</span>
         </div>
+        <label>Weekly goal</label>
+        <div className="row small">
+          <input data-testid="set-week-calls" type="number" min={0} max={9999} style={{ width: 80 }} value={st.goalWeekCalls || ''} placeholder="0" onChange={(e) => up({ goalWeekCalls: +e.target.value || 0 })} /> calls and
+          <input data-testid="set-week-pitches" type="number" min={0} max={9999} style={{ width: 80 }} value={st.goalWeekPitches || ''} placeholder="0" onChange={(e) => up({ goalWeekPitches: +e.target.value || 0 })} /> pitches a week
+          <span className="muted">Monday to Sunday. A slow day can be made up on the next one.</span>
+        </div>
         <label htmlFor="s_quick">Quick notes</label>
         <div>
           <textarea id="s_quick" data-testid="set-quicknotes" rows={4} style={{ width: '100%' }} value={quickText} onChange={(e) => setQuickText(e.target.value)} />
@@ -1264,6 +1271,7 @@ function RecapModal() {
   const tomorrow = groupAgenda(agenda).tomorrow.length;
   const history = useApp((x) => x.history);
   const run = streak([...history.filter((t) => t.day !== dayStart()), { day: dayStart(), calls: r.calls, pitches: r.pitches }], { calls: s.goalCalls, pitches: s.goalPitches });
+  const week = weekProgress([...history.filter((t) => t.day !== dayStart()), { day: dayStart(), calls: r.calls, pitches: r.pitches }], s.goalWeekCalls);
   const text = recapText(r, repName, Date.now(), tomorrow);
   const copy = async () => {
     try {
@@ -1301,6 +1309,12 @@ function RecapModal() {
           {run.recordToday && <b>A personal best: more calls today than on any day before. </b>}
           {streakText(run) && <>🔥 {streakText(run)}{run.todayCounts ? '' : ' (today is still open)'}. </>}
           {run.bestMonth && <span className="muted">Best day this month: {run.bestMonth.calls} calls. Longest streak: {run.longest} day{run.longest === 1 ? '' : 's'}.</span>}
+        </p>
+      )}
+      {(s.goalWeekCalls > 0 || s.goalWeekPitches > 0) && (
+        <p className="small" data-testid="recap-week">
+          This week: {s.goalWeekCalls > 0 && <><b>{week.calls}</b> of {s.goalWeekCalls} calls</>}{s.goalWeekCalls > 0 && s.goalWeekPitches > 0 && ', '}{s.goalWeekPitches > 0 && <><b>{week.pitches}</b> of {s.goalWeekPitches} pitches</>}.
+          {week.perDay > 0 && week.daysLeft > 0 && <span className="muted"> {week.perDay} calls a day on the {week.daysLeft} working day{week.daysLeft === 1 ? '' : 's'} left gets you there.</span>}
         </p>
       )}
       <pre className="recapText" data-testid="recap-text">{text}</pre>
@@ -1734,6 +1748,7 @@ export function Modals() {
   if (modal.type === 'keys') return <KeysModal />;
   if (modal.type === 'reason') return <ReasonModal status={modal.status} />;
   if (modal.type === 'plan') return <PlanModal />;
+  if (modal.type === 'pipeline') return <PipelineModal />;
   if (modal.type === 'coach') return <CoachModal />;
   if (modal.type === 'improvePitch') return <ImprovePitchModal scriptId={modal.scriptId} />;
   return <HelpModal />;

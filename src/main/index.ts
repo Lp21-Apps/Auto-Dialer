@@ -451,6 +451,7 @@ function registerIpc(): void {
   });
   handle('recordsSince', (since: number) => store.recordsSince(Number(since) || 0));
   handle('agenda', () => store.agenda());
+  handle('pipelineRows', () => store.pipelineRows());
   handle('dayTotals', () => store.dayTotals());
   handle('meetingsToClose', () => store.meetingsToClose());
   handle('setMeetingOutcome', (r: { leadId: string; meetingAt: number; outcome: string; amount?: number | null }) =>

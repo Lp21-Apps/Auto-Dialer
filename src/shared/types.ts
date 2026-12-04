@@ -137,6 +137,9 @@ export interface Settings {
   /** The rep's own daily goals. 0 turns one off. */
   goalCalls: number;
   goalPitches: number;
+  /** The rep's own goals for a week, Monday to Sunday. 0 turns one off. */
+  goalWeekCalls: number;
+  goalWeekPitches: number;
   /** After two unanswered calls on the mobile, dial the work number on the next try. */
   workFallback: boolean;
   /** Where "Add to my calendar" puts a follow-up, callback or meeting. */
@@ -228,6 +231,8 @@ export const DEFAULT_SETTINGS: Settings = {
   quickNotes: ['Gatekeeper', 'Call after lunch', 'Asked for email', 'On holiday', 'Not the right person', 'Call next week'],
   goalCalls: 0,
   goalPitches: 0,
+  goalWeekCalls: 0,
+  goalWeekPitches: 0,
   workFallback: false,
   calendar: 'off',
   tailorRules: '',
@@ -288,6 +293,8 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
       .slice(0, 12),
     goalCalls: clamp(s.goalCalls, 0, 999, 0),
     goalPitches: clamp(s.goalPitches, 0, 999, 0),
+    goalWeekCalls: clamp(s.goalWeekCalls, 0, 9999, 0),
+    goalWeekPitches: clamp(s.goalWeekPitches, 0, 9999, 0),
     workFallback: !!s.workFallback,
     calendar: (['off', 'google', 'outlook'] as const).includes(s.calendar) ? s.calendar : 'off',
     tailorRules: String(s.tailorRules || '').slice(0, 4000),

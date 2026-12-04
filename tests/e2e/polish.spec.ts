@@ -1301,3 +1301,73 @@ test('one Filter button, talk time, streaks and how the meetings went', async ()
   }
   expect(errors).toEqual([]);
 });
+
+test('the pipeline from pitched to a deal, and a goal for the week', async () => {
+  const profile = newProfile();
+  const env = { AUTO_DIALER_TEST_SETTINGS: '{"retrySpread":false,"askReason":false,"tourDone":true,"goalWeekCalls":10,"goalWeekPitches":3}' };
+  let a = await launch(profile, env);
+  let { page } = a;
+  const errors = errorsOf(a);
+  try {
+    await pasteList(page, TEAM);
+    // Nobody pitched yet.
+    await page.getByTestId('btn-pipeline').click();
+    await expect(page.getByTestId('pipeline-empty')).toBeVisible();
+    await page.keyboard.press('Escape');
+    // The weekly goal counts the calls of this week, the one made just now included.
+    await expect(page.getByTestId('week-calls')).toHaveText('0/10 calls');
+    await rows(page).filter({ hasText: 'Ivan Ivanov' }).getByTestId('row-call').click();
+    await key(page, '2');
+    await page.getByTestId('cb-none').click();
+    await expect(page.getByTestId('week-calls')).toHaveText('1/10 calls');
+    await expect(page.getByTestId('week-pitches')).toHaveText('1/3 pitches');
+    await expect(page.getByTestId('week-goal')).toHaveAttribute('title', /^9 calls to go this week\./);
+    await page.getByTestId('btn-recap').click();
+    await expect(page.getByTestId('recap-week')).toContainText('This week: 1 of 10 calls, 1 of 3 pitches.');
+    await page.keyboard.press('Escape');
+    await a.close();
+
+    // Two meetings: one held yesterday, one still to come.
+    const db = new Database(join(profile, 'auto-next-dialer.db'));
+    const id = (name: string) => (db.prepare('SELECT id FROM leads WHERE name = ?').get(name) as { id: string }).id;
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    db.prepare("UPDATE leads SET status = 'Meeting Booked', callback_at = ? WHERE id = ?").run(noon.getTime() - DAY, id('Maria Koleva'));
+    db.prepare("UPDATE leads SET status = 'Meeting Booked', callback_at = ? WHERE id = ?").run(noon.getTime() + 3 * DAY, id('Elena Petrova'));
+    db.prepare("INSERT INTO meeting_outcomes (lead_id, meeting_at, outcome, amount, at) VALUES (?, ?, 'held', NULL, ?)").run(id('Maria Koleva'), noon.getTime() - DAY, Date.now());
+    db.close();
+
+    a = await launch(profile, env);
+    page = a.page;
+    await page.getByTestId('btn-pipeline').click();
+    const count = (stage: string) => page.getByTestId('pipe-count-' + stage);
+    await expect(count('pitched')).toHaveText('1');
+    await expect(count('booked')).toHaveText('1');
+    await expect(count('held')).toHaveText('1');
+    await expect(count('won')).toHaveText('0');
+    await expect(page.getByTestId('pipe-pitched')).toContainText('Ivan Ivanov');
+    await expect(page.getByTestId('pipe-pitched')).toContainText('no follow-up set');
+    await expect(page.getByTestId('pipe-booked')).toContainText('Elena Petrova');
+    // A held meeting becomes a deal right here.
+    await page.getByTestId('pipe-deal').click();
+    await page.getByTestId('pipe-amount').fill('2500');
+    await page.getByTestId('pipe-save').click();
+    await expect(count('held')).toHaveText('0');
+    await expect(count('won')).toHaveText('1');
+    await expect(page.getByTestId('pipe-value')).toHaveText('2,500');
+    await expect(page.getByTestId('pipe-won')).toContainText('Maria Koleva');
+    // A name leads to the lead in its list.
+    await page.getByTestId('pipe-pitched').getByTestId('pipe-show').click();
+    await expect(page.getByTestId('pipeline-modal')).toHaveCount(0);
+    // The weekly goal is in Settings.
+    await page.getByTestId('btn-settings').click();
+    await expect(page.getByTestId('set-week-calls')).toHaveValue('10');
+    await page.getByTestId('set-week-calls').fill('0');
+    await page.getByTestId('set-week-pitches').fill('0');
+    await page.getByTestId('settings-save').click();
+    await expect(page.getByTestId('week-goal')).toHaveCount(0);
+  } finally {
+    await a.close();
+  }
+  expect(errors).toEqual([]);
+});

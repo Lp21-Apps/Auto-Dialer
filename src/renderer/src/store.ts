@@ -48,6 +48,7 @@ export type ModalState =
   | { type: 'keys' }
   | { type: 'reason'; status: StatusKey }
   | { type: 'plan' }
+  | { type: 'pipeline' }
   | { type: 'coach' }
   | { type: 'improvePitch'; scriptId: string }
   | null;

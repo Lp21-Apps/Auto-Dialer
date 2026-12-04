@@ -9,6 +9,8 @@ import { archiveStale, closeModal, endTour, engine, improvePitchWithClaude, keep
 import { Modal } from './Modals';
 import { dayPlan, pickupGrid, planWindow } from '../../../shared/plan';
 import { BLANK } from '../../../shared/view';
+import { pipeline, PIPELINE_LABELS, PIPELINE_STAGES, type PipelineItem, type PipelineRow } from '../../../shared/pipeline';
+import { goToLead, setMeetingOutcome } from '../store';
 import { NO_REASONS, type StatusKey } from '../../../shared/types';
 
 /* ---------- Guided tour ------------------------------------------------------------ */
@@ -793,6 +795,79 @@ export function ImprovePitchModal({ scriptId }: { scriptId: string }) {
           <textarea data-testid="improve-text" rows={16} style={{ width: '100%' }} value={text} onChange={(e) => setText(e.target.value)} />
           <p className="small muted">"Save as a new version" keeps your current pitch too, so My results can show which one does better.</p>
         </>
+      )}
+    </Modal>
+  );
+}
+
+/* ---------- Pipeline ------------------------------------------------------------------- */
+
+const shortDate = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const money = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+/** Everyone from Pitched to a deal, in every list, by stage. */
+export function PipelineModal() {
+  const meetingTick = useApp((s) => s.meetingTick);
+  const [rows, setRows] = useState<PipelineRow[] | null>(null);
+  useEffect(() => {
+    void window.api.pipelineRows().then(setRows).catch(() => setRows([]));
+  }, [meetingTick]);
+  const p = useMemo(() => pipeline(rows || []), [rows]);
+  const [deal, setDeal] = useState<{ id: string; amount: string } | null>(null);
+  const now = Date.now();
+  const asMeeting = (i: PipelineItem) => ({ id: i.id, listId: i.listId, listName: i.listName, name: i.name, company: i.company, number: i.number, status: i.status, callbackAt: i.callbackAt || 0, timezone: '' });
+  const saveDeal = (i: PipelineItem) => {
+    if (!deal) return;
+    void setMeetingOutcome(asMeeting(i), 'won', deal.amount.trim() ? Number(deal.amount) : null);
+    setDeal(null);
+  };
+  const when = (i: PipelineItem): string => {
+    if (i.stage === 'won') return i.amount ? money(i.amount) : 'no value given';
+    if (i.callbackAt == null) return i.stage === 'pitched' ? 'no follow-up set' : 'no time set';
+    if (i.stage === 'pitched') return (i.callbackAt < now ? 'follow-up was due ' : 'follow up ') + shortDate(i.callbackAt);
+    if (i.stage === 'booked') return i.noShow ? 'no-show on ' + shortDate(i.callbackAt) : (i.callbackAt < now ? 'was on ' : 'on ') + shortDate(i.callbackAt);
+    return 'held ' + shortDate(i.callbackAt);
+  };
+  return (
+    <Modal title="Pipeline" size="wide" testId="pipeline-modal" onClose={closeModal} footer={<button className="primary" onClick={closeModal}>Close</button>}>
+      <p className="small muted" style={{ marginTop: 0 }}>
+        Everyone who heard your pitch and is still in play, from all your lists. Click a name to go to that lead. A meeting moves to Held or Deal won when you answer "How did the meeting go?" in the Agenda.
+      </p>
+      {rows == null ? (
+        <p className="muted">Loading...</p>
+      ) : p.total === 0 ? (
+        <div className="empty" data-testid="pipeline-empty">Nobody here yet. A lead shows up once you tap Pitched or Meeting Booked.</div>
+      ) : (
+        <div className="pipe" data-testid="pipeline">
+          {PIPELINE_STAGES.map((st) => (
+            <div key={st} className={'pipeCol ' + st} data-testid={'pipe-' + st}>
+              <h4>
+                {PIPELINE_LABELS[st]} <span className="count" data-testid={'pipe-count-' + st}>{p.stages[st].length}</span>
+                {st === 'won' && p.value > 0 && <span className="small muted" data-testid="pipe-value"> {money(p.value)}</span>}
+              </h4>
+              <ul>
+                {p.stages[st].slice(0, 200).map((i) => (
+                  <li key={i.id} data-testid="pipe-card" className={i.noShow || (st !== 'won' && st !== 'held' && i.callbackAt != null && i.callbackAt < now) ? 'late' : ''}>
+                    <button className="ghost who" data-testid="pipe-show" title={`Show in "${i.listName}"`} onClick={() => void goToLead(i.listId, i.id)}>
+                      <b>{i.name || i.number}</b>
+                      {i.company && <span>{i.company}</span>}
+                    </button>
+                    <span className="small muted">{when(i)}</span>
+                    {st === 'held' && (deal?.id === i.id ? (
+                      <span className="row">
+                        <input type="number" min="0" step="any" data-testid="pipe-amount" data-autofocus aria-label="Deal value" placeholder="Value (optional)" value={deal.amount}
+                          onChange={(e) => setDeal({ id: i.id, amount: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && saveDeal(i)} />
+                        <button className="small primary" data-testid="pipe-save" onClick={() => saveDeal(i)}>Save</button>
+                      </span>
+                    ) : (
+                      <button className="small" data-testid="pipe-deal" onClick={() => setDeal({ id: i.id, amount: '' })}>Deal won</button>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
       )}
     </Modal>
   );

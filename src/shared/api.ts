@@ -5,6 +5,7 @@ import type { PitchData } from './pitch';
 import type { RowUpdate, SheetRead, SheetWriteResult } from './sheetsync';
 import type { BriefRequest, EmailDraft, EmailDraftRequest, ImprovedPitch, SourceDoc, TidyRequest, WriteObjectionsRequest, WritePitchRequest, WriteVoicemailRequest } from './assist';
 import type { ResultRow } from './insights';
+import type { PipelineRow } from './pipeline';
 import type { DayTotal, MeetingOutcome, MeetingOutcomeRow } from './streaks';
 import type { TailorModel, TailorRequest } from './tailor';
 import type { CallList, CallRecord, Lead, ListInfo, Settings } from './types';
@@ -118,6 +119,8 @@ export interface Api {
   meetingsToClose(): Promise<AgendaItem[]>;
   setMeetingOutcome(r: { leadId: string; meetingAt: number; outcome: MeetingOutcome; amount?: number | null }): Promise<boolean>;
   meetingOutcomes(since: number): Promise<MeetingOutcomeRow[]>;
+  /** Everyone from Pitched to a deal, in every list. */
+  pipelineRows(): Promise<PipelineRow[]>;
   searchLeads(query: string): Promise<SearchHit[]>;
   getObjections(): Promise<Objection[]>;
   saveObjections(list: Objection[]): Promise<void>;

@@ -192,6 +192,17 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+## Pipeline and a weekly goal (1.19)
+
+- **Pipeline** (button under the counters, next to My results). One screen with everyone who heard your pitch and is
+  still in play, from all your lists, in four columns: **Pitched**, **Meeting booked**, **Meeting held** and **Deal
+  won**, with the value of the deals added up. Each card shows the follow-up or meeting date; a marked card is one
+  whose date has passed or where the person did not turn up. Click a name to go to that lead. On a held meeting,
+  **Deal won** moves it to the last column, with the value if you want.
+- **Weekly goal** (Settings > Your day). A number of calls and pitches per week, Monday to Sunday, next to the daily
+  goal. "Week: 120/300 calls" shows under the counters; hover it to see how many calls a day the rest of the week needs.
+  Today's recap says the same.
+
 ## One Filter button, a practice list, and what became of your meetings (1.18)
 
 - **One Filter button.** Country, industry, notes, status and "Warm first" now sit behind one **Filter** button above

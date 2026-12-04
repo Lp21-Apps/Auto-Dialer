@@ -192,6 +192,16 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.
 
 
+## Pipeline and weekly goal (1.19.0)
+
+- `src/shared/pipeline.ts`: `pipeline()` / `pipelineStage()` (stages pitched, booked, held, won) and `weekProgress()` /
+  `weekStart()` (Monday based). `db.pipelineRows()` joins `meeting_outcomes` on the meeting time that is set now, so a
+  re-booked meeting starts again as booked. Practice and archive lists are left out.
+- `PipelineModal` in `Extras.tsx` (`btn-pipeline`, `pipe-<stage>`, `pipe-count-<stage>`, `pipe-value`); "Deal won" (`pipe-deal`) on a
+  held card reuses `setMeetingOutcome`.
+- Settings `goalWeekCalls`, `goalWeekPitches` (0 to 9999); the chip `week-goal` (with `week-calls`, `week-pitches`) in the today row and
+  `recap-week` in the recap. No schema change.
+
 ## Filter menu, practice list, meeting outcomes, talk time, streaks (1.18.0)
 
 - **Schema 11**: `lists.practice` and the table `meeting_outcomes (lead_id, meeting_at, outcome, amount, at)`, keyed by

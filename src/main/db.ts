@@ -5,6 +5,7 @@ import type { AgendaItem, SearchHit } from '../shared/daily';
 import type { DncEntry, Elsewhere } from '../shared/extras';
 import { ARCHIVE_LIST_NAME, isArchiveName, type ResultRow } from '../shared/insights';
 import { STATUSES } from '../shared/statuses';
+import type { PipelineRow } from '../shared/pipeline';
 import { MEETING_OUTCOMES, type DayTotal, type MeetingOutcome, type MeetingOutcomeRow } from '../shared/streaks';
 import { recleanLead } from '../shared/phone';
 import {
@@ -643,6 +644,23 @@ CREATE TABLE IF NOT EXISTS meeting_outcomes (
       )
       .run(String(leadId), Number(meetingAt) || 0, outcome, sum, now);
     return true;
+  }
+
+  /** Everyone who heard the pitch and is still in play: Pitched or Meeting Booked, with how the meeting went. */
+  pipelineRows(): PipelineRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT l.id, l.list_id, s.name AS list_name, l.name, l.company, l.number, l.status, l.callback_at, l.last_called_at, o.outcome, o.amount
+         FROM leads l JOIN lists s ON s.id = l.list_id
+         LEFT JOIN meeting_outcomes o ON o.lead_id = l.id AND o.meeting_at = l.callback_at
+         WHERE l.status IN ('Pitched', 'Meeting Booked') AND s.practice = 0 AND lower(trim(s.name)) <> 'archive'
+         ORDER BY l.last_called_at DESC LIMIT 2000`,
+      )
+      .all() as { id: string; list_id: string; list_name: string; name: string; company: string; number: string; status: string; callback_at: number | null; last_called_at: number | null; outcome: string | null; amount: number | null }[];
+    return rows.map((r) => ({
+      id: r.id, listId: r.list_id, listName: r.list_name, name: r.name, company: r.company, number: r.number, status: r.status,
+      callbackAt: r.callback_at || null, lastCalledAt: r.last_called_at || null, outcome: r.outcome || '', amount: r.amount || 0,
+    }));
   }
 
   /** How meetings went, for those that took place since a moment. */
