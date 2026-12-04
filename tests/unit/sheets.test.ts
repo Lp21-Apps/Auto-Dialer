@@ -66,13 +66,13 @@ describe('planning what to send', () => {
           { col: col('Call 2'), value: '12/2/2026' },
           { col: col('Notes'), value: 'Met at the expo | Wants a demo' },
         ],
-        color: '#d9ead3', // Pitched: green
+        color: '#34a853', // Pitched: green
       },
       {
         row: 4, // Ivan (row 3) was never called: nothing is written for him
         expect: [{ col: col('Name'), value: 'Maria Koleva' }, { col: col('Mobile'), value: '0884 127 732' }, { col: col('Email'), value: '' }],
         set: [{ col: col('Status / comment'), value: 'Callback - try the CEO' }, { col: col('Call 2'), value: '12/2/2026' }],
-        color: '#fff2cc', // Callback: yellow
+        color: '#fbbc04', // Callback: yellow
       },
     ]);
     expect(ivan.status).toBe('Queued');
@@ -91,21 +91,28 @@ describe('planning what to send', () => {
     const white = rows.map(() => '#ffffff');
     const plan = planPush(rows, leads, [], '', undefined, white);
     expect(plan.updates.map((u) => [u.row, u.color])).toEqual([[2, SHEET_COLORS['Not Interested']], [4, SHEET_COLORS.Pitched]]);
-    expect(SHEET_COLORS['Not Interested']).toBe('#f4cccc'); // red
+    expect(SHEET_COLORS['Not Interested']).toBe('#ea4335'); // red
     // Everything written and painted: nothing left to send.
     const after = applyUpdates(rows, plan.updates);
     const bg = applyColors(white, plan.updates)!;
-    expect(bg).toEqual(['#ffffff', '#f4cccc', '#ffffff', '#d9ead3', '#ffffff']);
+    expect(bg).toEqual(['#ffffff', '#ea4335', '#ffffff', '#34a853', '#ffffff']);
     expect(planPush(after, leads, [], '', undefined, bg).updates).toEqual([]);
     // Only the color is missing (the sheet was written before the colors existed): the row is painted with nothing else.
     const paintOnly = planPush(after, leads, [], '', undefined, white).updates;
-    expect(paintOnly.map((u) => [u.row, u.set.length, u.color])).toEqual([[2, 0, '#f4cccc'], [4, 0, '#d9ead3']]);
+    expect(paintOnly.map((u) => [u.row, u.set.length, u.color])).toEqual([[2, 0, '#ea4335'], [4, 0, '#34a853']]);
     // Back to Queued by hand: the dialer's color is taken away. A color the rep chose in the sheet is left alone.
     Object.assign(elena, { status: 'Queued' });
     expect(planPush(after, leads, [], '', undefined, bg).updates.map((u) => [u.row, u.color])).toEqual([[2, 'none']]);
     const own = bg.slice();
     own[1] = '#00ffff';
     expect(planPush(after, leads, [], '', undefined, own).updates).toEqual([]);
+    // A pastel color from 1.21.0 is repainted in the darker one, and taken away for a Queued lead.
+    const pastel = bg.slice();
+    pastel[1] = '#f4cccc';
+    expect(planPush(after, leads, [], '', undefined, pastel).updates.map((u) => [u.row, u.color])).toEqual([[2, 'none']]);
+    Object.assign(elena, { status: 'Not Interested' });
+    expect(planPush(after, leads, [], '', undefined, pastel).updates.map((u) => [u.row, u.color])).toEqual([[2, '#ea4335']]);
+    Object.assign(elena, { status: 'Queued' });
     // A lead that was never called keeps whatever color its row has.
     expect(ivan.status).toBe('Queued');
     expect(applyColors(null, plan.updates)).toBeNull();

@@ -78,7 +78,7 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     expect(sheet.grid[3][col('Call 1')]).toBe('11/30/2026');
     expect(sheet.grid[1][col('Mobile')]).toBe('0884 127 730'); // contact details are never written
     // The rows are painted in the color of the result: Not Interested red, Callback yellow, No Answer orange. The header is not.
-    expect([sheet.colors[0], sheet.colors[1], sheet.colors[2], sheet.colors[3]]).toEqual([undefined, '#f4cccc', '#fff2cc', '#fce5cd']);
+    expect([sheet.colors[0], sheet.colors[1], sheet.colors[2], sheet.colors[3]]).toEqual([undefined, '#ea4335', '#fbbc04', '#ff9900']);
 
     // Sending again changes nothing.
     await page.getByTestId('btn-export').click();
@@ -104,7 +104,7 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     await key(page, '6'); // Wrong Number
     await expect.poll(() => sheet.grid[3][col('Status / comment')], { timeout: 10_000 }).toBe('Wrong Number - try the CEO');
     expect([sheet.grid[3][col('Call 1')], sheet.grid[3][col('Call 2')]]).toEqual(['11/30/2026', today]);
-    expect(sheet.colors[3]).toBe('#d9d9d9'); // Wrong Number: grey
+    expect(sheet.colors[3]).toBe('#999999'); // Wrong Number: grey
 
     // A row that moved in the sheet is found again before writing.
     sheet.grid.splice(1, 0, line('Inserted Above', '0884 000 111'));
