@@ -192,6 +192,16 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.
 
 
+## Layout and Settings pages (1.20.0)
+
+- `CallPanel`: `callScroll` holds only the lead card; `actBar` (notes, result buttons, controls) follows; `Stats` is
+  last. On windows wider than 900px the stats card shrinks first (`flex:0 100 auto`, min-height keeps its button row),
+  then the lead card scrolls. A `max-height:740px` rule tightens paddings.
+- `Stats` order: `.todayBtns` (a grid of four buttons), today row, progress bar, counters.
+- Settings: `SETTINGS_TABS` and the `tab` state in `SettingsModal`. The rows are still one flat list of label and field
+  pairs under `h4` headings; the effect that used to filter by search text now also hides the rows of the other pages.
+  With text in the search box every page is searched and the headings show. Tests click `nav-set_<page>` first.
+
 ## Pipeline and weekly goal (1.19.0)
 
 - `src/shared/pipeline.ts`: `pipeline()` / `pipelineStage()` (stages pitched, booked, held, won) and `weekProgress()` /

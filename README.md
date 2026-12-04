@@ -192,6 +192,19 @@ notes. Phone numbers and email addresses are not sent.
 
 The last three can be switched off in Settings.
 
+## A simpler screen and simpler Settings (1.20)
+
+- **Result buttons right under the lead.** The left column now reads top to bottom the way a call goes: the lead,
+  your notes, the result buttons, Start and the other controls. Your numbers (today, the list's progress and the
+  counters) moved to the bottom.
+- **A tidy row of four buttons** on top of the numbers: My results, Pipeline, Plan my day, Recap. They always sit
+  in one row and stay in view when the window is low; the rest of the numbers scrolls.
+- **Settings in six short pages**: Basics, Calling rules, Your day, Look, Connections, Backup and updates. One page
+  shows at a time, and Basics (your name, default country, how to dial, Test mode, the End call shortcut) opens
+  first. The search box at the top still finds any setting, whichever page it is on.
+- **Small laptops.** On a low window everything in the left column is a little tighter, so the lead's number stays
+  in view above the buttons.
+
 ## Pipeline and a weekly goal (1.19)
 
 - **Pipeline** (button under the counters, next to My results). One screen with everyone who heard your pitch and is

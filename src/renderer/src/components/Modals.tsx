@@ -530,6 +530,9 @@ function EditLeadModal({ leadId }: { leadId: string }) {
 
 /* ---------- Settings ---------------------------------------------------------------- */
 
+/** The pages of Settings, in order. The first one opens. */
+const SETTINGS_TABS: [string, string][] = [['set_basics', 'Basics'], ['set_calling', 'Calling rules'], ['set_day', 'Your day'], ['set_look', 'Look'], ['set_conn', 'Connections'], ['set_pc', 'Backup and updates']];
+
 function SettingsModal() {
   const current = useApp((s) => s.settings);
   const boot = useApp((s) => s.boot);
@@ -570,11 +573,14 @@ function SettingsModal() {
     : 'The app checks by itself every few hours.';
   // Find a setting by typing: rows that do not match are hidden, and so are sections left empty.
   const [find, setFind] = useState('');
+  // One page of settings shows at a time. Typing in the search box looks through all of them.
+  const [tab, setTab] = useState('set_basics');
   const formRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const form = formRef.current;
     if (!form) return;
     const q = find.trim().toLowerCase();
+    form.dataset.searching = q ? '1' : '';
     let head: HTMLElement | null = null;
     let any = false;
     let shown = 0;
@@ -593,7 +599,9 @@ function SettingsModal() {
       const field = kids[i + 1];
       if (!field) break;
       i++;
-      const hit = !q || (head?.textContent || '').toLowerCase().includes(q) || (el.textContent + ' ' + field.textContent).toLowerCase().includes(q);
+      const hit = q
+        ? (head?.textContent || '').toLowerCase().includes(q) || (el.textContent + ' ' + field.textContent).toLowerCase().includes(q)
+        : head?.id === tab;
       el.hidden = field.hidden = !hit;
       if (hit) {
         any = true;
@@ -605,7 +613,8 @@ function SettingsModal() {
   });
   const jump = (id: string) => {
     setFind('');
-    setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }), 0);
+    setTab(id);
+    formRef.current?.closest('.modalBody, .body')?.scrollTo?.({ top: 0 });
   };
   return (
     <Modal
@@ -622,14 +631,26 @@ function SettingsModal() {
     >
       <div className="setNav" data-testid="settings-nav">
         <input type="search" data-testid="settings-find" placeholder="Find a setting, e.g. goal, backup, text size" value={find} onChange={(e) => setFind(e.target.value)} />
-        <div className="row">
-          {[['set_calling', 'Calling'], ['set_day', 'Your day'], ['set_look', 'Look'], ['set_conn', 'Connections'], ['set_pc', 'This computer']].map(([id, label]) => (
-            <button key={id} className="chip" data-testid={'nav-' + id} onClick={() => jump(id)}>{label}</button>
+        <div className="row setTabs" role="tablist">
+          {SETTINGS_TABS.map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={!find.trim() && tab === id} className={'chip' + (!find.trim() && tab === id ? ' on' : '')} data-testid={'nav-' + id} onClick={() => jump(id)}>{label}</button>
           ))}
         </div>
       </div>
       <div className="form" ref={formRef} data-testid="settings-form">
-        <h4 id="set_calling">Calling</h4>
+        <h4 id="set_basics">Basics</h4>
+        <label htmlFor="s_rep">Your name</label>
+        <div>
+          <input id="s_rep" data-testid="set-rep" style={{ width: '100%' }} placeholder="Optional" value={st.repName} onChange={(e) => up({ repName: e.target.value })} />
+          <div className="small muted" style={{ marginTop: 3 }}>Saved with each call, for the call log export.</div>
+        </div>
+        <label htmlFor="s_country">Default country</label>
+        <div>
+          <input id="s_country" data-testid="set-country" list="settingsCountries" style={{ width: '100%' }} placeholder="e.g. North Macedonia" value={st.defaultCountry} onChange={(e) => up({ defaultCountry: e.target.value })} />
+          <datalist id="settingsCountries">{COUNTRY_NAMES.map((c) => (<option key={c} value={c} />))}</datalist>
+          <div className="small muted" style={{ marginTop: 3 }}>Used to add the dialing code when a lead has no country and its number has no + code.</div>
+        </div>
+
         <label htmlFor="s_proto">Dial using</label>
         <div>
           <select id="s_proto" data-testid="set-method" value={st.dialMethod} onChange={(e) => up({ dialMethod: e.target.value as Settings['dialMethod'] })}>
@@ -645,6 +666,32 @@ function SettingsModal() {
           <input type="checkbox" data-testid="set-test" checked={st.testMode} onChange={(e) => up({ testMode: e.target.checked })} /> Do not really dial.
           Shows the number instead (for practice and training).
         </label>
+        <label htmlFor="s_delay">Pause before next dial</label>
+        <div>
+          <select id="s_delay" data-testid="set-delay" value={st.dialDelaySec} onChange={(e) => up({ dialDelaySec: +e.target.value })}>
+            {[0, 1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>{n ? `${n} second${n > 1 ? 's' : ''}` : 'None, dial at once'}</option>
+            ))}
+          </select>
+          <div className="small muted" style={{ marginTop: 3 }}>A short pause gives you time to cancel (press P) before the next number dials.</div>
+        </div>
+        <label htmlFor="s_hangup">End call shortcut</label>
+        <div>
+          <input id="s_hangup" data-testid="set-hangup" style={{ width: 180 }} placeholder="Ctrl+Shift+F" value={st.hangupHotkey} onChange={(e) => up({ hangupHotkey: e.target.value })} />
+          {st.hangupHotkey.trim() !== '' && !parseHotkey(st.hangupHotkey) && <span className="err small"> Not a valid shortcut. Example: Ctrl+Shift+F</span>}
+          <div className="small muted" style={{ marginTop: 3 }}>
+            The hang-up hotkey set in Linkus. The End call button (key H) presses it for you. Leave empty to turn End call off.
+          </div>
+          <label className="check" style={{ marginTop: 6 }}>
+            <input type="checkbox" data-testid="set-hangup-tag" checked={st.hangupOnTag} onChange={(e) => up({ hangupOnTag: e.target.checked })} /> Hang up
+            automatically when I tap a result, before the next number dials
+          </label>
+          <label className="check" style={{ marginTop: 6 }}>
+            <input type="checkbox" data-testid="set-hangup-focus" checked={st.hangupFocusLinkus} onChange={(e) => up({ hangupFocusLinkus: e.target.checked })} /> Bring
+            Linkus to the front first (turn this on if End call does nothing)
+          </label>
+        </div>
+        <h4 id="set_calling">Calling rules</h4>
         <label>Call again</label>
         <div>
           <label className="check">
@@ -667,56 +714,6 @@ function SettingsModal() {
             It goes by the lead's own clock. The lead waits in the list until then, also on the next day.
           </div>
         </div>
-        <label>Not Interested</label>
-        <div>
-          <label className="check">
-            <input type="checkbox" data-testid="set-ask-reason" checked={st.askReason} onChange={(e) => up({ askReason: e.target.checked })} /> Ask why, in one click
-            (no budget, has a supplier, bad timing...). My results then shows why people say no.
-          </label>
-        </div>
-        <label>Starred leads</label>
-        <div>
-          Remind me in the Agenda when a starred lead was not called for{' '}
-          <input type="number" min={0} max={90} data-testid="set-star-days" style={{ width: 64 }} value={st.starDays} onChange={(e) => up({ starDays: Math.max(0, Math.min(90, Math.round(+e.target.value) || 0)) })} /> days
-          <span className="small muted"> (0 switches it off)</span>
-        </div>
-        <label>Double dial</label>
-        <div>
-          <label className="check">
-            <input type="checkbox" data-testid="set-double" checked={st.doubleDial} onChange={(e) => up({ doubleDial: e.target.checked })} /> When nobody
-            answers, call the same number once more right away
-          </label>
-          <div className="small muted" style={{ marginTop: 3 }}>
-            A second call in a row is often picked up. The first No Answer is not counted: only the second result is saved. Once a day per lead.
-          </div>
-        </div>
-        <label>Reminders</label>
-        <div>
-          <label className="check">
-            <input type="checkbox" data-testid="set-agenda-start" checked={st.agendaOnStart} onChange={(e) => up({ agendaOnStart: e.target.checked })} /> Open
-            the Agenda when the app starts and promised calls are overdue
-          </label>
-          <label className="check" style={{ marginTop: 6 }}>
-            <input type="checkbox" data-testid="set-recap-done" checked={st.recapOnDone} onChange={(e) => up({ recapOnDone: e.target.checked })} /> Show
-            today's recap when a session of 5 or more calls is finished
-          </label>
-        </div>
-        <label htmlFor="s_hangup">End call shortcut</label>
-        <div>
-          <input id="s_hangup" data-testid="set-hangup" style={{ width: 180 }} placeholder="Ctrl+Shift+F" value={st.hangupHotkey} onChange={(e) => up({ hangupHotkey: e.target.value })} />
-          {st.hangupHotkey.trim() !== '' && !parseHotkey(st.hangupHotkey) && <span className="err small"> Not a valid shortcut. Example: Ctrl+Shift+F</span>}
-          <div className="small muted" style={{ marginTop: 3 }}>
-            The hang-up hotkey set in Linkus. The End call button (key H) presses it for you. Leave empty to turn End call off.
-          </div>
-          <label className="check" style={{ marginTop: 6 }}>
-            <input type="checkbox" data-testid="set-hangup-tag" checked={st.hangupOnTag} onChange={(e) => up({ hangupOnTag: e.target.checked })} /> Hang up
-            automatically when I tap a result, before the next number dials
-          </label>
-          <label className="check" style={{ marginTop: 6 }}>
-            <input type="checkbox" data-testid="set-hangup-focus" checked={st.hangupFocusLinkus} onChange={(e) => up({ hangupFocusLinkus: e.target.checked })} /> Bring
-            Linkus to the front first (turn this on if End call does nothing)
-          </label>
-        </div>
         <label>Calling hours</label>
         <div>
           <label className="check">
@@ -736,16 +733,14 @@ function SettingsModal() {
             follow-ups you scheduled are always called at the agreed time.
           </div>
         </div>
-        <label>Smart order</label>
+        <label>Double dial</label>
         <div>
           <label className="check">
-            <input type="checkbox" data-testid="set-smart" checked={st.smartOrder} onChange={(e) => up({ smartOrder: e.target.checked })} /> Call first the
-            leads most likely to pick up at this hour
+            <input type="checkbox" data-testid="set-double" checked={st.doubleDial} onChange={(e) => up({ doubleDial: e.target.checked })} /> When nobody
+            answers, call the same number once more right away
           </label>
-          <div className="small muted" style={{ marginTop: 3 }} data-testid="smart-info">
-            Learned from your own calls: {totalCalls} so far, in every list. It compares countries by how often calls were picked up at this
-            hour of the day, and needs about 8 calls for a country and hour before it trusts them. It is not used while you sort the list
-            yourself.{topHours ? ` Best hours for ${topCountry}: ${topHours}.` : ''}
+          <div className="small muted" style={{ marginTop: 3 }}>
+            A second call in a row is often picked up. The first No Answer is not counted: only the second result is saved. Once a day per lead.
           </div>
         </div>
         <label>Work number</label>
@@ -758,22 +753,31 @@ function SettingsModal() {
             Only for leads that have both numbers. You can also switch by hand with "Call this number" on the call card.
           </div>
         </div>
-        <label htmlFor="s_delay">Pause before next dial</label>
+        <label>Smart order</label>
         <div>
-          <select id="s_delay" data-testid="set-delay" value={st.dialDelaySec} onChange={(e) => up({ dialDelaySec: +e.target.value })}>
-            {[0, 1, 2, 3, 4, 5].map((n) => (
-              <option key={n} value={n}>{n ? `${n} second${n > 1 ? 's' : ''}` : 'None, dial at once'}</option>
-            ))}
-          </select>
-          <div className="small muted" style={{ marginTop: 3 }}>A short pause gives you time to cancel (press P) before the next number dials.</div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-smart" checked={st.smartOrder} onChange={(e) => up({ smartOrder: e.target.checked })} /> Call first the
+            leads most likely to pick up at this hour
+          </label>
+          <div className="small muted" style={{ marginTop: 3 }} data-testid="smart-info">
+            Learned from your own calls: {totalCalls} so far, in every list. It compares countries by how often calls were picked up at this
+            hour of the day, and needs about 8 calls for a country and hour before it trusts them. It is not used while you sort the list
+            yourself.{topHours ? ` Best hours for ${topCountry}: ${topHours}.` : ''}
+          </div>
         </div>
-        <label htmlFor="s_country">Default country</label>
+        <label>Not Interested</label>
         <div>
-          <input id="s_country" data-testid="set-country" list="settingsCountries" style={{ width: '100%' }} placeholder="e.g. North Macedonia" value={st.defaultCountry} onChange={(e) => up({ defaultCountry: e.target.value })} />
-          <datalist id="settingsCountries">{COUNTRY_NAMES.map((c) => (<option key={c} value={c} />))}</datalist>
-          <div className="small muted" style={{ marginTop: 3 }}>Used to add the dialing code when a lead has no country and its number has no + code.</div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-ask-reason" checked={st.askReason} onChange={(e) => up({ askReason: e.target.checked })} /> Ask why, in one click
+            (no budget, has a supplier, bad timing...). My results then shows why people say no.
+          </label>
         </div>
-
+        <label>Starred leads</label>
+        <div>
+          Remind me in the Agenda when a starred lead was not called for{' '}
+          <input type="number" min={0} max={90} data-testid="set-star-days" style={{ width: 64 }} value={st.starDays} onChange={(e) => up({ starDays: Math.max(0, Math.min(90, Math.round(+e.target.value) || 0)) })} /> days
+          <span className="small muted"> (0 switches it off)</span>
+        </div>
         <h4 id="set_day">Your day</h4>
         <label>Daily goal</label>
         <div className="row small">
@@ -786,6 +790,17 @@ function SettingsModal() {
           <input data-testid="set-week-calls" type="number" min={0} max={9999} style={{ width: 80 }} value={st.goalWeekCalls || ''} placeholder="0" onChange={(e) => up({ goalWeekCalls: +e.target.value || 0 })} /> calls and
           <input data-testid="set-week-pitches" type="number" min={0} max={9999} style={{ width: 80 }} value={st.goalWeekPitches || ''} placeholder="0" onChange={(e) => up({ goalWeekPitches: +e.target.value || 0 })} /> pitches a week
           <span className="muted">Monday to Sunday. A slow day can be made up on the next one.</span>
+        </div>
+        <label>Reminders</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-agenda-start" checked={st.agendaOnStart} onChange={(e) => up({ agendaOnStart: e.target.checked })} /> Open
+            the Agenda when the app starts and promised calls are overdue
+          </label>
+          <label className="check" style={{ marginTop: 6 }}>
+            <input type="checkbox" data-testid="set-recap-done" checked={st.recapOnDone} onChange={(e) => up({ recapOnDone: e.target.checked })} /> Show
+            today's recap when a session of 5 or more calls is finished
+          </label>
         </div>
         <label htmlFor="s_quick">Quick notes</label>
         <div>
@@ -856,12 +871,7 @@ function SettingsModal() {
           <span className="small muted">Tailors the pitch, tidies notes and drafts follow-up emails. Needs an API key.</span>
         </div>
 
-        <h4 id="set_pc">This computer</h4>
-        <label htmlFor="s_rep">Your name</label>
-        <div>
-          <input id="s_rep" data-testid="set-rep" style={{ width: '100%' }} placeholder="Optional" value={st.repName} onChange={(e) => up({ repName: e.target.value })} />
-          <div className="small muted" style={{ marginTop: 3 }}>Saved with each call, for the call log export.</div>
-        </div>
+        <h4 id="set_pc">Backup and updates</h4>
         <label>Data folder</label>
         <div>
           <div className="path" data-testid="data-dir">{boot?.dataDir}</div>

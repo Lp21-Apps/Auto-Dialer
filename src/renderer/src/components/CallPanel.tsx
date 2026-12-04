@@ -430,24 +430,11 @@ function Stats() {
   ];
   return (
     <div className="card stats" data-testid="stats">
-      <div className="counters">
-        {counters.map(([name, n, cls]) => (
-          <div key={name} className={'counter ' + cls} data-testid={'counter-' + name.toLowerCase().replace(/\s+/g, '-')}>
-            <b>{n}</b>
-            <span>{name}</span>
-          </div>
-        ))}
-      </div>
-      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={s.pct} aria-label="List progress">
-        {s.segments.map((g) => (
-          <i key={g.status} className={statusToken(g.status)} style={{ width: g.pct.toFixed(2) + '%' }} title={`${g.status}: ${g.count}`} />
-        ))}
-      </div>
-      <div className="progressText">
-        <span data-testid="progress-text">
-          {s.done} of {s.total} leads done ({s.pct}%){s.retry ? `, ${s.retry} to retry` : ''}
-        </span>
-        <span data-testid="session-rate">{rate}</span>
+      <div className="todayBtns">
+        <button className="small" data-testid="btn-results" title="Your calls, conversations and pitches over the last weeks" onClick={() => openModal({ type: 'results' })}>My results</button>
+        <button className="small adv" data-testid="btn-pipeline" title="Everyone from Pitched to a deal, in every list" onClick={() => openModal({ type: 'pipeline' })}>Pipeline</button>
+        <button className="small adv" data-testid="btn-plan" title="Which countries to call when, for the rest of today" onClick={() => openModal({ type: 'plan' })}>Plan my day</button>
+        <button className="small" data-testid="btn-recap" title="Today's recap: your numbers for today, ready to copy" onClick={() => openModal({ type: 'recap' })}>Recap</button>
       </div>
       <div className="todayRow" data-testid="today-row">
         {goal('Calls today', day.calls, goalCalls, 'calls')}
@@ -468,13 +455,25 @@ function Stats() {
         ) : run.bestMonth && run.bestMonth.calls >= 10 ? (
           <span className="streak quiet" data-testid="streak-best" title={`Your best day this month: ${run.bestMonth.calls} calls. Best ever: ${run.bestEver?.calls || 0} calls.`}>Best: {run.bestMonth.calls}</span>
         ) : null}
-        <span className="spacer" />
-        <span className="todayBtns">
-          <button className="small" data-testid="btn-results" title="Your calls, conversations and pitches over the last weeks" onClick={() => openModal({ type: 'results' })}>My results</button>
-          <button className="small adv" data-testid="btn-pipeline" title="Everyone from Pitched to a deal, in every list" onClick={() => openModal({ type: 'pipeline' })}>Pipeline</button>
-          <button className="small adv" data-testid="btn-plan" title="Which countries to call when, for the rest of today" onClick={() => openModal({ type: 'plan' })}>Plan my day</button>
-          <button className="small" data-testid="btn-recap" title="Today's recap: your numbers for today, ready to copy" onClick={() => openModal({ type: 'recap' })}>Recap</button>
+      </div>
+      <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={s.pct} aria-label="List progress">
+        {s.segments.map((g) => (
+          <i key={g.status} className={statusToken(g.status)} style={{ width: g.pct.toFixed(2) + '%' }} title={`${g.status}: ${g.count}`} />
+        ))}
+      </div>
+      <div className="progressText">
+        <span data-testid="progress-text">
+          {s.done} of {s.total} leads done ({s.pct}%){s.retry ? `, ${s.retry} to retry` : ''}
         </span>
+        <span data-testid="session-rate">{rate}</span>
+      </div>
+      <div className="counters">
+        {counters.map(([name, n, cls]) => (
+          <div key={name} className={'counter ' + cls} data-testid={'counter-' + name.toLowerCase().replace(/\s+/g, '-')}>
+            <b>{n}</b>
+            <span>{name}</span>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -484,16 +483,16 @@ export function CallPanel() {
   useApp((s) => s.v);
   return (
     <section className="callPanel" aria-label="Current call">
-      {/* The lead and the numbers scroll. The notes box, the result buttons and the controls under them never move. */}
+      {/* The lead scrolls when it is long. Notes, result buttons and controls sit right under it; the numbers come last. */}
       <div className="callScroll">
         <CurrentCard />
-        <Stats />
       </div>
       <div className="actBar">
         <NotesCard />
         <StatusButtons />
         <Controls />
       </div>
+      <Stats />
     </section>
   );
 }

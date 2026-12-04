@@ -239,6 +239,7 @@ test('smart order: the leads most likely to pick up at this hour are called firs
   a.page.on('pageerror', (e) => errors.push(String(e)));
   await expect(page.getByTestId('next-up')).toHaveText('Boris'); // off by default: list order
   await page.getByTestId('btn-settings').click();
+  await page.getByTestId('nav-set_calling').click();
   await expect(page.getByTestId('smart-info')).toContainText('40 so far');
   await page.getByTestId('set-smart').check();
   await page.getByTestId('settings-save').click();
