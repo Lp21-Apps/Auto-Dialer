@@ -109,3 +109,55 @@ describe('mobiles first', () => {
     expect(order).toEqual(['Office A', 'Mobile A', 'Office B', 'Mobile B']);
   });
 });
+
+describe('Wrong Number on the mobile tries the work number', () => {
+  const both = () => makeLead({ name: 'Both', mobile: '0884127731', work: '02 555 0300', country: 'Bulgaria' }, 'L', 1);
+  const other = () => makeLead({ name: 'Mobile A', mobile: '0884127730', country: 'Bulgaria' }, 'L', 2);
+  it('keeps the lead, switches it to the work number and calls it after the mobiles', () => {
+    const blocked: string[] = [];
+    const { engine, dialed, host } = rig([both(), other()]);
+    host.block = (l) => { blocked.push(l.number); };
+    engine.start();
+    engine.tag('Wrong Number');
+    const l = engine.leads.find((x) => x.name === 'Both')!;
+    expect(l).toMatchObject({ status: 'Queued', dialWork: true, number: '+35925550300', pendingRetry: false, attempts: 1 });
+    expect(l.notes).toContain('Mobile was a wrong number');
+    expect(blocked).toEqual([]);
+    engine.start();
+    expect(engine.current!.name).toBe('Mobile A');
+    engine.tag('Not Interested');
+    engine.start();
+    expect(engine.current!.name).toBe('Both');
+    expect(dialed).toEqual(['+359884127731', '+359884127730', '+35925550300']);
+    // Wrong Number on the work number too: now the lead is removed.
+    engine.tag('Wrong Number');
+    expect(engine.leads.find((x) => x.name === 'Both')!.status).toBe('Wrong Number');
+    expect(blocked).toContain('+35925550300');
+  });
+  it('undo puts the lead back on its mobile', () => {
+    const { engine } = rig([both()]);
+    engine.start();
+    engine.tag('Wrong Number');
+    engine.undo();
+    expect(engine.leads[0]).toMatchObject({ status: 'Calling', number: '+359884127731' });
+    expect(engine.leads[0].dialWork).toBeFalsy();
+    expect(engine.leads[0].notes).not.toContain('wrong number');
+  });
+  it('a lead with only a mobile, or with a blocked work number, is removed as before', () => {
+    const one = rig([other()]);
+    one.engine.start();
+    one.engine.tag('Wrong Number');
+    expect(one.engine.leads[0].status).toBe('Wrong Number');
+    const two = rig([both()]);
+    two.host.isBlocked = (l) => l.number === '+35925550300';
+    two.engine.start();
+    two.engine.tag('Wrong Number');
+    expect(two.engine.leads[0].status).toBe('Wrong Number');
+    expect(two.engine.leads[0].dialWork).toBeFalsy();
+  });
+  it('an unanswered mobile is retried on the mobile', () => {
+    const { engine, dialed } = rig([both()]);
+    for (let i = 0; i < 3; i++) { engine.start(); engine.tag('No Answer'); }
+    expect(new Set(dialed)).toEqual(new Set(['+359884127731']));
+  });
+});

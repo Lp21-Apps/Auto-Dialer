@@ -428,6 +428,26 @@ test('mobiles first: a mobile that was never called goes before the work-only le
   expect(await a.dialed()).toEqual(['tel:+359884127730', 'tel:+359884127731', 'tel:+35925550100', 'tel:+35925550200']);
 });
 
+test('Wrong Number on the mobile: the lead stays and its work number is called', async () => {
+  const { page } = a;
+  await pasteList(page, [
+    'Name\tCountry\tMobile\tWork Number',
+    'Has Both\tBulgaria\t0884127730\t02 555 0100',
+    'Mobile Only\tBulgaria\t0884127731\t',
+  ].join('\n'));
+  await key(page, 'p');
+  await expect(currentName(page)).toHaveText('Has Both');
+  await key(page, '6');
+  await expect(toastText(page)).toContainText('Has Both: Wrong Number (the mobile was wrong: the work number will be called)');
+  await expect(currentName(page)).toHaveText('Mobile Only');
+  await key(page, '6');
+  await expect(toastText(page)).toContainText('Mobile Only: Wrong Number (removed from the list)');
+  await expect(currentName(page)).toHaveText('Has Both');
+  await expect(page.getByTestId('current-number')).toHaveText('+35925550100');
+  await expect(page.getByTestId('current-card')).toContainText('Work number');
+  expect(await a.dialed()).toEqual(['tel:+359884127730', 'tel:+359884127731', 'tel:+35925550100']);
+});
+
 test('mobile is always dialed when there is one; otherwise the work number', async () => {
   const { page } = a;
   await pasteList(page, [

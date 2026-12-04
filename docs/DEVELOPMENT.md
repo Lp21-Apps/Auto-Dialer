@@ -197,6 +197,8 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - `Settings.mobileFirst` (default on). `SessionEngine.pickNext` order: due callbacks, the host's `priority` leads,
   Queued with a mobile (`mobileRaw` has digits and `dialWork` is off), other Queued, retries with a mobile, other
   retries. Each group keeps the `callOrder` the rep sees.
+- `tag('Wrong Number')` on the mobile of a lead with both numbers (work number not blocked): the lead becomes Queued
+  with `dialWork` on, a note is added, nothing goes on the do-not-call list, and undo restores the mobile (`toWork`).
 - The e2e harness starts with `mobileFirst:false` so older tests keep plain list order; `tests/unit/mobilefirst.test.ts`
   and one test in `session.spec.ts` cover the rule.
 

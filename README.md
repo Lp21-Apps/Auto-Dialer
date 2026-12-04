@@ -140,7 +140,9 @@ notes. Phone numbers and email addresses are not sent.
 - **Mobiles first**: the dialer calls the leads with a mobile first. Someone with a mobile who was never called
   goes before the leads that only have a work number, and before the retries. Among the mobiles the order of the
   list is kept. Starred leads and callbacks that are due still go first. Settings > Calling rules > Mobiles first
-  switches it off.
+  switches it off. A mobile that did not answer is retried on the mobile.
+- **Wrong Number on a mobile**: when the lead also has a work number, the lead is not removed. It goes back in the
+  queue and the work number is called. Wrong Number on the work number as well removes the lead.
 - **Work number**: for a lead with a mobile and a work number, **Call this number** on the call card dials the work
   number instead. After two unanswered calls on the mobile the card points this out. Settings > Work number can make
   the switch by itself.

@@ -660,19 +660,26 @@ export class SessionEngine {
         ? opts.callbackAt ?? null
         : null;
     // Two unanswered calls on the mobile: the next try goes to the work number, when the rep switched that on.
-    const toWork = retry && !sticky && settings.workFallback && !l.dialWork && hasBothNumbers(l) && inRound >= 2;
+    const fallback = retry && !sticky && settings.workFallback && !l.dialWork && hasBothNumbers(l) && inRound >= 2;
+    // Wrong Number on the mobile of a lead that also has a work number: the lead is not removed, the work number is tried.
+    const wrongMobile = status === 'Wrong Number' && !sticky && !l.dialWork && hasBothNumbers(l);
+    const toWork = fallback || wrongMobile;
     const maybeWork = toWork ? cleanDial(l.mobileRaw, l.workRaw, l.country, settings.defaultCountry, true) : null;
     // Not when the work number is on the do-not-call list: the lead would never be dialed again.
     const work = maybeWork && maybeWork.source === 'work' && !this.host.isBlocked?.({ ...l, number: maybeWork.number }) ? maybeWork : null;
     if (work?.source === 'work') this.undoStack[this.undoStack.length - 1].toWork = true;
+    // The mobile was wrong and the work number can be called: the lead waits in the queue for a call on that number.
+    const tryWork = wrongMobile && !!work;
+    const wrongNote = tryWork ? 'Mobile was a wrong number' : '';
+    const allNotes = [l.notes, note, wrongNote].filter(Boolean).join(' | ');
     const tagged = this.patch(l.id, {
       ...(work && work.source === 'work' ? { dialWork: true, number: work.number, numberWarning: work.warning } : {}),
       attempts,
-      status: finalStatus,
+      status: tryWork ? 'Queued' : finalStatus,
       prevStatus: null,
       lastCalledAt: now,
       totalCallSeconds: (l.totalCallSeconds || 0) + durationSec,
-      notes: note ? (l.notes ? l.notes + ' | ' + note : note) : l.notes,
+      notes: allNotes,
       pendingRetry: retry && !sticky,
       holdUntil: hold && !sticky ? now + HOLD_MS : null,
       // Any result clears an earlier callback time. A new Callback sets the time that was agreed.
@@ -689,13 +696,15 @@ export class SessionEngine {
 
     this.host.saveLeads([tagged]);
     this.host.addRecord(record);
-    if (def.removes && !sticky) this.host.block?.(tagged, status);
+    if (def.removes && !sticky && !tryWork) this.host.block?.(tagged, status);
     this.host.tagged?.();
     const word = statusDef(finalStatus)?.scheduleWord || 'callback';
     const detail = sticky && kept?.noAutoCall
       ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${fmtWhen(tagged.callbackAt)}` : ''})`
       : sticky
       ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${word} moved to ${fmtWhen(tagged.callbackAt)}` : `, no ${word} set`})`
+      : tryWork
+      ? ' (the mobile was wrong: the work number will be called)'
       : retry
         ? tagged.dialWork && !l.dialWork
           ? settings.retrySpread ? ' (will retry at another time of day, on the work number)' : ' (will retry at the end, on the work number)'
