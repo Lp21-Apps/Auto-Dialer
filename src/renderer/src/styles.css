@@ -626,3 +626,24 @@ table.leads thead th.dragging{opacity:.45}
 .streak.quiet{font-weight:400;background:none;color:var(--muted);padding:0}
 .streak.best{background:var(--pi);color:#fff}
 [data-testid="agenda-past"] .btns{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+
+/* 1.19: pipeline and the weekly goal */
+.pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:start}
+.pipeCol{background:var(--soft);border-radius:10px;padding:8px;min-width:0}
+.pipeCol h4{margin:2px 4px 8px;font-size:13px}
+.pipeCol h4 .count{display:inline-block;min-width:20px;text-align:center;padding:0 6px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-weight:600;font-size:12px}
+.pipeCol.won h4 .count{background:var(--pi);color:#fff;border-color:var(--pi)}
+.pipeCol ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow:auto}
+.pipeCol li{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.pipeCol li.late{border-left:3px solid var(--accent)}
+.pipeCol .who{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:0;border:0;background:none;min-width:0;width:100%}
+.pipeCol .who b,.pipeCol .who span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pipeCol .who span{font-size:12px;color:var(--muted)}
+.pipeCol .who:hover b{text-decoration:underline}
+.pipeCol li .row{gap:4px;flex-wrap:nowrap} .pipeCol li input{min-width:0;flex:1}
+.pipeCol li > button.small{align-self:flex-start}
+@media (max-width:800px){.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.streak.week{background:var(--soft);font-weight:500}
+.streak.week .met{color:var(--pi);font-weight:600}
+.todayRow{gap:8px 12px}
+.todayBtns{display:contents}

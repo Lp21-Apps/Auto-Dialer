@@ -139,3 +139,61 @@ describe('in the database', () => {
     store.close();
   });
 });
+
+import { pipeline, pipelineStage, weekProgress, weekStart, type PipelineRow } from '../../src/shared/pipeline';
+import { normalizeSettings } from '../../src/shared/types';
+
+describe('pipeline', () => {
+  const row = (name: string, status: string, over: Partial<PipelineRow> = {}): PipelineRow =>
+    ({ id: name, listId: 'L', listName: 'Main', name, company: '', number: '', status, callbackAt: null, lastCalledAt: null, outcome: '', amount: 0, ...over });
+  it('puts everyone in a stage and adds up the deals', () => {
+    const p = pipeline([
+      row('Later', 'Pitched', { callbackAt: 200 }), row('Sooner', 'Pitched', { callbackAt: 100 }), row('No date', 'Pitched'),
+      row('Booked', 'Meeting Booked', { callbackAt: 300 }), row('Missed', 'Meeting Booked', { callbackAt: 50, outcome: 'noshow' }), row('Skipped', 'Meeting Booked', { callbackAt: 60, outcome: 'skip' }),
+      row('Held', 'Meeting Booked', { callbackAt: 70, outcome: 'held' }),
+      row('Small', 'Meeting Booked', { callbackAt: 80, outcome: 'won', amount: 500 }), row('Big', 'Meeting Booked', { callbackAt: 90, outcome: 'won', amount: 4000 }),
+    ]);
+    expect(p.stages.pitched.map((i) => i.name)).toEqual(['Sooner', 'Later', 'No date']);
+    expect(p.stages.booked.map((i) => [i.name, i.noShow])).toEqual([['Missed', true], ['Skipped', false], ['Booked', false]]);
+    expect(p.stages.held.map((i) => i.name)).toEqual(['Held']);
+    expect(p.stages.won.map((i) => i.name)).toEqual(['Big', 'Small']);
+    expect([p.value, p.total]).toEqual([4500, 9]);
+    // An outcome only counts for a meeting: a pitched lead stays Pitched.
+    expect(pipelineStage({ status: 'Pitched', outcome: 'won' })).toBe('pitched');
+  });
+  it('reads from every real list, with the outcome of the meeting that is set now', () => {
+    const store = new Store(join(mkdtempSync(join(tmpdir(), 'dialer-119-')), 'db.sqlite'));
+    const listId = store.getLists()[0].id;
+    const practiceId = uid();
+    store.saveList({ id: practiceId, name: 'Practice list', createdAt: NOW, archived: false, practice: true });
+    const mk = (name: string, n: number, status: 'Pitched' | 'Meeting Booked' | 'Queued', list = listId, callbackAt: number | null = null) =>
+      ({ ...makeLead({ name, mobile: '+3897012345' + n }, list, n), status, callbackAt });
+    const held = mk('Held', 1, 'Meeting Booked', listId, NOW - DAY);
+    store.saveLeads([held, mk('Pitched', 2, 'Pitched'), mk('Queued', 3, 'Queued'), mk('Practice', 4, 'Pitched', practiceId)]);
+    store.setMeetingOutcome(held.id, NOW - DAY, 'held', null, NOW);
+    expect(store.pipelineRows().map((r) => [r.name, r.outcome]).sort()).toEqual([['Held', 'held'], ['Pitched', '']]);
+    // A new meeting with the same person starts again as booked.
+    store.saveLeads([{ ...held, callbackAt: NOW + DAY }]);
+    expect(store.pipelineRows().find((r) => r.name === 'Held')?.outcome).toBe('');
+    store.close();
+  });
+});
+
+describe('weekly goal', () => {
+  it('counts Monday to Sunday and says what is needed per day', () => {
+    // NOW is Wednesday 2 December 2026; the week began on Monday 30 November.
+    expect(new Date(weekStart(NOW)).getDate()).toBe(30);
+    const w = weekProgress([t(3, 99, 9), t(2, 40, 3), t(1, 30, 2), t(0, 10, 1)], 200, NOW);
+    expect(w).toEqual({ calls: 80, pitches: 6, daysLeft: 3, perDay: 40 });
+    expect(weekProgress([t(0, 250)], 200, NOW).perDay).toBe(0);
+    expect(weekProgress([], 0, NOW)).toEqual({ calls: 0, pitches: 0, daysLeft: 3, perDay: 0 });
+    // On Sunday the week is the one that began six days before, and no working day is left.
+    const sunday = new Date(2026, 11, 6, 15).getTime();
+    expect(new Date(weekStart(sunday)).getDate()).toBe(30);
+    expect(weekProgress([], 100, sunday)).toMatchObject({ daysLeft: 0, perDay: 100 });
+  });
+  it('is off by default and kept within bounds', () => {
+    expect(normalizeSettings({})).toMatchObject({ goalWeekCalls: 0, goalWeekPitches: 0 });
+    expect(normalizeSettings({ goalWeekCalls: 99999, goalWeekPitches: -4 })).toMatchObject({ goalWeekCalls: 9999, goalWeekPitches: 0 });
+  });
+});

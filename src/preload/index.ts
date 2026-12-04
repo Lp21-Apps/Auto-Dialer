@@ -47,6 +47,7 @@ const api: Api = {
   agenda: call('agenda'),
   starredIdle: call('starredIdle'),
   dayTotals: call('dayTotals'),
+  pipelineRows: call('pipelineRows'),
   meetingsToClose: call('meetingsToClose'),
   setMeetingOutcome: call('setMeetingOutcome'),
   meetingOutcomes: call('meetingOutcomes'),

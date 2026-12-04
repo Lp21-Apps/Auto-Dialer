@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { streak, streakText } from '../../../shared/streaks';
+import { weekProgress } from '../../../shared/pipeline';
 import { fmtDur, ordinal } from '../../../shared/format';
 import { bestHours, colleagues, leadHistory } from '../../../shared/extras';
 import { fmtStamp } from '../../../shared/exporter';
@@ -397,6 +398,18 @@ function Stats() {
   const todayRecords = useApp((s) => s.today);
   const day = dayRecap(todayRecords, dayStart());
   const history = useApp((s) => s.history);
+  const goalWeekCalls = useApp((s) => s.settings.goalWeekCalls);
+  const goalWeekPitches = useApp((s) => s.settings.goalWeekPitches);
+  const week = useMemo(
+    () => weekProgress([...history.filter((t) => t.day !== dayStart()), { day: dayStart(), calls: day.calls, pitches: day.pitches }], goalWeekCalls),
+    [history, day.calls, day.pitches, goalWeekCalls],
+  );
+  const weekPart = (have: number, want: number, id: string) =>
+    want > 0 && <span className={have >= want ? 'met' : ''} data-testid={'week-' + id}>{have}/{want} {id}{have >= want ? ' ✓' : ''}</span>;
+  const weekTitle = [
+    goalWeekCalls > 0 ? (week.calls >= goalWeekCalls ? 'Weekly call goal reached.' : `${goalWeekCalls - week.calls} calls to go this week.${week.perDay && week.daysLeft ? ` About ${week.perDay} a day on the ${week.daysLeft} working day${week.daysLeft === 1 ? '' : 's'} left.` : ''}`) : '',
+    goalWeekPitches > 0 ? (week.pitches >= goalWeekPitches ? 'Weekly pitch goal reached.' : `${goalWeekPitches - week.pitches} pitches to go this week.`) : '',
+  ].filter(Boolean).join(' ');
   // Today's own count is the live one: the history is read a moment after each call.
   const run = useMemo(
     () => streak([...history.filter((t) => t.day !== dayStart()), { day: dayStart(), calls: day.calls, pitches: day.pitches }], { calls: goalCalls, pitches: goalPitches }),
@@ -440,6 +453,11 @@ function Stats() {
         {goal('Calls today', day.calls, goalCalls, 'calls')}
         {goal('Pitches today', day.pitches, goalPitches, 'pitches')}
         {!goalCalls && !goalPitches && <span className="small muted" data-testid="today-text">Today: {day.calls} call{day.calls === 1 ? '' : 's'}, {day.pitches} pitched</span>}
+        {(goalWeekCalls > 0 || goalWeekPitches > 0) && (
+          <span className="streak week" data-testid="week-goal" title={weekTitle}>
+            Week: {weekPart(week.calls, goalWeekCalls, 'calls')}{goalWeekCalls > 0 && goalWeekPitches > 0 && ' · '}{weekPart(week.pitches, goalWeekPitches, 'pitches')}
+          </span>
+        )}
         {run.days >= 2 && (
           <span className="streak" data-testid="streak" title={`${streakText(run)}${run.todayCounts ? '' : '. Today is still open: ' + (run.atGoal ? 'reach your goal' : 'make a call') + ' to keep it going'}. Longest so far: ${run.longest} days.`}>
             🔥 {run.days} days
@@ -451,9 +469,12 @@ function Stats() {
           <span className="streak quiet" data-testid="streak-best" title={`Your best day this month: ${run.bestMonth.calls} calls. Best ever: ${run.bestEver?.calls || 0} calls.`}>Best: {run.bestMonth.calls}</span>
         ) : null}
         <span className="spacer" />
-        <button className="small" data-testid="btn-results" title="Your calls, conversations and pitches over the last weeks" onClick={() => openModal({ type: 'results' })}>My results</button>
-        <button className="small adv" data-testid="btn-plan" title="Which countries to call when, for the rest of today" onClick={() => openModal({ type: 'plan' })}>Plan my day</button>
-        <button className="small" data-testid="btn-recap" title="Your numbers for today, ready to copy" onClick={() => openModal({ type: 'recap' })}>Today's recap</button>
+        <span className="todayBtns">
+          <button className="small" data-testid="btn-results" title="Your calls, conversations and pitches over the last weeks" onClick={() => openModal({ type: 'results' })}>My results</button>
+          <button className="small adv" data-testid="btn-pipeline" title="Everyone from Pitched to a deal, in every list" onClick={() => openModal({ type: 'pipeline' })}>Pipeline</button>
+          <button className="small adv" data-testid="btn-plan" title="Which countries to call when, for the rest of today" onClick={() => openModal({ type: 'plan' })}>Plan my day</button>
+          <button className="small" data-testid="btn-recap" title="Today's recap: your numbers for today, ready to copy" onClick={() => openModal({ type: 'recap' })}>Recap</button>
+        </span>
       </div>
     </div>
   );
