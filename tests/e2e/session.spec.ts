@@ -44,6 +44,7 @@ test('full session with keys only: auto-next, retry at the end, undo, list compl
   await pasteList(page);
   // This scenario uses 2 calls per lead (the default is 5).
   await page.getByTestId('btn-settings').click();
+  await page.getByTestId('nav-set_calling').click();
   await page.getByTestId('set-max').selectOption('2');
   await page.getByTestId('settings-save').click();
   await page.locator('body').click({ position: { x: 5, y: 5 } });
@@ -690,6 +691,7 @@ test('calling hours: leads outside their own hours are skipped, shown, and can s
   });
   await pasteList(page, 'Timezone vs Skopje\tCountry\tName\tMobile\n+6\tBulgaria\tFar East\t0884127730\n0\tBulgaria\tNear By\t0884127731\n-6\tBulgaria\tFar West\t0884127732');
   await page.getByTestId('btn-settings').click();
+  await page.getByTestId('nav-set_calling').click();
   await page.getByTestId('set-hours').check();
   await page.getByTestId('set-hours-from').fill(win.from);
   await page.getByTestId('set-hours-to').fill(win.to);
@@ -728,6 +730,7 @@ test('calling hours: leads outside their own hours are skipped, shown, and can s
   // Switched off: everything is callable again.
   await key(page, '4');
   await page.getByTestId('btn-settings').click();
+  await page.getByTestId('nav-set_calling').click();
   await page.getByTestId('set-hours').uncheck();
   await page.getByTestId('settings-save').click();
   await expect(page.getByTestId('next-up')).toHaveText('Far West');

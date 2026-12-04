@@ -475,7 +475,9 @@ table.mini tr.best td{font-weight:600}
   .banner{flex:none}
   .grid{flex:1;min-height:0;align-items:stretch;padding:12px 14px;gap:14px;overflow:hidden}
   .callPanel{position:static;min-height:0;overflow:hidden;gap:10px}
-  .callPanel .callScroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:0 4px 2px 0}
+  .callPanel .callScroll{flex:0 1 auto;min-height:96px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:0 4px 2px 0}
+  /* The numbers are the first to give way on a low window: their row of buttons stays, the rest scrolls. */
+  .callPanel .stats{flex:0 100 auto;min-height:52px;overflow-y:auto}
   .listPanel{min-height:0}
   .tableWrap{flex:1;min-height:0;max-height:none}
   .pitch{position:static;height:auto;min-height:0}
@@ -484,8 +486,6 @@ table.mini tr.best td{font-weight:600}
 }
 /* On a narrow window the page scrolls as one, in the old order: lead, notes, result buttons, controls, numbers. */
 .callScroll{display:contents}
-.callPanel .stats{order:3}
-.callPanel .actBar{order:2}
 .actBar{display:flex;flex-direction:column;gap:8px}
 .sbtn{padding:8px 6px;gap:3px;font-size:14px;line-height:1.2}
 .sbtn.mb{padding:8px 6px}
@@ -646,4 +646,28 @@ table.leads thead th.dragging{opacity:.45}
 .streak.week{background:var(--soft);font-weight:500}
 .streak.week .met{color:var(--pi);font-weight:600}
 .todayRow{gap:8px 12px}
-.todayBtns{display:contents}
+.todayBtns{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:6px}
+.todayBtns button{white-space:nowrap;padding:6px 4px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.stats .todayRow{margin-top:8px;padding-top:0;border-top:0}
+.stats .bar{margin-top:10px}
+.stats .counters{margin:10px 0 0;gap:6px}
+.stats .counter{padding:5px 4px}
+.stats .counter b{font-size:16px}
+
+/* 1.20: Settings as pages, one at a time */
+.form:not([data-searching="1"]) h4{display:none}
+.form[data-searching="1"] h4{display:block}
+.setTabs .chip{padding:6px 12px;font-size:13px;border:1px solid var(--line);background:var(--panel)}
+.setTabs .chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+[data-testid="settings-form"]{min-height:300px;align-content:start}
+/* A low window (a small laptop): everything a little tighter, so the lead's number stays in view above the buttons. */
+@media (min-width:901px) and (max-height:740px){
+  .callPanel{gap:7px}
+  .actBar{gap:6px}
+  .callPanel .stats{min-height:42px;padding:6px 10px}
+  .notesCard{padding:8px 10px}
+  .notesCard textarea{min-height:42px}
+  .sbtn,.sbtn.mb,.statusBtns.two .sbtn.extra{padding:6px 6px}
+  .controls button,.controls .primary{padding:6px 10px}
+  .current{padding:10px 12px}
+}

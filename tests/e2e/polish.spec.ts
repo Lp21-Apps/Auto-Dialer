@@ -111,25 +111,32 @@ test('simple view, settings search, text size, high contrast and the problem rep
     // The top bar is short: seven buttons.
     await expect(page.locator('header.top .actions > button, header.top .actions > .dropdown')).toHaveCount(7);
 
-    // Settings: find a setting by typing, jump to a section.
+    // Settings: one page at a time, and a setting is found by typing, whichever page it is on.
     await page.getByTestId('btn-settings').click();
+    await expect(page.getByTestId('nav-set_basics')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('set-method')).toBeVisible();
+    await expect(page.getByTestId('set-goal-calls')).toBeHidden();
+    await expect(page.getByTestId('settings-nav').getByRole('tab')).toHaveText(['Basics', 'Calling rules', 'Your day', 'Look', 'Connections', 'Backup and updates']);
     await page.getByTestId('settings-find').fill('goal');
     await expect(page.getByTestId('set-goal-calls')).toBeVisible();
     await expect(page.getByTestId('set-method')).toBeHidden();
     await expect(page.getByTestId('set-textsize')).toBeHidden();
     await expect(page.getByRole('heading', { name: 'Your day' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Calling', exact: true })).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Basics', exact: true })).toBeHidden();
     await page.getByTestId('settings-find').fill('zzzz');
     await expect(page.getByTestId('settings-form')).toHaveAttribute('data-shown', '0');
     await page.getByTestId('nav-set_look').click();
     await expect(page.getByTestId('settings-find')).toHaveValue('');
-    await expect(page.getByTestId('set-method')).toBeAttached();
-    await expect(page.getByTestId('set-textsize')).toBeInViewport();
+    await expect(page.getByTestId('set-method')).toBeHidden();
+    await expect(page.getByTestId('set-textsize')).toBeVisible();
+    await page.getByTestId('nav-set_conn').click();
     await expect(page.getByTestId('conn-sheet')).toHaveText('Not connected.');
     await expect(page.getByTestId('conn-claude')).toHaveText('Not connected.');
+    await page.getByTestId('nav-set_pc').click();
     await expect(page.getByTestId('update-state')).toContainText(`You have version ${VERSION}`);
 
     // Bigger text and stronger colours.
+    await page.getByTestId('nav-set_look').click();
     await page.getByTestId('set-textsize').selectOption('125');
     await page.getByTestId('set-contrast').check();
     await page.getByTestId('settings-save').click();
@@ -163,6 +170,7 @@ test('simple view, settings search, text size, high contrast and the problem rep
 
     // Back to normal, and both survive a restart of the page.
     await page.getByTestId('btn-settings').click();
+    await page.getByTestId('nav-set_look').click();
     await page.getByTestId('set-textsize').selectOption('100');
     await page.getByTestId('set-contrast').uncheck();
     await page.getByTestId('settings-save').click();
@@ -441,6 +449,7 @@ test('an older version says so: in the header, in a bar at the top and in Settin
     await send({ state: 'downloading', version: '9.9.9', percent: 40 });
     await expect(page.getByTestId('update-banner')).toContainText('(40%)');
     await page.getByTestId('btn-settings').click();
+    await page.getByTestId('nav-set_pc').click();
     await expect(page.getByTestId('update-state')).toContainText('This is an older version. Downloading version 9.9.9 (40%).');
     await page.keyboard.press('Escape');
 
@@ -485,7 +494,9 @@ test('dark colours, the voicemail script, double dial, the recap after a session
     // Colours: dark and light by choice, whatever Windows uses.
     for (const [theme, want] of [['dark', true], ['light', false], ['dark', true]] as const) {
       await page.getByTestId('btn-settings').click();
+      await page.getByTestId('nav-set_look').click();
       await page.getByTestId('set-theme').selectOption(theme);
+      await page.getByTestId('nav-set_calling').click();
       if (theme === 'dark') await page.getByTestId('set-double').check();
       await page.getByTestId('settings-save').click();
       await expect.poll(dark).toBe(want);
@@ -539,6 +550,7 @@ test('dark colours, the voicemail script, double dial, the recap after a session
     // Switched off, it stays closed.
     await page.keyboard.press('Escape');
     await page.getByTestId('btn-settings').click();
+    await page.getByTestId('nav-set_day').click();
     await page.getByTestId('set-agenda-start').uncheck();
     await page.getByTestId('settings-save').click();
   } finally {
@@ -800,7 +812,9 @@ test('retries wait for another time of day, and the list can have lower rows', a
     await page.getByTestId('tour-skip').click();
     await pasteList(page, TEAM);
     await page.getByTestId('btn-settings').click();
+    await page.getByTestId('nav-set_calling').click();
     await expect(page.getByTestId('set-retry-spread')).toBeChecked(); // on from the start
+    await page.getByTestId('nav-set_look').click();
     await page.getByTestId('set-compact').check();
     await page.getByTestId('settings-save').click();
 
@@ -838,7 +852,9 @@ test('retries wait for another time of day, and the list can have lower rows', a
 
     // Switched off, the lead that is left is next again right away.
     await page.getByTestId('btn-settings').click();
+    await page.getByTestId('nav-set_calling').click();
     await page.getByTestId('set-retry-spread').uncheck();
+    await page.getByTestId('nav-set_look').click();
     await page.getByTestId('set-compact').uncheck();
     await page.getByTestId('settings-save').click();
     await expect(page.getByTestId('next-up')).toHaveText('Maria Koleva');
@@ -1173,8 +1189,10 @@ test('reasons for a no, the day plan, several leads at once, movable columns, th
     const copies = join(profile, 'my-onedrive');
     mkdirSync(copies);
     await page.getByTestId('btn-settings').click();
+    await page.getByTestId('nav-set_calling').click();
     await expect(page.getByTestId('set-ask-reason')).toBeChecked();
     await a.openFrom(copies);
+    await page.getByTestId('nav-set_pc').click();
     await page.getByTestId('btn-backup-folder').click();
     await expect(page.getByTestId('backup-folder')).toContainText('my-onedrive');
     expect(readdirSync(copies).filter((f) => /^Auto-Next Dialer backup \d{4}-\d{2}-\d{2}\.db$/.test(f))).toHaveLength(1);
@@ -1361,6 +1379,7 @@ test('the pipeline from pitched to a deal, and a goal for the week', async () =>
     await expect(page.getByTestId('pipeline-modal')).toHaveCount(0);
     // The weekly goal is in Settings.
     await page.getByTestId('btn-settings').click();
+    await page.getByTestId('nav-set_day').click();
     await expect(page.getByTestId('set-week-calls')).toHaveValue('10');
     await page.getByTestId('set-week-calls').fill('0');
     await page.getByTestId('set-week-pitches').fill('0');

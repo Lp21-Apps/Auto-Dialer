@@ -31,8 +31,10 @@ const newList = async (name: string) => {
   await a.page.getByTestId('ask-ok').click();
   await expect(a.page.getByTestId('list-title')).toContainText(name);
 };
-const setting = async (fn: () => Promise<void>) => {
+/** Change something in Settings and save. `tab` is the page of Settings it is on. */
+const setting = async (fn: () => Promise<void>, tab = 'set_day') => {
   await a.page.getByTestId('btn-settings').click();
+  await a.page.getByTestId('nav-' + tab).click();
   await fn();
   await a.page.getByTestId('settings-save').click();
   await expect(a.page.getByTestId('settings-modal')).toHaveCount(0);
@@ -240,7 +242,7 @@ test('quick notes, the local time warning, and switching to the work number', as
 test('with the fallback switched on, the third try goes to the work number by itself', async () => {
   const { page } = a;
   await pasteList(page, 'Name\tCountry\tMobile\tWork Number\nElena Petrova\tBulgaria\t0884127730\t02 800 1234');
-  await setting(() => page.getByTestId('set-workfallback').check());
+  await setting(() => page.getByTestId('set-workfallback').check(), 'set_calling');
   for (let i = 0; i < 2; i++) {
     await key(page, 'p');
     await expect(currentName(page)).toHaveText('Elena Petrova');
@@ -266,8 +268,10 @@ test('daily goal and the recap count every call of today, in every list', async 
   await pasteList(page, TEAM);
   await expect(page.getByTestId('today-text')).toHaveText('Today: 0 calls, 0 pitched');
   await setting(async () => {
+    await page.getByTestId('nav-set_day').click();
     await page.getByTestId('set-goal-calls').fill('3');
     await page.getByTestId('set-goal-pitches').fill('1');
+    await page.getByTestId('nav-set_basics').click();
     await page.getByTestId('set-rep').fill('Filip');
   });
   await expect(page.getByTestId('goal-calls')).toContainText('Calls today: 0 of 3');
@@ -409,6 +413,7 @@ test('automatic backups: listed in Settings and one click goes back to that day'
     dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
   });
   await page.getByTestId('btn-settings').click();
+  await page.getByTestId('nav-set_pc').click();
   await expect(page.getByTestId('auto-backups').locator('option')).toHaveCount(1);
   await expect(page.getByTestId('auto-backups').locator('option')).toContainText(/^\d{4}-\d{2}-\d{2}, start of the day, saved /);
   await page.getByTestId('auto-restore').click();

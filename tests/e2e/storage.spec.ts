@@ -156,6 +156,7 @@ test('backup writes a database file that can be opened again', async () => {
   const file = join(a.userData, 'my-backup.db');
   await a.saveTo(file);
   await a.page.getByTestId('btn-settings').click();
+  await a.page.getByTestId('nav-set_pc').click();
   await expect(a.page.getByTestId('data-dir')).toHaveText(a.userData);
   await a.page.getByTestId('btn-backup').click();
   // The file appears first and is filled a moment later, so wait for the content, not just the file.
@@ -173,6 +174,7 @@ test('backup writes a database file that can be opened again', async () => {
     dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
   });
   await b.page.getByTestId('btn-settings').click();
+  await b.page.getByTestId('nav-set_pc').click();
   await b.page.getByRole('button', { name: 'Restore from a backup...' }).click();
   await expect(rows(b.page)).toHaveCount(4);
   expect(await rowNames(b.page)).toEqual(['Elena Petrova', 'Marko Jovanovski', 'Ana Kovač', 'Stefan Nikolić']);
