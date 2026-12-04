@@ -279,13 +279,13 @@ CREATE TABLE IF NOT EXISTS meeting_outcomes (
       // The automated tests start a fresh profile with a few settings of their own (AUTO_DIALER_TEST_SETTINGS).
       const saved = this.getValue('settings');
       const s = normalizeSettings(JSON.parse(saved || process.env.AUTO_DIALER_TEST_SETTINGS || 'null'));
-      // 1.21: the sheet is checked every 5 minutes by default. Settings saved before that had "Never": moved over once.
+      // 1.21: the sheet and the list are linked by default: results are sent as they are tapped and the sheet is checked
+      // every 5 minutes. Settings saved before that had both off: moved over once.
       if (saved && !this.getValue('autoPull5')) {
         this.setValue('autoPull5', '1');
-        if (!s.sheetAutoPullMin) {
-          s.sheetAutoPullMin = 5;
-          this.setValue('settings', JSON.stringify(s));
-        }
+        if (!s.sheetAutoPullMin) s.sheetAutoPullMin = 5;
+        s.sheetAutoSend = true;
+        this.setValue('settings', JSON.stringify(s));
       }
       return s;
     } catch {

@@ -10,6 +10,8 @@ export class FakeSheet {
   /** The script as pasted by the rep. */
   script = '';
   requests = 0;
+  /** Background color of each row, as the script painted it ('' = none). */
+  colors: string[] = [];
   private server: Server | null = null;
 
   constructor(rows: string[][], readonly name = 'Team CRM', readonly tab = 'Leads') {
@@ -30,7 +32,10 @@ export class FakeSheet {
     const sheet = {
       getName: () => this.tab,
       getDataRange: () => ({ getDisplayValues: () => this.grid.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? '')) }),
-      getRange: (row: number, col: number) => ({
+      getLastRow: () => this.grid.length,
+      getRange: (row: number, col: number, nRows = 1) => ({
+        getBackgrounds: () => Array.from({ length: nRows }, (_, i) => [this.colors[row + i - 1] || '#ffffff']),
+        setBackground: (c: string | null) => { this.colors[row - 1] = c || ''; },
         setValue: (v: unknown) => this.cell(row, col, v),
         setValues: (vals: unknown[][]) => vals.forEach((rv, i) => rv.forEach((v, j) => this.cell(row + i, col + j, v))),
       }),

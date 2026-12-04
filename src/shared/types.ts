@@ -227,7 +227,7 @@ export const DEFAULT_SETTINGS: Settings = {
   callFrom: '09:00',
   callTo: '17:00',
   skipWeekends: true,
-  sheetAutoSend: false,
+  sheetAutoSend: true,
   smartOrder: false,
   sheetAutoPullMin: 5,
   quickNotes: ['Gatekeeper', 'Call after lunch', 'Asked for email', 'On holiday', 'Not the right person', 'Call next week'],
@@ -287,7 +287,7 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     callFrom: parseTime(s.callFrom) || DEFAULT_SETTINGS.callFrom,
     callTo: parseTime(s.callTo) || DEFAULT_SETTINGS.callTo,
     skipWeekends: !!s.skipWeekends,
-    sheetAutoSend: !!s.sheetAutoSend,
+    sheetAutoSend: s.sheetAutoSend !== false,
     smartOrder: !!s.smartOrder,
     sheetAutoPullMin: [0, 5, 15, 30, 60].includes(Number(s.sheetAutoPullMin)) ? Number(s.sheetAutoPullMin) : DEFAULT_SETTINGS.sheetAutoPullMin,
     quickNotes: (Array.isArray(s.quickNotes) ? s.quickNotes : DEFAULT_SETTINGS.quickNotes)

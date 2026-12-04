@@ -1586,6 +1586,15 @@ function SheetsModal() {
         <ul>
           <li><b>Sheet &gt; Get leads from Google Sheets</b> reads the tab. New people are added and people already in the list are updated.</li>
           <li><b>Sheet &gt; Send results to Google Sheets</b> writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each lead's row.</li>
+          <li data-testid="sheets-colors">
+            <b>Row colors:</b> each row is painted in the color of its result: Not Interested red, Wrong Number grey, Pitched and Meeting Booked green,
+            Callback yellow, No Answer orange, Voicemail purple.
+          </li>
+          <li>
+            <b>Script from before version 1.21?</b> Colors need the new script. Press <b>Make a new script and key</b> and <b>Copy the script</b> above, paste
+            it over the old one in Apps Script and press Save. Then <b>Deploy &gt; Manage deployments &gt; Edit (the pencil) &gt; Version: New version &gt;
+            Deploy</b>. The Web app URL stays the same. Back here press <b>Save and test</b>.
+          </li>
         </ul>
         <label className="check" style={{ marginTop: 8 }}>
           <input

@@ -203,6 +203,10 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
   Queued, retry and hold cleared.
 - `sheetAutoPullMin` defaults to 5. `Store.getSettings` moves saved settings with 0 to 5 once (value `autoPull5`);
   saving settings sets the flag, so a later "Never" sticks.
+- Sheet link: `sheetAutoSend` is on by default too (same one-time move). Script version 2 returns `bg` (the
+  background of column A per row) on read and takes `color` (`#rrggbb` or `none`) per row update on write.
+  `planPush(..., bg)` paints only rows whose color differs from `SHEET_COLORS[status]`; without `bg` (script 1) the
+  color rides along with value changes and is ignored by the old script.
 - `NO_REASONS`: No budget, No need, Bad timing, Not the right person, Unknown Reason. Key 6 in `ReasonModal` is a free
   text reason (max 80 characters); it is scrubbed before it goes to the coach.
 - The e2e harness starts with `mobileFirst:false` so older tests keep plain list order; `tests/unit/mobilefirst.test.ts`

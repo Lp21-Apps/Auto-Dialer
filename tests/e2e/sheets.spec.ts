@@ -69,7 +69,7 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     const tomorrow = await page.evaluate(() => { const d = new Date(Date.now() + 86400000); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; });
     await page.getByTestId('btn-export').click();
     await page.getByTestId('sheet-push').click();
-    await expect(toastText(page)).toContainText('Sent results for 2 leads to the sheet.');
+    await expect(toastText(page)).toContainText('Sent results for 3 leads to the sheet.'); // two with new results, and Maria's row gets its color
     expect(sheet.grid[1][col('Status / comment')]).toBe('Not Interested - Warm lead'); // the typed comment is kept
     expect(sheet.grid[1][col('Notes')]).toBe('Met at the expo | Wants a demo');
     expect(sheet.grid[1][col('Call 1')]).toBe(today);
@@ -77,6 +77,8 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     expect(sheet.grid[3][col('Status / comment')]).toBe('No Answer - try the CEO'); // Maria was not called from the dialer: untouched
     expect(sheet.grid[3][col('Call 1')]).toBe('11/30/2026');
     expect(sheet.grid[1][col('Mobile')]).toBe('0884 127 730'); // contact details are never written
+    // The rows are painted in the color of the result: Not Interested red, Callback yellow, No Answer orange. The header is not.
+    expect([sheet.colors[0], sheet.colors[1], sheet.colors[2], sheet.colors[3]]).toEqual([undefined, '#f4cccc', '#fff2cc', '#fce5cd']);
 
     // Sending again changes nothing.
     await page.getByTestId('btn-export').click();
@@ -102,9 +104,11 @@ test('Google Sheets: connect, get leads, send results back, and send each result
     await key(page, '6'); // Wrong Number
     await expect.poll(() => sheet.grid[3][col('Status / comment')], { timeout: 10_000 }).toBe('Wrong Number - try the CEO');
     expect([sheet.grid[3][col('Call 1')], sheet.grid[3][col('Call 2')]]).toEqual(['11/30/2026', today]);
+    expect(sheet.colors[3]).toBe('#d9d9d9'); // Wrong Number: grey
 
     // A row that moved in the sheet is found again before writing.
     sheet.grid.splice(1, 0, line('Inserted Above', '0884 000 111'));
+    sheet.colors.splice(1, 0, '');
     await rows(page).filter({ hasText: 'New Person' }).getByTestId('row-call').click();
     await key(page, '1'); // No Answer
     await expect.poll(() => sheet.grid[5][col('Status / comment')], { timeout: 10_000 }).toBe('No Answer');

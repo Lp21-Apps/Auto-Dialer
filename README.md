@@ -432,11 +432,17 @@ Then:
   updated (the same matching as a repeat import).
 - **Sheet > Send results to Google Sheets** writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each
   called lead's row. A comment already typed in Status / comment is kept, for example "Pitched - Warm lead".
-- Tick **Send each result to the sheet by itself** to have this happen after every result you tap.
+- **Send each result to the sheet by itself** is on: every result you tap goes to the sheet right away.
+- **Row colors**: each row is painted in the color of its result. Not Interested red, Wrong Number grey, Pitched and
+  Meeting Booked green, Callback yellow, No Answer orange, Voicemail purple. A row of a lead that was never called is
+  left as it is. A script pasted before 1.21 cannot paint: in Sheets setup press **Make a new script and key** and
+  **Copy the script**, paste it over the old one in Apps Script, Save, then **Deploy > Manage deployments > Edit >
+  Version: New version > Deploy** (the Web app URL stays the same), and press **Save and test** in the dialer.
 - **Check the sheet for new and changed leads by itself** is on, every 5 minutes, so new people and changed numbers
   arrive without pressing anything. You can set it to 15, 30 or 60 minutes, or Never. It waits while you are in a call or in a dialog.
 
-Good to know: the dialer never writes names, numbers or emails into the sheet, only the result columns. It does not add
+Good to know: the dialer never writes names, numbers or emails into the sheet, only the result columns and the row
+color. It does not add
 or delete rows. A lead that is not in the sheet is reported, not added. Keep the Web app URL and the key to yourself:
 together they give access to that tab. To cut the connection, delete the deployment in Apps Script.
 

@@ -15,7 +15,7 @@ import { calendarEvent, dayStart, groupAgenda, type AgendaItem, type Objection, 
 import { normalizePitch, type PitchData } from '../../shared/pitch';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead, type TailorModel } from '../../shared/tailor';
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
-import { applyUpdates, planPush } from '../../shared/sheetsync';
+import { applyColors, applyUpdates, planPush } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import type { DayTotal, MeetingOutcome } from '../../shared/streaks';
 import { isArchiveName, requeued, scriptResults, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
@@ -1410,11 +1410,14 @@ const busy = (b: boolean) => set((s) => ({ sheet: { ...s.sheet, busy: b } }));
 
 /** The sheet as last read, so a single result can be sent without reading thousands of rows again. */
 let sheetRows: string[][] | null = null;
+/** The row colors as last read (script version 2 and later), so only rows that differ are painted. */
+let sheetBg: string[] | null = null;
 
 export async function saveSheetConfig(config: { url: string; tab: string; key?: string }): Promise<boolean> {
   try {
     const c = await window.api.sheetsSaveConfig(config);
     sheetRows = null;
+    sheetBg = null;
     set((s) => ({ sheet: { ...s.sheet, ...c } }));
     return true;
   } catch (e) {
@@ -1427,8 +1430,9 @@ export async function saveSheetConfig(config: { url: string; tab: string; key?: 
 export async function testSheet(): Promise<string> {
   const r = await window.api.sheetsRead();
   sheetRows = r.rows;
+  sheetBg = r.bg || null;
   const n = Math.max(0, r.rows.length - 1);
-  return `Connected to "${r.name}", tab "${r.tab}": ${n} row${n === 1 ? '' : 's'}.` + (r.version < SCRIPT_VERSION ? ' The script in the sheet is an older version: copy it again from here and paste it over the old one.' : '');
+  return `Connected to "${r.name}", tab "${r.tab}": ${n} row${n === 1 ? '' : 's'}.` + (r.version < SCRIPT_VERSION ? ' The script in the sheet is an older version. To color the rows by result, copy the script again from here, paste it over the old one, then Deploy > Manage deployments > Edit > Version: New version > Deploy.' : '');
 }
 
 /** Read the sheet and open the import preview. People already in the list are updated, new ones are added. */
@@ -1438,6 +1442,7 @@ export async function sheetPull(): Promise<void> {
   try {
     const r = await window.api.sheetsRead();
     sheetRows = r.rows;
+    sheetBg = r.bg || null;
     if (r.rows.length < 2) toast(`The tab "${r.tab}" has no rows under the header.`, 5000);
     else openModal({ type: 'import', sourceName: `Google Sheet "${r.name}"`, rows: r.rows });
   } catch (e) {
@@ -1447,13 +1452,23 @@ export async function sheetPull(): Promise<void> {
   }
 }
 
+let oldScriptTold = false;
+/** Say once per session that the script in the sheet is from an older version (it cannot paint rows). */
+function noteOldScript(version: number): void {
+  if (oldScriptTold || version >= SCRIPT_VERSION) return;
+  oldScriptTold = true;
+  toast('To color the rows in your Google Sheet by result, the script in the sheet needs an update. Open Export > Sheets setup: the steps are under "How to use it".', 12000);
+}
+
 /** Write the results of every lead in this list into its row in the sheet. */
 export async function sheetPush(): Promise<void> {
   if (!sheetReady()) return openModal({ type: 'sheets' });
   busy(true);
   try {
     const r = await window.api.sheetsRead();
-    const plan = planPush(r.rows, engine.leads, engine.records, get().settings.defaultCountry);
+    noteOldScript(r.version);
+    sheetBg = r.bg || null;
+    const plan = planPush(r.rows, engine.leads, engine.records, get().settings.defaultCountry, undefined, sheetBg);
     if (plan.missingColumns.length === 3) {
       toast('The sheet has no Status / comment, Next Call or Call 1 to Call 5 columns to write results into.', 8000);
       sheetRows = r.rows;
@@ -1461,6 +1476,7 @@ export async function sheetPush(): Promise<void> {
     }
     const w = plan.updates.length ? await window.api.sheetsWrite(plan.updates) : { written: 0, skipped: [] };
     sheetRows = applyUpdates(r.rows, plan.updates, w.skipped);
+    sheetBg = applyColors(sheetBg, plan.updates, w.skipped);
     toast(
       (w.written ? `Sent results for ${w.written} lead${w.written === 1 ? '' : 's'} to the sheet.` : 'The sheet is already up to date.') +
         (plan.unmatched.length ? ` ${plan.unmatched.length} called lead${plan.unmatched.length === 1 ? ' is' : 's are'} not in the sheet.` : '') +
@@ -1488,6 +1504,8 @@ async function autoPull(): Promise<void> {
   try {
     const r = await window.api.sheetsRead();
     sheetRows = r.rows;
+    sheetBg = r.bg || null;
+    noteOldScript(r.version);
     if (r.rows.length < 2) return;
     const g = guessMapping(r.rows);
     if (!g.hasHeader) return; // without a header row the columns cannot be matched safely without the rep looking
@@ -1530,10 +1548,15 @@ async function flushSheetSend(): Promise<void> {
   try {
     const country = get().settings.defaultCountry;
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (!sheetRows || attempt === 1) sheetRows = (await window.api.sheetsRead()).rows; // fresh rows on the second try
-      const plan = planPush(sheetRows, engine.leads, engine.records, country, ids);
+      if (!sheetRows || attempt === 1) { // fresh rows on the second try
+        const r = await window.api.sheetsRead();
+        sheetRows = r.rows;
+        sheetBg = r.bg || null;
+      }
+      const plan = planPush(sheetRows, engine.leads, engine.records, country, ids, sheetBg);
       const w = plan.updates.length ? await window.api.sheetsWrite(plan.updates) : { written: 0, skipped: [] };
       sheetRows = applyUpdates(sheetRows, plan.updates, w.skipped);
+      sheetBg = applyColors(sheetBg, plan.updates, w.skipped);
       // A row that moved, or a lead not found in the remembered rows: read the sheet again once and retry.
       if (!w.skipped.length && !plan.unmatched.length) break;
     }
