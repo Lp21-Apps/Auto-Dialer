@@ -743,6 +743,14 @@ function SettingsModal() {
             A second call in a row is often picked up. The first No Answer is not counted: only the second result is saved. Once a day per lead.
           </div>
         </div>
+        <label>Mobiles first</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-mobile-first" checked={st.mobileFirst} onChange={(e) => up({ mobileFirst: e.target.checked })} /> Call the leads
+            with a mobile before the leads that only have a work number
+          </label>
+          <div className="small muted" style={{ marginTop: 3 }}>Nobody with a mobile waits behind a work number. Among the mobiles, the order of the list is kept.</div>
+        </div>
         <label>Work number</label>
         <div>
           <label className="check">
@@ -769,7 +777,7 @@ function SettingsModal() {
         <div>
           <label className="check">
             <input type="checkbox" data-testid="set-ask-reason" checked={st.askReason} onChange={(e) => up({ askReason: e.target.checked })} /> Ask why, in one click
-            (no budget, has a supplier, bad timing...). My results then shows why people say no.
+            (no budget, no need, bad timing, or your own words). My results then shows why people say no.
           </label>
         </div>
         <label>Starred leads</label>
@@ -1578,6 +1586,15 @@ function SheetsModal() {
         <ul>
           <li><b>Sheet &gt; Get leads from Google Sheets</b> reads the tab. New people are added and people already in the list are updated.</li>
           <li><b>Sheet &gt; Send results to Google Sheets</b> writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each lead's row.</li>
+          <li data-testid="sheets-colors">
+            <b>Row colors:</b> each row is painted in the color of its result: Not Interested red, Wrong Number grey, Pitched and Meeting Booked green,
+            Callback yellow, No Answer orange, Voicemail purple.
+          </li>
+          <li>
+            <b>Script from before version 1.21?</b> Colors need the new script. Press <b>Make a new script and key</b> and <b>Copy the script</b> above, paste
+            it over the old one in Apps Script and press Save. Then <b>Deploy &gt; Manage deployments &gt; Edit (the pencil) &gt; Version: New version &gt;
+            Deploy</b>. The Web app URL stays the same. Back here press <b>Save and test</b>.
+          </li>
         </ul>
         <label className="check" style={{ marginTop: 8 }}>
           <input
@@ -1707,6 +1724,7 @@ function HelpModal() {
           <li><b>Dark colours:</b> Settings &gt; Look &gt; Colours.</li>
           <li><b>Objections:</b> in the Pitch panel, the Objections tab shows your standard answers. Edit them under List options.</li>
           <li><b>Local time warning:</b> the call card warns when it is early, lunch time, late or the weekend for the lead.</li>
+          <li><b>Mobiles first:</b> leads with a mobile are called before leads that only have a work number, and anyone with a mobile who was never called goes before the retries. Settings &gt; Calling rules can switch this off. When a mobile turns out to be a Wrong Number and the lead has a work number, the lead stays and the work number is called.</li>
           <li><b>Work number:</b> for a lead with both numbers, "Call this number" on the call card switches to the work number. Settings can do this by itself after two unanswered calls on the mobile.</li>
           <li><b>Daily goal and recap</b> (under the counters): set your own goal in Settings, and press Today's recap for your numbers, ready to copy.</li>
           <li><b>Calendar</b> (Settings): a follow-up, callback or meeting can also open as an appointment in Google Calendar or Outlook.</li>

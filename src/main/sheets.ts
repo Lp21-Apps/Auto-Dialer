@@ -109,7 +109,8 @@ async function call(body: Record<string, unknown>): Promise<Record<string, unkno
 export async function readSheet(): Promise<SheetRead> {
   const d = await call({ action: 'read' });
   const rows = Array.isArray(d.rows) ? (d.rows as unknown[][]).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')) : [])) : [];
-  return { rows, name: String(d.name || ''), tab: String(d.tab || ''), version: Number(d.version) || 0 };
+  const bg = Array.isArray(d.bg) ? (d.bg as unknown[]).map((c) => String(c ?? '')) : undefined;
+  return { rows, name: String(d.name || ''), tab: String(d.tab || ''), version: Number(d.version) || 0, ...(bg ? { bg } : {}) };
 }
 
 export async function writeSheet(updates: RowUpdate[]): Promise<SheetWriteResult> {
@@ -117,7 +118,8 @@ export async function writeSheet(updates: RowUpdate[]): Promise<SheetWriteResult
     row: Math.floor(Number(u.row)),
     expect: (u.expect || []).map((c) => ({ col: Math.floor(Number(c.col)), value: String(c.value ?? '') })),
     set: (u.set || []).map((c) => ({ col: Math.floor(Number(c.col)), value: String(c.value ?? '') })),
-  })).filter((u) => u.row >= 2 && u.set.length && u.set.every((c) => c.col >= 1 && c.col <= 200));
+    ...(u.color === 'none' || /^#[0-9a-f]{6}$/i.test(String(u.color || '')) ? { color: String(u.color) } : {}),
+  })).filter((u) => u.row >= 2 && (u.set.length || 'color' in u) && u.set.every((c) => c.col >= 1 && c.col <= 200));
   const result: SheetWriteResult = { written: 0, skipped: [] };
   // Send in batches so one request never grows too large or runs too long.
   for (let i = 0; i < clean.length; i += 2000) {

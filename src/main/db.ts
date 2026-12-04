@@ -277,7 +277,17 @@ CREATE TABLE IF NOT EXISTS meeting_outcomes (
   getSettings(): Settings {
     try {
       // The automated tests start a fresh profile with a few settings of their own (AUTO_DIALER_TEST_SETTINGS).
-      return normalizeSettings(JSON.parse(this.getValue('settings') || process.env.AUTO_DIALER_TEST_SETTINGS || 'null'));
+      const saved = this.getValue('settings');
+      const s = normalizeSettings(JSON.parse(saved || process.env.AUTO_DIALER_TEST_SETTINGS || 'null'));
+      // 1.21: the sheet and the list are linked by default: results are sent as they are tapped and the sheet is checked
+      // every 5 minutes. Settings saved before that had both off: moved over once.
+      if (saved && !this.getValue('autoPull5')) {
+        this.setValue('autoPull5', '1');
+        if (!s.sheetAutoPullMin) s.sheetAutoPullMin = 5;
+        s.sheetAutoSend = true;
+        this.setValue('settings', JSON.stringify(s));
+      }
+      return s;
     } catch {
       return { ...DEFAULT_SETTINGS };
     }
@@ -287,6 +297,7 @@ CREATE TABLE IF NOT EXISTS meeting_outcomes (
     const before = this.getSettings();
     const next = normalizeSettings(input);
     this.setValue('settings', JSON.stringify(next));
+    this.setValue('autoPull5', '1');
     if (before.defaultCountry !== next.defaultCountry) this.recleanNumbers(next.defaultCountry);
     return next;
   }

@@ -1,10 +1,10 @@
 /** The version the app expects the pasted script to report. Raise it when the script below changes. */
-export const SCRIPT_VERSION = 1;
+export const SCRIPT_VERSION = 2;
 
 /**
  * The Google Apps Script the rep pastes into their sheet once (Extensions > Apps Script).
  * It only does two things for a caller that knows the key: read the tab, and write cells into given rows
- * after checking that those rows still hold the lead the app expects.
+ * (and paint those rows in the color of the result) after checking that those rows still hold the lead the app expects.
  */
 export function sheetsScript(key: string): string {
   return `// Auto-Next Dialer: Google Sheets connection (version ${SCRIPT_VERSION})
@@ -30,7 +30,8 @@ function handle(p) {
   if (!sh) return out({ ok: false, error: 'There is no tab named "' + p.tab + '" in this sheet' });
 
   if (p.action === 'read') {
-    return out({ ok: true, version: VERSION, name: ss.getName(), tab: sh.getName(), rows: sh.getDataRange().getDisplayValues() });
+    var bg = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getBackgrounds().map(function (r) { return r[0]; });
+    return out({ ok: true, version: VERSION, name: ss.getName(), tab: sh.getName(), rows: sh.getDataRange().getDisplayValues(), bg: bg });
   }
 
   if (p.action === 'write') {
@@ -53,6 +54,10 @@ function handle(p) {
           if (!touched[x.col]) touched[x.col] = [];
           touched[x.col].push(u.row);
         });
+        // The color of the result, over the whole row of the table.
+        if (u.color === 'none' || /^#[0-9a-fA-F]{6}$/.test(String(u.color || ''))) {
+          sh.getRange(u.row, 1, 1, Math.max(1, values[0].length)).setBackground(u.color === 'none' ? null : u.color);
+        }
         written++;
       });
       Object.keys(touched).forEach(function (c) {

@@ -236,4 +236,19 @@ describe('today, agenda, search and the work number choice', () => {
     expect(store.loadList('L1').leads[0].dialWork).toBe(true);
     store.close();
   });
+  it('1.21: settings saved with the sheet check on Never move to every 5 minutes once', () => {
+    const file = tmpDb();
+    const store = new Store(file);
+    expect(store.getSettings().sheetAutoPullMin).toBe(5); // a new install
+    // Settings as an older version saved them.
+    (store as unknown as { setValue(k: string, v: string): void }).setValue('settings', JSON.stringify({ ...store.getSettings(), sheetAutoPullMin: 0, sheetAutoSend: false }));
+    expect(store.getSettings()).toMatchObject({ sheetAutoPullMin: 5, sheetAutoSend: true });
+    // Choosing Never afterwards sticks.
+    store.saveSettings({ ...store.getSettings(), sheetAutoPullMin: 0, sheetAutoSend: false });
+    expect(store.getSettings()).toMatchObject({ sheetAutoPullMin: 0, sheetAutoSend: false });
+    store.close();
+    const again = new Store(file);
+    expect(again.getSettings().sheetAutoPullMin).toBe(0);
+    again.close();
+  });
 });

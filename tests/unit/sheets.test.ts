@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildLeads, guessMapping } from '../../src/shared/importer';
 import { sheetsScript, SCRIPT_VERSION } from '../../src/shared/sheetsScript';
-import { applyUpdates, isScriptUrl, mergeStatusComment, planPush, resultColumns } from '../../src/shared/sheetsync';
+import { applyColors, applyUpdates, isScriptUrl, SHEET_COLORS, mergeStatusComment, planPush, resultColumns } from '../../src/shared/sheetsync';
 import type { CallRecord, Lead } from '../../src/shared/types';
 import { FakeSheet } from '../helpers/fakeSheet';
 
@@ -66,11 +66,13 @@ describe('planning what to send', () => {
           { col: col('Call 2'), value: '12/2/2026' },
           { col: col('Notes'), value: 'Met at the expo | Wants a demo' },
         ],
+        color: '#d9ead3', // Pitched: green
       },
       {
         row: 4, // Ivan (row 3) was never called: nothing is written for him
         expect: [{ col: col('Name'), value: 'Maria Koleva' }, { col: col('Mobile'), value: '0884 127 732' }, { col: col('Email'), value: '' }],
         set: [{ col: col('Status / comment'), value: 'Callback - try the CEO' }, { col: col('Call 2'), value: '12/2/2026' }],
+        color: '#fff2cc', // Callback: yellow
       },
     ]);
     expect(ivan.status).toBe('Queued');
@@ -79,6 +81,34 @@ describe('planning what to send', () => {
     const after = applyUpdates(rows, plan.updates);
     expect(after[1][col('Status / comment') - 1]).toBe('Pitched - Warm lead');
     expect(planPush(after, leads, records).updates).toEqual([]);
+  });
+  it('paints each row in the color of its result, and only the rows that differ', () => {
+    const rows = SHEET();
+    const leads = importAll(rows).slice(0, 3);
+    const [elena, ivan, maria] = leads;
+    Object.assign(elena, { status: 'Not Interested', attempts: 1 });
+    Object.assign(maria, { status: 'Pitched', attempts: 2 });
+    const white = rows.map(() => '#ffffff');
+    const plan = planPush(rows, leads, [], '', undefined, white);
+    expect(plan.updates.map((u) => [u.row, u.color])).toEqual([[2, SHEET_COLORS['Not Interested']], [4, SHEET_COLORS.Pitched]]);
+    expect(SHEET_COLORS['Not Interested']).toBe('#f4cccc'); // red
+    // Everything written and painted: nothing left to send.
+    const after = applyUpdates(rows, plan.updates);
+    const bg = applyColors(white, plan.updates)!;
+    expect(bg).toEqual(['#ffffff', '#f4cccc', '#ffffff', '#d9ead3', '#ffffff']);
+    expect(planPush(after, leads, [], '', undefined, bg).updates).toEqual([]);
+    // Only the color is missing (the sheet was written before the colors existed): the row is painted with nothing else.
+    const paintOnly = planPush(after, leads, [], '', undefined, white).updates;
+    expect(paintOnly.map((u) => [u.row, u.set.length, u.color])).toEqual([[2, 0, '#f4cccc'], [4, 0, '#d9ead3']]);
+    // Back to Queued by hand: the dialer's color is taken away. A color the rep chose in the sheet is left alone.
+    Object.assign(elena, { status: 'Queued' });
+    expect(planPush(after, leads, [], '', undefined, bg).updates.map((u) => [u.row, u.color])).toEqual([[2, 'none']]);
+    const own = bg.slice();
+    own[1] = '#00ffff';
+    expect(planPush(after, leads, [], '', undefined, own).updates).toEqual([]);
+    // A lead that was never called keeps whatever color its row has.
+    expect(ivan.status).toBe('Queued');
+    expect(applyColors(null, plan.updates)).toBeNull();
   });
   it('can plan for one lead only, reports leads that are not in the sheet, and never overwrites notes it does not know', () => {
     const rows = SHEET();

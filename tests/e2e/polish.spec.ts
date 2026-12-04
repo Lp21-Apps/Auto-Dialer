@@ -1101,10 +1101,19 @@ test('reasons for a no, the day plan, several leads at once, movable columns, th
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('current-name')).toHaveText('Ivan Ivanov');
     await key(page, '4');
-    await page.getByTestId('reason-1').click();
+    await expect(page.getByTestId('reason-2')).toContainText('No need');
+    await expect(page.getByTestId('reason-5')).toContainText('Unknown Reason');
+    await expect(page.getByTestId('reason-modal')).not.toContainText('Has a supplier');
+    // Key 6: the issue in the rep's own words. Digits typed there are text, not shortcuts.
+    await expect(page.getByTestId('reason-own-save')).toBeDisabled();
+    await page.keyboard.press('6');
+    await expect(page.getByTestId('reason-own')).toBeFocused();
+    await page.keyboard.type('Contract until 2028');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('reason-modal')).toHaveCount(0);
     await expect(rows(page)).toHaveCount(2);
     await page.getByTestId('btn-results').click();
-    await expect(page.getByTestId('res-reasons')).toContainText('No budget');
+    await expect(page.getByTestId('res-reasons')).toContainText('Contract until 2028');
     // The chart of pickups by country and hour.
     await expect(page.getByTestId('res-heat').locator('tbody th')).toHaveText(['Bulgaria']);
     await expect(page.getByTestId('res-heat').locator('tbody td:not(.none)')).toHaveText(['100']);
@@ -1231,7 +1240,7 @@ test('reasons for a no, the day plan, several leads at once, movable columns, th
     const sent = claude.seen.at(-1)!;
     expect(sent.system).toContain('You coach a sales rep');
     expect(sent.user).toContain('Calls: 13');
-    expect(sent.user).toContain('- No budget: 1');
+    expect(sent.user).toContain('- Contract until 2028: 1');
     expect(sent.user).toContain('- Pitched: Asked about price, call [number]');
     expect(sent.user).not.toContain('0884127732');
     expect(sent.user).not.toContain('Maria');

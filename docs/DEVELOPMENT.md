@@ -192,6 +192,26 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.
 
 
+## Mobiles first (1.21.0)
+
+- `Settings.mobileFirst` (default on). `SessionEngine.pickNext` order: due callbacks, the host's `priority` leads,
+  Queued with a mobile (`mobileRaw` has digits and `dialWork` is off), other Queued, retries with a mobile, other
+  retries. Each group keeps the `callOrder` the rep sees.
+- `tag('Wrong Number')` on the mobile of a lead with both numbers (work number not blocked): the lead becomes Queued
+  with `dialWork` on, a note is added, nothing goes on the do-not-call list, and undo restores the mobile (`toWork`).
+- A mobile added to a work-only lead (`mergeDetails`, `updateLead`): an unanswered (`retryable`) status goes back to
+  Queued, retry and hold cleared.
+- `sheetAutoPullMin` defaults to 5. `Store.getSettings` moves saved settings with 0 to 5 once (value `autoPull5`);
+  saving settings sets the flag, so a later "Never" sticks.
+- Sheet link: `sheetAutoSend` is on by default too (same one-time move). Script version 2 returns `bg` (the
+  background of column A per row) on read and takes `color` (`#rrggbb` or `none`) per row update on write.
+  `planPush(..., bg)` paints only rows whose color differs from `SHEET_COLORS[status]`; without `bg` (script 1) the
+  color rides along with value changes and is ignored by the old script.
+- `NO_REASONS`: No budget, No need, Bad timing, Not the right person, Unknown Reason. Key 6 in `ReasonModal` is a free
+  text reason (max 80 characters); it is scrubbed before it goes to the coach.
+- The e2e harness starts with `mobileFirst:false` so older tests keep plain list order; `tests/unit/mobilefirst.test.ts`
+  and one test in `session.spec.ts` cover the rule.
+
 ## Layout and Settings pages (1.20.0)
 
 - `CallPanel`: `callScroll` holds only the lead card; `actBar` (notes, result buttons, controls) follows; `Stats` is

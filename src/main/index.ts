@@ -738,7 +738,7 @@ function registerIpc(): void {
       bestHours: res.bestHours,
       countries: res.countries.map((c) => ({ country: c.country, calls: c.calls, rate: c.rate, pitches: c.pitches })),
       industries: res.industries,
-      reasons: res.reasons,
+      reasons: res.reasons.map((x) => ({ reason: scrub(x.reason), count: x.count })),
       notes: store.notesSince(res.days[0]?.day || 0, COACH_MAX_NOTES).map((n) => ({ status: n.status, note: scrub(n.note) })),
       repName: String(r?.repName ?? ''),
       rules: String(r?.rules ?? ''),

@@ -589,6 +589,9 @@ kbd{display:inline-block;min-width:22px;text-align:center;padding:1px 6px;border
 /* 1.17: reasons, day plan, best hours chart, bulk select, column drag */
 .reasonGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .reasonGrid button{text-align:left;padding:10px 12px}
+.reasonOwn{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+.reasonOwn input{flex:1;min-width:0}
+.reasonOwn button{text-align:center;padding:8px 12px}
 .heatWrap{overflow-x:auto}
 table.heat{border-collapse:separate;border-spacing:2px;font-size:12px;width:auto}
 table.heat th,table.heat td{border-bottom:0;position:static;background:none;vertical-align:middle}

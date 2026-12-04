@@ -200,7 +200,7 @@ export class SessionEngine {
   }
 
   /**
-   * 1. First lead in list order with status Queued.
+   * 1. First lead in list order with status Queued (with "mobiles first": those with a mobile before work-only leads).
    * 2. Otherwise the first lead waiting for a retry.
    * 3. Never the lead just tagged or skipped.
    */
@@ -219,7 +219,16 @@ export class SessionEngine {
     // Nor, when retries are spread over the day, a lead that did not answer a short while ago.
     const ok = (l: Lead) => l.holdUntil == null && inCallingHours(l, s, now) && !this.host.isBlocked?.(l) && this.retryAt(l, now) == null;
     const first = this.host.priority ? pool.find((l) => (l.status === 'Queued' || l.pendingRetry) && ok(l) && this.host.priority!(l)) : null;
-    return first || pool.find((l) => l.status === 'Queued' && ok(l)) || pool.find((l) => l.pendingRetry && ok(l)) || null;
+    if (first) return first;
+    // Mobiles first: someone with a mobile who was never called goes before the leads that only have a work number,
+    // and the same among the retries. Within each group the order the rep sees is kept.
+    const mobile = (l: Lead) => /\d/.test(l.mobileRaw) && !l.dialWork;
+    const queued = (l: Lead) => l.status === 'Queued' && ok(l);
+    const retry = (l: Lead) => l.pendingRetry && ok(l);
+    if (s.mobileFirst) {
+      return pool.find((l) => queued(l) && mobile(l)) || pool.find(queued) || pool.find((l) => retry(l) && mobile(l)) || pool.find(retry) || null;
+    }
+    return pool.find(queued) || pool.find(retry) || null;
   }
 
   /** Leads still to be called that the current country / industry selection leaves out. */
@@ -651,19 +660,26 @@ export class SessionEngine {
         ? opts.callbackAt ?? null
         : null;
     // Two unanswered calls on the mobile: the next try goes to the work number, when the rep switched that on.
-    const toWork = retry && !sticky && settings.workFallback && !l.dialWork && hasBothNumbers(l) && inRound >= 2;
+    const fallback = retry && !sticky && settings.workFallback && !l.dialWork && hasBothNumbers(l) && inRound >= 2;
+    // Wrong Number on the mobile of a lead that also has a work number: the lead is not removed, the work number is tried.
+    const wrongMobile = status === 'Wrong Number' && !sticky && !l.dialWork && hasBothNumbers(l);
+    const toWork = fallback || wrongMobile;
     const maybeWork = toWork ? cleanDial(l.mobileRaw, l.workRaw, l.country, settings.defaultCountry, true) : null;
     // Not when the work number is on the do-not-call list: the lead would never be dialed again.
     const work = maybeWork && maybeWork.source === 'work' && !this.host.isBlocked?.({ ...l, number: maybeWork.number }) ? maybeWork : null;
     if (work?.source === 'work') this.undoStack[this.undoStack.length - 1].toWork = true;
+    // The mobile was wrong and the work number can be called: the lead waits in the queue for a call on that number.
+    const tryWork = wrongMobile && !!work;
+    const wrongNote = tryWork ? 'Mobile was a wrong number' : '';
+    const allNotes = [l.notes, note, wrongNote].filter(Boolean).join(' | ');
     const tagged = this.patch(l.id, {
       ...(work && work.source === 'work' ? { dialWork: true, number: work.number, numberWarning: work.warning } : {}),
       attempts,
-      status: finalStatus,
+      status: tryWork ? 'Queued' : finalStatus,
       prevStatus: null,
       lastCalledAt: now,
       totalCallSeconds: (l.totalCallSeconds || 0) + durationSec,
-      notes: note ? (l.notes ? l.notes + ' | ' + note : note) : l.notes,
+      notes: allNotes,
       pendingRetry: retry && !sticky,
       holdUntil: hold && !sticky ? now + HOLD_MS : null,
       // Any result clears an earlier callback time. A new Callback sets the time that was agreed.
@@ -680,13 +696,15 @@ export class SessionEngine {
 
     this.host.saveLeads([tagged]);
     this.host.addRecord(record);
-    if (def.removes && !sticky) this.host.block?.(tagged, status);
+    if (def.removes && !sticky && !tryWork) this.host.block?.(tagged, status);
     this.host.tagged?.();
     const word = statusDef(finalStatus)?.scheduleWord || 'callback';
     const detail = sticky && kept?.noAutoCall
       ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${fmtWhen(tagged.callbackAt)}` : ''})`
       : sticky
       ? ` (still ${finalStatus}${tagged.callbackAt ? `, ${word} moved to ${fmtWhen(tagged.callbackAt)}` : `, no ${word} set`})`
+      : tryWork
+      ? ' (the mobile was wrong: the work number will be called)'
       : retry
         ? tagged.dialWork && !l.dialWork
           ? settings.retrySpread ? ' (will retry at another time of day, on the work number)' : ' (will retry at the end, on the work number)'
@@ -837,7 +855,9 @@ export class SessionEngine {
     }
     const { number, warning } = dial;
     const newNumber = wasWrong && numbersChanged && !!number && number !== l.number;
-    const status = calling ? l.status : wasWrong ? (newNumber ? (edit.status === 'Wrong Number' ? 'Queued' : edit.status) : 'Wrong Number') : edit.status;
+    // A mobile was added to someone who only had a work number: the mobile was never called, so an unanswered lead is Queued again.
+    const gotMobile = !calling && !/\d/.test(l.mobileRaw) && /\d/.test(edit.mobileRaw) && dial.source !== 'work' && !!number && edit.status === l.status && !!statusDef(l.status)?.retryable;
+    const status = gotMobile ? 'Queued' : calling ? l.status : wasWrong ? (newNumber ? (edit.status === 'Wrong Number' ? 'Queued' : edit.status) : 'Wrong Number') : edit.status;
     const next = this.patch(id, {
       name: edit.name.trim(),
       company: edit.company.trim(),

@@ -353,6 +353,13 @@ export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = ''
     next.number = dial.number;
     next.numberWarning = dial.warning;
   }
+  // A mobile arrived for someone who only had a work number: the mobile was never called, so an unanswered lead is
+  // Queued again. With "mobiles first" it then goes ahead of the work-only leads.
+  if (!/\d/.test(existing.mobileRaw) && /\d/.test(next.mobileRaw) && next.number !== existing.number && statusDef(existing.status)?.retryable) {
+    next.status = 'Queued';
+    next.pendingRetry = false;
+    next.holdUntil = null;
+  }
   // A lead that was removed as Wrong Number gets a fresh start when the CRM brings a new number for it.
   if (next.number !== existing.number && existing.status === 'Wrong Number') {
     next.status = 'Queued';

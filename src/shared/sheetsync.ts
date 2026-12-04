@@ -11,6 +11,8 @@ export interface SheetRead {
   name: string;
   tab: string;
   version: number;
+  /** Background color of each row (taken from column A), as '#rrggbb'. Only from script version 2 on. */
+  bg?: string[];
 }
 
 /** One cell: column number (1 = A) and its text. */
@@ -25,7 +27,22 @@ export interface RowUpdate {
   row: number;
   expect: CellValue[];
   set: CellValue[];
+  /** Paint the row: '#rrggbb', or 'none' to take the color away. Needs script version 2. */
+  color?: string;
 }
+
+/** The row color in the sheet for each result. A status that is not here leaves the row as it is. */
+export const SHEET_COLORS: Record<string, string> = {
+  'Not Interested': '#f4cccc', // red
+  'Wrong Number': '#d9d9d9', // grey
+  Pitched: '#d9ead3', // green
+  'Meeting Booked': '#b6d7a8', // stronger green
+  Callback: '#fff2cc', // yellow
+  'No Answer': '#fce5cd', // orange
+  Voicemail: '#d9d2e9', // purple
+};
+const OUR_COLORS = new Set(Object.values(SHEET_COLORS));
+const normColor = (c: string | undefined) => String(c || '').trim().toLowerCase();
 
 export interface SheetWriteResult {
   written: number;
@@ -103,7 +120,7 @@ export interface PushPlan {
  * email, mobile, work number). Only cells that differ are written, and nothing is written for a lead that has
  * not been called. `only` limits the plan to some leads (sending one result right after it is tapped).
  */
-export function planPush(rows: string[][], leads: Lead[], records: CallRecord[], defaultCountry = '', only?: Set<string>): PushPlan {
+export function planPush(rows: string[][], leads: Lead[], records: CallRecord[], defaultCountry = '', only?: Set<string>, bg?: string[] | null): PushPlan {
   const header = rows[0] || [];
   const cols = resultColumns(header);
   const missingColumns = [cols.status < 0 && 'Status / comment', cols.nextCall < 0 && 'Next Call', !cols.calls.length && 'Call 1 to Call 5']
@@ -150,10 +167,15 @@ export function planPush(rows: string[][], leads: Lead[], records: CallRecord[],
     // Notes are only written when the dialer's notes already contain what the sheet says, so nothing typed there is lost.
     const sheetNotes = (row[cols.notes] || '').trim();
     if (cols.notes >= 0 && lead.notes && (!sheetNotes || lead.notes.includes(sheetNotes))) put(cols.notes, lead.notes);
-    if (!set.length) continue;
+    // The row gets the color of its result. A lead that is back to Queued loses a color the dialer gave it.
+    const has = bg ? normColor(bg[r]) : null;
+    const wantColor = SHEET_COLORS[settledStatus(lead)] || (settledStatus(lead) === 'Queued' && (has == null || OUR_COLORS.has(has)) ? 'none' : '');
+    // With the row colors known, paint only what differs. Without them (an older script), send the color along with other changes.
+    const paint = !!wantColor && (has == null ? set.length > 0 : wantColor === 'none' ? OUR_COLORS.has(has) : has !== wantColor);
+    if (!set.length && !paint) continue;
     // The row must still hold this lead when the write arrives.
     const expect = [nameCol, mobileCol, emailCol].filter((c) => c >= 0).map((c) => ({ col: c + 1, value: (row[c] || '').trim() }));
-    updates.push({ row: r + 1, expect, set });
+    updates.push({ row: r + 1, expect, set, ...(paint ? { color: wantColor } : {}) });
   }
   const unmatched = wanted.filter((l) => !found.has(l.id) && ((l.attempts || 0) > 0 || settledStatus(l) !== 'Queued'));
   return { updates, matched: found.size, unmatched, missingColumns };
@@ -169,6 +191,19 @@ export function applyUpdates(rows: string[][], updates: RowUpdate[], skipped: nu
       while (next[u.row - 1].length < c.col) next[u.row - 1].push('');
       next[u.row - 1][c.col - 1] = c.value.replace(/^'/, '');
     }
+  }
+  return next;
+}
+
+/** Apply painted rows to the colors the app remembers. */
+export function applyColors(bg: string[] | null | undefined, updates: RowUpdate[], skipped: number[] = []): string[] | null {
+  if (!bg) return null;
+  const skip = new Set(skipped);
+  const next = bg.slice();
+  for (const u of updates) {
+    if (skip.has(u.row) || !u.color) continue;
+    while (next.length < u.row) next.push('#ffffff');
+    next[u.row - 1] = u.color === 'none' ? '#ffffff' : u.color;
   }
   return next;
 }
