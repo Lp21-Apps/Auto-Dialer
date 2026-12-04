@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { fmtDur } from '../../../shared/format';
 import { meetingStats, type MeetingOutcomeRow } from '../../../shared/streaks';
 import { MAILTO_BODY_LIMIT } from '../../../shared/extras';
@@ -622,15 +622,22 @@ export function CoachModal() {
   );
 }
 
-/** One click after Not Interested: why? The keys 1 to 5 pick a reason, Enter skips. */
+/** One click after Not Interested: why? The keys 1 to 5 pick a reason, 6 is for the rep's own words, Enter skips. */
 export function ReasonModal({ status }: { status: StatusKey }) {
   const lead = engine.current;
+  const [own, setOwn] = useState('');
+  const ownRef = useRef<HTMLInputElement>(null);
+  const saveOwn = () => { if (own.trim()) tagReason(status, own.trim().slice(0, 80)); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.target === ownRef.current) return; // typing the own reason
       const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
       if (n && NO_REASONS[+n - 1]) {
         e.preventDefault();
         tagReason(status, NO_REASONS[+n - 1]);
+      } else if (n === String(NO_REASONS.length + 1)) {
+        e.preventDefault();
+        ownRef.current?.focus();
       } else if (e.key === 'Enter') {
         e.preventDefault();
         tagReason(status, '');
@@ -658,6 +665,20 @@ export function ReasonModal({ status }: { status: StatusKey }) {
         {NO_REASONS.map((r, i) => (
           <button key={r} data-testid={'reason-' + (i + 1)} data-autofocus={i === 0 ? true : undefined} onClick={() => tagReason(status, r)}><kbd>{i + 1}</kbd> {r}</button>
         ))}
+        <div className="reasonOwn">
+          <kbd>{NO_REASONS.length + 1}</kbd>
+          <input
+            ref={ownRef}
+            data-testid="reason-own"
+            aria-label="Your own reason"
+            placeholder="Custom: write what the issue is"
+            maxLength={80}
+            value={own}
+            onChange={(e) => setOwn(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); saveOwn(); } }}
+          />
+          <button data-testid="reason-own-save" disabled={!own.trim()} onClick={saveOwn}>Save</button>
+        </div>
       </div>
     </Modal>
   );

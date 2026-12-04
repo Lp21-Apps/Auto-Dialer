@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeLead } from '../../src/shared/importer';
+import { makeLead, mergeDetails } from '../../src/shared/importer';
 import { SessionEngine, type EngineHost } from '../../src/shared/session';
 import { DEFAULT_SETTINGS, normalizeSettings, type Lead, type Settings } from '../../src/shared/types';
 
@@ -159,5 +159,33 @@ describe('Wrong Number on the mobile tries the work number', () => {
     const { engine, dialed } = rig([both()]);
     for (let i = 0; i < 3; i++) { engine.start(); engine.tag('No Answer'); }
     expect(new Set(dialed)).toEqual(new Set(['+359884127731']));
+  });
+});
+
+describe('a mobile added to a lead that only had a work number', () => {
+  const office = () => makeLead({ name: 'Office A', work: '02 555 0100', country: 'Bulgaria' }, 'L', 1);
+  const withMobile = () => makeLead({ name: 'Office A', mobile: '0884127735', work: '02 555 0100', country: 'Bulgaria' }, 'L', 1);
+  it('from the sheet: an unanswered lead is Queued again on the mobile', () => {
+    const had = { ...office(), status: 'No Answer' as const, pendingRetry: true, attempts: 2, holdUntil: 123 };
+    const next = mergeDetails(had, withMobile(), 'Bulgaria')!;
+    expect(next).toMatchObject({ status: 'Queued', pendingRetry: false, holdUntil: null, number: '+359884127735', attempts: 2 });
+    // A lead that was pitched keeps its status.
+    const pitched = mergeDetails({ ...office(), status: 'Pitched' as const }, withMobile(), 'Bulgaria')!;
+    expect(pitched).toMatchObject({ status: 'Pitched', number: '+359884127735' });
+  });
+  it('from the sheet: the lead is then called before the other work-only leads', () => {
+    const leads = [
+      makeLead({ name: 'Office B', work: '02 555 0200', country: 'Bulgaria' }, 'L', 1),
+      mergeDetails({ ...office(), position: 2 }, withMobile(), 'Bulgaria')!,
+    ];
+    expect(rig(leads).engine.pickNext()?.name).toBe('Office A');
+  });
+  it('by Edit: an unanswered lead is Queued again on the mobile', () => {
+    const { engine } = rig([office()]);
+    engine.start();
+    engine.tag('No Answer');
+    const l = engine.leads[0];
+    engine.updateLead(l.id, { ...l, mobileRaw: '0884 127 735', callbackAt: undefined });
+    expect(engine.leads[0]).toMatchObject({ status: 'Queued', pendingRetry: false, number: '+359884127735' });
   });
 });

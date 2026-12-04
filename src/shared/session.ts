@@ -855,7 +855,9 @@ export class SessionEngine {
     }
     const { number, warning } = dial;
     const newNumber = wasWrong && numbersChanged && !!number && number !== l.number;
-    const status = calling ? l.status : wasWrong ? (newNumber ? (edit.status === 'Wrong Number' ? 'Queued' : edit.status) : 'Wrong Number') : edit.status;
+    // A mobile was added to someone who only had a work number: the mobile was never called, so an unanswered lead is Queued again.
+    const gotMobile = !calling && !/\d/.test(l.mobileRaw) && /\d/.test(edit.mobileRaw) && dial.source !== 'work' && !!number && edit.status === l.status && !!statusDef(l.status)?.retryable;
+    const status = gotMobile ? 'Queued' : calling ? l.status : wasWrong ? (newNumber ? (edit.status === 'Wrong Number' ? 'Queued' : edit.status) : 'Wrong Number') : edit.status;
     const next = this.patch(id, {
       name: edit.name.trim(),
       company: edit.company.trim(),

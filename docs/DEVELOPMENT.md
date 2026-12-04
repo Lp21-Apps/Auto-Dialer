@@ -199,6 +199,12 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
   retries. Each group keeps the `callOrder` the rep sees.
 - `tag('Wrong Number')` on the mobile of a lead with both numbers (work number not blocked): the lead becomes Queued
   with `dialWork` on, a note is added, nothing goes on the do-not-call list, and undo restores the mobile (`toWork`).
+- A mobile added to a work-only lead (`mergeDetails`, `updateLead`): an unanswered (`retryable`) status goes back to
+  Queued, retry and hold cleared.
+- `sheetAutoPullMin` defaults to 5. `Store.getSettings` moves saved settings with 0 to 5 once (value `autoPull5`);
+  saving settings sets the flag, so a later "Never" sticks.
+- `NO_REASONS`: No budget, No need, Bad timing, Not the right person, Unknown Reason. Key 6 in `ReasonModal` is a free
+  text reason (max 80 characters); it is scrubbed before it goes to the coach.
 - The e2e harness starts with `mobileFirst:false` so older tests keep plain list order; `tests/unit/mobilefirst.test.ts`
   and one test in `session.spec.ts` cover the rule.
 

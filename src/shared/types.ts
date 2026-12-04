@@ -192,8 +192,8 @@ export interface Settings {
   columnWidths: Record<string, number>;
 }
 
-/** The reasons offered when a lead says no. The first five have the keys 1 to 5. */
-export const NO_REASONS = ['No budget', 'Has a supplier', 'Bad timing', 'Not the right person', 'No need'] as const;
+/** The reasons offered when a lead says no, with the keys 1 to 5. Key 6 is a reason the rep types. */
+export const NO_REASONS = ['No budget', 'No need', 'Bad timing', 'Not the right person', 'Unknown Reason'] as const;
 
 /** The columns of the list that can be hidden, in the order they show. */
 export const LIST_COLUMNS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'mobile', 'work', 'email', 'notes'] as const;
@@ -229,7 +229,7 @@ export const DEFAULT_SETTINGS: Settings = {
   skipWeekends: true,
   sheetAutoSend: false,
   smartOrder: false,
-  sheetAutoPullMin: 0,
+  sheetAutoPullMin: 5,
   quickNotes: ['Gatekeeper', 'Call after lunch', 'Asked for email', 'On holiday', 'Not the right person', 'Call next week'],
   goalCalls: 0,
   goalPitches: 0,
@@ -289,7 +289,7 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
     skipWeekends: !!s.skipWeekends,
     sheetAutoSend: !!s.sheetAutoSend,
     smartOrder: !!s.smartOrder,
-    sheetAutoPullMin: [0, 5, 15, 30, 60].includes(Number(s.sheetAutoPullMin)) ? Number(s.sheetAutoPullMin) : 0,
+    sheetAutoPullMin: [0, 5, 15, 30, 60].includes(Number(s.sheetAutoPullMin)) ? Number(s.sheetAutoPullMin) : DEFAULT_SETTINGS.sheetAutoPullMin,
     quickNotes: (Array.isArray(s.quickNotes) ? s.quickNotes : DEFAULT_SETTINGS.quickNotes)
       .map((x) => String(x ?? '').trim().slice(0, 60))
       .filter(Boolean)

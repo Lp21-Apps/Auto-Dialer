@@ -777,7 +777,7 @@ function SettingsModal() {
         <div>
           <label className="check">
             <input type="checkbox" data-testid="set-ask-reason" checked={st.askReason} onChange={(e) => up({ askReason: e.target.checked })} /> Ask why, in one click
-            (no budget, has a supplier, bad timing...). My results then shows why people say no.
+            (no budget, no need, bad timing, or your own words). My results then shows why people say no.
           </label>
         </div>
         <label>Starred leads</label>

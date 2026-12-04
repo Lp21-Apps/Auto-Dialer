@@ -69,9 +69,10 @@ describe('best time to call', () => {
     expect(s2['france|10']).toEqual({ calls: 1, answered: 1 });
   });
   it('keeps the new settings in range', () => {
-    expect(normalizeSettings({})).toMatchObject({ smartOrder: false, sheetAutoPullMin: 0 });
+    expect(normalizeSettings({})).toMatchObject({ smartOrder: false, sheetAutoPullMin: 5 });
+    expect(normalizeSettings({ sheetAutoPullMin: 0 }).sheetAutoPullMin).toBe(0);
     expect(normalizeSettings({ sheetAutoPullMin: 15, smartOrder: true })).toMatchObject({ smartOrder: true, sheetAutoPullMin: 15 });
-    expect(normalizeSettings({ sheetAutoPullMin: 7 }).sheetAutoPullMin).toBe(0);
+    expect(normalizeSettings({ sheetAutoPullMin: 7 }).sheetAutoPullMin).toBe(5);
   });
 });
 

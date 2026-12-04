@@ -143,6 +143,9 @@ notes. Phone numbers and email addresses are not sent.
   switches it off. A mobile that did not answer is retried on the mobile.
 - **Wrong Number on a mobile**: when the lead also has a work number, the lead is not removed. It goes back in the
   queue and the work number is called. Wrong Number on the work number as well removes the lead.
+- **A mobile added later**: when someone who only had a work number gets a mobile (from the sheet, an import or
+  Edit), the lead moves ahead of the work-only leads. If the work number had not answered, the lead is Queued again,
+  because the mobile was never called.
 - **Work number**: for a lead with a mobile and a work number, **Call this number** on the call card dials the work
   number instead. After two unanswered calls on the mobile the card points this out. Settings > Work number can make
   the switch by itself.
@@ -248,8 +251,9 @@ The last three can be switched off in Settings.
 - **A shorter top bar.** Seven buttons, down from ten. **Add leads** holds Paste a list, Import a file, Get leads
   from Google Sheets and Add one by hand. **Export** holds the file exports, Send results to Google Sheets and the
   Sheets setup. **Help** holds How everything works, Keyboard shortcuts, the tour, and the Simple view switch.
-- **Reason for Not Interested.** After Not Interested the app asks why, in one click: no budget, has a supplier,
-  bad timing, not the right person, no need (keys 1 to 5, Enter for no reason, Esc to go back to the call). The
+- **Reason for Not Interested.** After Not Interested the app asks why, in one click: no budget, no need,
+  bad timing, not the right person, unknown reason (keys 1 to 5), or key 6 to write the issue in your own words
+  (Enter for no reason, Esc to go back to the call). The
   reason is saved with the call and in the notes, and My results shows **Why people say no**. Settings > Calling
   switches the question off.
 - **Plan my day.** Next to My results. For each country with leads still to call: when their working day is open
@@ -429,8 +433,8 @@ Then:
 - **Sheet > Send results to Google Sheets** writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each
   called lead's row. A comment already typed in Status / comment is kept, for example "Pitched - Warm lead".
 - Tick **Send each result to the sheet by itself** to have this happen after every result you tap.
-- Set **Check the sheet for new and changed leads by itself** to every 5, 15, 30 or 60 minutes to have new people
-  arrive without pressing anything. It waits while you are in a call or in a dialog.
+- **Check the sheet for new and changed leads by itself** is on, every 5 minutes, so new people and changed numbers
+  arrive without pressing anything. You can set it to 15, 30 or 60 minutes, or Never. It waits while you are in a call or in a dialog.
 
 Good to know: the dialer never writes names, numbers or emails into the sheet, only the result columns. It does not add
 or delete rows. A lead that is not in the sheet is reported, not added. Keep the Web app URL and the key to yourself:
