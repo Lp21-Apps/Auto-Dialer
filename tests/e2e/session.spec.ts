@@ -401,6 +401,33 @@ test('CRM sheet: timezone and industry are imported, shown in the list and on th
   expect(await rowNames(page)).toEqual(['John Smith']);
 });
 
+test('mobiles first: a mobile that was never called goes before the work-only leads', async () => {
+  const { page } = a;
+  await pasteList(page, [
+    'Name\tCountry\tMobile\tWork Number',
+    'Office One\tBulgaria\t\t02 555 0100',
+    'Mobile One\tBulgaria\t0884127730\t',
+    'Office Two\tBulgaria\t\t02 555 0200',
+    'Mobile Two\tBulgaria\t0884127731\t02 555 0300',
+  ].join('\n'));
+  await expect(page.getByTestId('next-up')).toHaveText('Office One'); // the tests start with it off: list order
+  await page.getByTestId('btn-settings').click();
+  await page.getByTestId('nav-set_calling').click();
+  await page.getByTestId('set-mobile-first').check();
+  await page.getByTestId('settings-save').click();
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await expect(page.getByTestId('next-up')).toHaveText('Mobile One');
+  await key(page, 'p');
+  const order: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    order.push((await currentName(page).textContent()) || '');
+    await key(page, '2');
+    await page.getByTestId('cb-none').click();
+  }
+  expect(order).toEqual(['Mobile One', 'Mobile Two', 'Office One', 'Office Two']);
+  expect(await a.dialed()).toEqual(['tel:+359884127730', 'tel:+359884127731', 'tel:+35925550100', 'tel:+35925550200']);
+});
+
 test('mobile is always dialed when there is one; otherwise the work number', async () => {
   const { page } = a;
   await pasteList(page, [

@@ -137,6 +137,10 @@ notes. Phone numbers and email addresses are not sent.
   app are examples: replace them with your own under List options > Objection answers.
 - **Local time warning**: when a lead has a Timezone, the call card warns if it is early, lunch time, late or the
   weekend there.
+- **Mobiles first**: the dialer calls the leads with a mobile first. Someone with a mobile who was never called
+  goes before the leads that only have a work number, and before the retries. Among the mobiles the order of the
+  list is kept. Starred leads and callbacks that are due still go first. Settings > Calling rules > Mobiles first
+  switches it off.
 - **Work number**: for a lead with a mobile and a work number, **Call this number** on the call card dials the work
   number instead. After two unanswered calls on the mobile the card points this out. Settings > Work number can make
   the switch by itself.

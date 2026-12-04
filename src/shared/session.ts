@@ -200,7 +200,7 @@ export class SessionEngine {
   }
 
   /**
-   * 1. First lead in list order with status Queued.
+   * 1. First lead in list order with status Queued (with "mobiles first": those with a mobile before work-only leads).
    * 2. Otherwise the first lead waiting for a retry.
    * 3. Never the lead just tagged or skipped.
    */
@@ -219,7 +219,16 @@ export class SessionEngine {
     // Nor, when retries are spread over the day, a lead that did not answer a short while ago.
     const ok = (l: Lead) => l.holdUntil == null && inCallingHours(l, s, now) && !this.host.isBlocked?.(l) && this.retryAt(l, now) == null;
     const first = this.host.priority ? pool.find((l) => (l.status === 'Queued' || l.pendingRetry) && ok(l) && this.host.priority!(l)) : null;
-    return first || pool.find((l) => l.status === 'Queued' && ok(l)) || pool.find((l) => l.pendingRetry && ok(l)) || null;
+    if (first) return first;
+    // Mobiles first: someone with a mobile who was never called goes before the leads that only have a work number,
+    // and the same among the retries. Within each group the order the rep sees is kept.
+    const mobile = (l: Lead) => /\d/.test(l.mobileRaw) && !l.dialWork;
+    const queued = (l: Lead) => l.status === 'Queued' && ok(l);
+    const retry = (l: Lead) => l.pendingRetry && ok(l);
+    if (s.mobileFirst) {
+      return pool.find((l) => queued(l) && mobile(l)) || pool.find(queued) || pool.find((l) => retry(l) && mobile(l)) || pool.find(retry) || null;
+    }
+    return pool.find(queued) || pool.find(retry) || null;
   }
 
   /** Leads still to be called that the current country / industry selection leaves out. */

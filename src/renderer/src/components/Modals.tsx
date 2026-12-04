@@ -743,6 +743,14 @@ function SettingsModal() {
             A second call in a row is often picked up. The first No Answer is not counted: only the second result is saved. Once a day per lead.
           </div>
         </div>
+        <label>Mobiles first</label>
+        <div>
+          <label className="check">
+            <input type="checkbox" data-testid="set-mobile-first" checked={st.mobileFirst} onChange={(e) => up({ mobileFirst: e.target.checked })} /> Call the leads
+            with a mobile before the leads that only have a work number
+          </label>
+          <div className="small muted" style={{ marginTop: 3 }}>Nobody with a mobile waits behind a work number. Among the mobiles, the order of the list is kept.</div>
+        </div>
         <label>Work number</label>
         <div>
           <label className="check">
@@ -1707,6 +1715,7 @@ function HelpModal() {
           <li><b>Dark colours:</b> Settings &gt; Look &gt; Colours.</li>
           <li><b>Objections:</b> in the Pitch panel, the Objections tab shows your standard answers. Edit them under List options.</li>
           <li><b>Local time warning:</b> the call card warns when it is early, lunch time, late or the weekend for the lead.</li>
+          <li><b>Mobiles first:</b> leads with a mobile are called before leads that only have a work number, and anyone with a mobile who was never called goes before the retries. Settings &gt; Calling rules can switch this off.</li>
           <li><b>Work number:</b> for a lead with both numbers, "Call this number" on the call card switches to the work number. Settings can do this by itself after two unanswered calls on the mobile.</li>
           <li><b>Daily goal and recap</b> (under the counters): set your own goal in Settings, and press Today's recap for your numbers, ready to copy.</li>
           <li><b>Calendar</b> (Settings): a follow-up, callback or meeting can also open as an appointment in Google Calendar or Outlook.</li>

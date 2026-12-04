@@ -137,6 +137,8 @@ export interface Settings {
   /** The rep's own daily goals. 0 turns one off. */
   goalCalls: number;
   goalPitches: number;
+  /** Leads with a mobile are called before leads that only have a work number. */
+  mobileFirst: boolean;
   /** The rep's own goals for a week, Monday to Sunday. 0 turns one off. */
   goalWeekCalls: number;
   goalWeekPitches: number;
@@ -231,6 +233,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quickNotes: ['Gatekeeper', 'Call after lunch', 'Asked for email', 'On holiday', 'Not the right person', 'Call next week'],
   goalCalls: 0,
   goalPitches: 0,
+  mobileFirst: true,
   goalWeekCalls: 0,
   goalWeekPitches: 0,
   workFallback: false,
@@ -293,6 +296,7 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
       .slice(0, 12),
     goalCalls: clamp(s.goalCalls, 0, 999, 0),
     goalPitches: clamp(s.goalPitches, 0, 999, 0),
+    mobileFirst: s.mobileFirst !== false,
     goalWeekCalls: clamp(s.goalWeekCalls, 0, 9999, 0),
     goalWeekPitches: clamp(s.goalWeekPitches, 0, 9999, 0),
     workFallback: !!s.workFallback,

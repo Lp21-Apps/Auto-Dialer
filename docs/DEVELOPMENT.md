@@ -192,6 +192,14 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.
 
 
+## Mobiles first (1.21.0)
+
+- `Settings.mobileFirst` (default on). `SessionEngine.pickNext` order: due callbacks, the host's `priority` leads,
+  Queued with a mobile (`mobileRaw` has digits and `dialWork` is off), other Queued, retries with a mobile, other
+  retries. Each group keeps the `callOrder` the rep sees.
+- The e2e harness starts with `mobileFirst:false` so older tests keep plain list order; `tests/unit/mobilefirst.test.ts`
+  and one test in `session.spec.ts` cover the rule.
+
 ## Layout and Settings pages (1.20.0)
 
 - `CallPanel`: `callScroll` holds only the lead card; `actBar` (notes, result buttons, controls) follows; `Stats` is
