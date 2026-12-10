@@ -194,6 +194,16 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 
 ## 1.22.0
 
+- Review fixes: `planPush` adds the cached Status / comment and Notes text to `expect` when it writes those cells,
+  so a teammate's edit since the last read makes the script skip the row (read again on the next attempt).
+  `main/sheets.ts` remembers the script version of the last read and sends at most 30 updates per request below
+  version 3 (`batchSize`), so old scripts never take their whole-column write path.
+- `isDamagedData`: `DIALER_UPGRADE_FAILED` counts as damage only when its cause is `SQLITE_CORRUPT` or `SQLITE_NOTADB`;
+  otherwise the rolled-back file is good and start-up shows the error with Try again / Quit.
+- `restoreFrom` prunes the safety copies only after the swap worked, and never the file restored from
+  (`pruneSafetyCopies(dir, keep, spare)`).
+- `AskDialog` focuses Cancel for a danger confirm (Discard, Delete) and OK otherwise; Enter only means OK for a
+  non-danger confirm.
 - Numbers are compared cleaned, not as raw digits: `sameNumber(a, b)` in `phone.ts` (equal, or one is the other with
   a 1 to 3 digit country code in front, at least 7 digits). A reformatted number is never a new number.
 - `dialAfterEdit(lead, edit, defaultCountry, blocked?)` in `phone.ts` is the one rule for the number after an edit,
@@ -281,6 +291,45 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
   Add leads > Get leads, Export > Send results, and Settings > Connections > Google Sheet > Set up.
 - Tests: `tests/unit/sheetsyncStatus.test.ts`; e2e in `sheets.spec.ts` (Check now with the dialog open, the practice
   list, the failed send and its retry, Simple view).
+- Backups: the file work lives in `src/main/backups.ts` (no Electron, unit tested in `tests/unit/data122.test.ts`).
+  `writeAutoBackup` returns the file it wrote (`auto-<day>.db` the first time in a day, else `auto-latest.db`) and
+  `autoBackup` copies that file to the rep's folder (`copyToFolder`), so the off-PC copy is the newest one. With
+  `AUTO_DIALER_FAKE_HOTKEYS` set, `globalThis.__autoBackup` runs one for e2e tests.
+- `CallRecord.number` (column `call_records.number`, schema 13): the number dialed, set in `tag()` from the lead before
+  the Wrong Number or fallback switch. `addRecord` stores `null` when it is missing. `callLogRows` uses
+  `r.number || lead.number`, so records from before 1.22 show the lead's current number.
+- Restore: `swapDatabase` copies the backup to `<db>.new` before closing the store, removes `-wal`/`-shm` and renames
+  it over the file. On any failure it reopens the current file, or when that is gone or will not open, the
+  `before-restore-*` safety copy; never a new empty database. `moveDatabase` (Change data folder) opens the new file
+  before `config.json` is written (through a `.tmp` and rename); a failure reopens the old file. `Store.isOpen`.
+- Safety copies: `BEFORE_RESTORE` in `src/shared/backupNames.ts` (exact names, 13-digit ms). `autoBackups` and
+  `restoreAuto` accept `isListedBackup` names; `pruneSafetyCopies` keeps 3. `backupLabel` gives the list text, and the
+  button reads "Undo going back..." for a safety copy.
+- `Store.migrate` runs all steps and `user_version` in one transaction; a failure throws with
+  `code: 'DIALER_UPGRADE_FAILED'` (a newer database: `DIALER_NEWER`). Before an upgrade from v >= 1 it writes
+  `backups/before-upgrade-v<v>.db` with `VACUUM INTO` (not listed in the app). The constructor closes the handle when
+  it throws.
+- Start-up (`openStoreAtStart`): for a damaged file (`isDamagedData`: `SQLITE_CORRUPT*`, `SQLITE_NOTADB`,
+  `DIALER_UPGRADE_FAILED`) it offers the newest automatic backup that passes `assertDialerDatabase`
+  (`latestGoodBackup`); `replaceWithBackup` renames the file and its `-wal`/`-shm` to `broken-<day>-<ms>.db` and
+  copies the backup in. Other errors offer Try again / Quit; a newer database only explains and quits. E2e tests
+  answer these boxes with `AUTO_DIALER_TEST_STARTUP_ANSWER`. E2e in `daily.spec.ts`.
+- Unsaved dialogs: `Modal` takes `dirty`. While it is set the backdrop does nothing and the cross asks
+  (`askDiscard`). `Modal` copies it to the store (`modalDirty`, `setModalDirty`) so App's Esc calls `requestClose()`,
+  which asks only when dirty. Dialogs that never pass `dirty` (AskDialog) leave the flag alone. Save, Cancel and
+  `openModal` from a dialog still close at once. A backdrop press on its own scroll bar never closes
+  (`backdropCloses` in `src/shared/dialogs.ts`). App ignores an Esc whose `defaultPrevented` is set: the Settings
+  search box and the own-reason box use that to clear themselves first (`reasonEscape`). Dirty sources: Edit lead
+  (form vs. its start), Settings (`st` and quick notes vs. start), Import (pasted text, or the column choices vs. the
+  guess), Email templates and Objections (list vs. stored).
+- `guessMapping` without a header no longer fills name, company, title or notes from a column that is mostly phones,
+  emails or LinkedIn links; it stays `ignore`. `makeLead` uses `cleanTitle`, which drops a title that is only a phone
+  number or an email, so it never reaches Claude or `{job title}`.
+- `scrub` allows `/` in numbers (070/123-456, 02/3111-222). Dates and times are set aside first (`SCRUB_DATE`,
+  `SCRUB_TIME`, private-use placeholders) and put back after, so a number right after a date is still removed.
+- `isEmail` refuses `? & # % = , ; : / \` and allows any letters; `mailtoLink` encodes the address. Both email
+  handlers in `src/main/index.ts` use it. The call card shows a failing address as text, with no email buttons.
+- Tests: `tests/unit/ux122.test.ts`; e2e in `tests/e2e/dialogs.spec.ts`.
 
 ## Mobiles first (1.21.0)
 

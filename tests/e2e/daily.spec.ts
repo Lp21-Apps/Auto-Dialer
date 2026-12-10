@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
+import Database from 'better-sqlite3';
+import * as fs from 'node:fs';
 import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { currentName, key, launch, newProfile, pasteList, rowNames, rows, toastText, type Launched } from './harness';
 
 const TEAM = [
@@ -425,5 +428,58 @@ test('automatic backups: listed in Settings and one click goes back to that day'
     return fs.readdirSync(path.join(process.env.AUTO_DIALER_USER_DATA!, 'backups'));
   });
   expect(kept.some((f) => f.startsWith('before-restore-'))).toBe(true);
-  expect(kept.filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  expect(kept.filter((f) => f.endsWith('.tmp') || f.endsWith('.new'))).toEqual([]);
+
+  // The wrong day was picked: the safety copy is in the same list, and one click undoes it.
+  await page.getByTestId('btn-settings').click();
+  await page.getByTestId('nav-set_pc').click();
+  const options = page.getByTestId('auto-backups').locator('option');
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toContainText(/^Before going back, \d{4}-\d{2}-\d{2}, saved /);
+  await expect(page.getByTestId('auto-restore')).toHaveText('Undo going back...');
+  await page.getByTestId('auto-restore').click();
+  await expect(rows(page)).toHaveCount(3);
+  expect(await page.evaluate(() => window.api.restoreAuto('before-restore-../x.db'))).toEqual({ ok: false, error: 'That is not an automatic backup.' });
+});
+
+test('the copy in a folder of your own has the calls of later in the day, not only the morning', async () => {
+  const { page } = a;
+  await expect.poll(() => page.evaluate(() => window.api.autoBackups().then((b) => b.length))).toBe(1); // the copy made at start-up
+  const mine = path.join(a.userData, 'my-onedrive');
+  fs.mkdirSync(mine);
+  await a.openFrom(mine);
+  await setting(async () => {
+    await page.getByTestId('btn-backup-folder').click();
+    await expect(page.getByTestId('backup-folder')).toContainText('my-onedrive');
+  }, 'set_pc');
+  await pasteList(page, TEAM);
+  await expect(rows(page)).toHaveCount(3);
+  // The next automatic backup, a few hours on.
+  await a.app.evaluate(() => (globalThis as unknown as { __autoBackup: () => Promise<void> }).__autoBackup());
+  const copies = fs.readdirSync(mine).filter((f) => /^Auto-Next Dialer backup \d{4}-\d{2}-\d{2}\.db$/.test(f));
+  expect(copies).toHaveLength(1);
+  const db = new Database(path.join(mine, copies[0]), { readonly: true });
+  try {
+    expect((db.prepare('SELECT COUNT(*) AS n FROM leads').get() as { n: number }).n).toBe(3);
+  } finally {
+    db.close();
+  }
+});
+
+test('a damaged data file: the app offers its latest automatic backup and keeps the damaged file', async () => {
+  await expect.poll(() => a.page.evaluate(() => window.api.autoBackups().then((b) => b.length))).toBe(1);
+  await pasteList(a.page, TEAM);
+  await expect(rows(a.page)).toHaveCount(3);
+  await a.app.evaluate(() => (globalThis as unknown as { __autoBackup: () => Promise<void> }).__autoBackup());
+  const profile = a.userData;
+  await a.close();
+  const file = path.join(profile, 'auto-next-dialer.db');
+  for (const s of ['-wal', '-shm']) fs.rmSync(file + s, { force: true });
+  fs.writeFileSync(file, 'this is not a database '.repeat(400));
+
+  // Button 0 is "Open the latest automatic backup".
+  a = await launch(profile, { AUTO_DIALER_TEST_STARTUP_ANSWER: '0' });
+  watch();
+  await expect(rows(a.page)).toHaveCount(3);
+  expect(fs.readdirSync(profile).filter((f) => /^broken-\d{4}-\d{2}-\d{2}-\d+\.db$/.test(f))).toHaveLength(1);
 });

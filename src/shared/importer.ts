@@ -151,6 +151,14 @@ export function rememberMapping(maps: ImportMaps | undefined, row: string[], map
   return next;
 }
 
+const isEmailLike = (x: string) => /^\S+@\S+\.\S+$/.test(x.trim());
+
+/** A job title from a list: a cell that is only a phone number or an email address is not one, and is left empty. */
+export function cleanTitle(v: string | undefined): string {
+  const t = (v || '').trim();
+  return looksPhone(t) || isEmailLike(t) ? '' : t;
+}
+
 /** Guess what each column holds, from a header row when there is one, otherwise from the values. */
 export function guessMapping(rows: string[][]): MappingGuess {
   const first = rows[0] || [];
@@ -172,7 +180,7 @@ export function guessMapping(rows: string[][]): MappingGuess {
   for (let i = 0; i < ncol; i++) {
     if (!map.includes('mobile') && share(i, looksPhone) > 0.6) map[i] = 'mobile';
     else if (!map.includes('work') && share(i, looksPhone) > 0.6) map[i] = 'work'; // a second phone column
-    else if (!map.includes('email') && share(i, (x) => /^\S+@\S+\.\S+$/.test(x)) > 0.6) map[i] = 'email';
+    else if (!map.includes('email') && share(i, isEmailLike) > 0.6) map[i] = 'email';
     else if (!map.includes('linkedin') && share(i, (x) => /linkedin\.com/i.test(x)) > 0.6) map[i] = 'linkedin';
     else if (!map.includes('country') && share(i, (x) => !!countryCode(x) && !looksPhone(x)) > 0.6) map[i] = 'country';
     else if (!map.includes('status') && share(i, (x) => !!parseStatus(x)) > 0.6) map[i] = 'status';
@@ -180,6 +188,9 @@ export function guessMapping(rows: string[][]): MappingGuess {
   const order: FieldKey[] = ['name', 'company', 'title', 'notes'];
   for (let i = 0; i < ncol; i++) {
     if (map[i] !== 'ignore') continue;
+    // A third phone column, a second email or LinkedIn column is not a name, company, job title or note:
+    // it stays "Ignore" for the rep to set, so it never shows (or goes to Claude) as the job title.
+    if (share(i, looksPhone) > 0.6 || share(i, isEmailLike) > 0.6 || share(i, (x) => /linkedin\.com/i.test(x)) > 0.6) continue;
     const f = order.find((o) => !map.includes(o));
     if (f) map[i] = f;
   }
@@ -275,7 +286,7 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
     position,
     name: (f.name || '').trim(),
     company: (f.company || '').trim(),
-    title: (f.title || '').trim(),
+    title: cleanTitle(f.title),
     country: (f.country || '').trim(),
     timezone: (f.timezone || '').trim(),
     industry: (f.industry || '').trim(),

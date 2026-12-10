@@ -348,14 +348,32 @@ export interface LoggedError {
  * out of a line before it is written to a report. Dates and times stay readable.
  */
 export function scrub(text: string): string {
+  // Dates and times are set aside first, so a number written next to one (or with slashes, 070/123/456) is still
+  // taken out, while the date itself stays readable.
+  const kept: string[] = [];
+  const keep = (m: string) => String.fromCharCode(0xe000 + kept.push(m) - 1);
   return String(text ?? '')
     .replace(/sk-ant-[A-Za-z0-9_-]+/g, '[key]')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
     .replace(/([A-Za-z]:[\\/]Users[\\/])[^\\/:"'\n]+/g, '$1[user]')
     .replace(/(\/(?:home|Users)\/)[^/\s:"']+/g, '$1[user]')
-    .replace(/\+?\d[\d\s().-]{5,}\d/g, (m) => (/^\d{4}-\d{2}-\d{2}/.test(m) || /^\d{1,2}[.:]\d{2}[.:]\d{2}/.test(m) ? m : '[number]'))
+    .replace(/[\ue000-\ue0ff]/g, '')
+    .replace(SCRUB_DATE, (m) => (plausibleDate(m) ? keep(m) : m))
+    .replace(SCRUB_TIME, keep)
+    .replace(/\+?\d[\d\s()./-]{5,}\d/g, '[number]')
+    .replace(/[\ue000-\ue0ff]/g, (c) => kept[c.charCodeAt(0) - 0xe000] ?? '')
     .slice(0, 2000);
 }
+/** 2026-12-03, 10/12/2026, 10.12.2026 and 10/12/26, not part of a longer run of digits. */
+const SCRUB_DATE = /(?<![\d+][./:-]?)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./](?:\d{4}|\d{2}))(?![./-]?\d)/g;
+/** A day and month that can be a date (day first or month first), so 12.34.56 is not kept as one. */
+function plausibleDate(m: string): boolean {
+  const n = m.split(/[./-]/).map(Number);
+  if (m.includes('-')) return n[1] >= 1 && n[1] <= 12 && n[2] >= 1 && n[2] <= 31;
+  return n[0] >= 1 && n[1] >= 1 && n[0] <= 31 && n[1] <= 31 && Math.min(n[0], n[1]) <= 12;
+}
+/** 14:30, 14:30:15 and 14.30.15. */
+const SCRUB_TIME = /(?<![\d+][./:-]?)\d{1,2}[.:]\d{2}(?:[.:]\d{2})?(?![./:-]?\d)/g;
 
 export interface ReportInput {
   version: string;

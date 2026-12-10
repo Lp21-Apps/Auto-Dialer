@@ -1,20 +1,22 @@
 import { clipboard } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import JSZip from 'jszip';
 import type { BootData, ExportRequest, FileResult, ImportedFile, ImportedText, UpdateStatus } from '../shared/api';
 import { googleCalendarUrl, icsText, isCalendarEvent, normalizeObjections, type CalendarEvent } from '../shared/daily';
 import { MAILTO_BODY_LIMIT, normalizeTemplates, pickupStats, type DncEntry } from '../shared/extras';
-import { docxXmlToText, isEmail, linkedinUrl, normalizePitch, pptxSlideXmlToText, type PitchData } from '../shared/pitch';
+import { docxXmlToText, isEmail, linkedinUrl, mailtoLink, normalizePitch, pptxSlideXmlToText, type PitchData } from '../shared/pitch';
 import { parseDelimited } from '../shared/importer';
 import { isSafeSendKeys } from '../shared/hotkey';
 import { isValidDialUri } from '../shared/phone';
 import type { RowUpdate } from '../shared/sheetsync';
 import { normalizeSettings, TEXT_SIZES, type CallList, type CallRecord, type Lead, type Settings } from '../shared/types';
 import { assertDialerDatabase, Store } from './db';
+import { copyToFolder, isDamagedData, latestGoodBackup, moveDatabase, pruneSafetyCopies, replaceWithBackup, swapDatabase, writeAutoBackup } from './backups';
+import { isListedBackup } from '../shared/backupNames';
 import { briefLead, coach, draftEmail, getClaudeConfig, improvePitch, saveClaudeConfig, tailorPitch, tidyNotes, writeObjections, writePitch, writeVoicemail, type PitchSource } from './claude';
 import { COACH_MAX_NOTES, IMPROVE_MAX_NOTES, SOURCE_PDF_MAX_BYTES, SOURCE_TEXT_MAX, type BriefRequest, type SourceDoc, type WriteObjectionsRequest, type WritePitchRequest, type WriteVoicemailRequest } from '../shared/assist';
 import { results, resultsSince, scriptResults, scrub } from '../shared/insights';
@@ -129,45 +131,28 @@ async function openVoiceTyping(): Promise<void> {
   }
 }
 
-/** One automatic backup per day, the last 7 are kept. */
+/**
+ * The automatic backup: the first copy of a day is kept as it is (the last 7 days), later ones refresh a latest copy.
+ * The folder of the rep's own (OneDrive) gets the newest of them, so a PC lost late in the day keeps that day's calls.
+ */
 async function autoBackup(): Promise<void> {
   try {
-    const dir = join(dataDir(), 'backups');
-    mkdirSync(dir, { recursive: true });
-    // The first copy of the day is never overwritten: it is the way back after a mistake made today.
-    const today = join(dir, `auto-${stamp()}.db`);
-    const write = async (file: string) => {
-      const fresh = file + '.tmp';
-      rmSync(fresh, { force: true });
-      await store.backupTo(fresh);
-      renameSync(fresh, file);
-    };
-    if (!existsSync(today)) await write(today);
-    // One more copy follows the day, so a broken disk or PC never costs more than a few hours.
-    else await write(join(dir, 'auto-latest.db'));
-    const old = readdirSync(dir).filter((f) => /^auto-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().reverse().slice(KEEP_AUTO_BACKUPS);
-    for (const f of old) rmSync(join(dir, f), { force: true });
-    await copyToBackupFolder(today);
+    const written = await writeAutoBackup(store, join(dataDir(), 'backups'), stamp(), KEEP_AUTO_BACKUPS);
+    await copyToBackupFolder(written);
   } catch (e) {
     console.error('Automatic backup failed:', e);
   }
 }
 
-const OWN_BACKUP = /^Auto-Next Dialer backup \d{4}-\d{2}-\d{2}\.db$/;
 /**
- * A copy of the daily backup in a folder the rep chose (OneDrive, a network drive), so a lost or broken PC does not
+ * A copy of the newest backup in a folder the rep chose (OneDrive, a network drive), so a lost or broken PC does not
  * cost the lists. One file per day, the last 7 are kept. Returns an error text when it did not work.
  */
 async function copyToBackupFolder(source: string, folder = store.getSettings().backupFolder): Promise<string> {
   if (!folder) return '';
   try {
     if (!existsSync(folder) || !statSync(folder).isDirectory()) return 'the folder is not there';
-    const target = join(folder, `Auto-Next Dialer backup ${stamp()}.db`);
-    if (existsSync(source)) copyFileSync(source, target + '.tmp');
-    else await store.backupTo(target + '.tmp');
-    renameSync(target + '.tmp', target);
-    const old = readdirSync(folder).filter((f) => OWN_BACKUP.test(f)).sort().reverse().slice(KEEP_AUTO_BACKUPS);
-    for (const f of old) rmSync(join(folder, f), { force: true });
+    await copyToFolder(store, source, folder, stamp(), KEEP_AUTO_BACKUPS);
     return '';
   } catch (e) {
     console.error('Copy to the backup folder failed:', e);
@@ -175,7 +160,8 @@ async function copyToBackupFolder(source: string, folder = store.getSettings().b
   }
 }
 
-const AUTO_BACKUP = /^auto-(\d{4}-\d{2}-\d{2}|latest)\.db$/;
+// Tests run a second automatic backup without waiting three hours.
+if (process.env.AUTO_DIALER_FAKE_HOTKEYS) (globalThis as unknown as { __autoBackup?: () => Promise<void> }).__autoBackup = () => autoBackup();
 
 /** Replace all data with a backup file (after asking), keeping a safety copy of the current data. */
 async function restoreFrom(source: string): Promise<FileResult> {
@@ -192,27 +178,37 @@ async function restoreFrom(source: string): Promise<FileResult> {
     cancelId: 0,
     title: 'Restore from a backup',
     message: 'Replace all lists and results with this backup?',
-    detail: `${basename(source)}\n\nA copy of the current data is saved in the backups folder first.`,
+    detail: `${basename(source)}\n\nA copy of the current data is saved first. It shows in Settings, Backup as "Before going back", so you can undo this.`,
   });
   if (sure.response !== 1) return { ok: false };
   const target = dbFile();
+  const dir = join(dataDir(), 'backups');
+  let safety = '';
   try {
-    const safety = join(dataDir(), 'backups');
-    mkdirSync(safety, { recursive: true });
-    await store.backupTo(join(safety, `before-restore-${stamp()}-${Date.now()}.db`));
-    // Copy the backup aside first: the source may be one of the files the app manages itself.
-    const staged = join(safety, `restoring-${Date.now()}.tmp`);
-    copyFileSync(source, staged);
-    store.close();
-    removeDbFiles(target);
-    copyFileSync(staged, target);
-    rmSync(staged, { force: true });
-    store = new Store(target);
+    mkdirSync(dir, { recursive: true });
+    safety = join(dir, `before-restore-${stamp()}-${Date.now()}.db`);
+    await store.backupTo(safety);
   } catch (e) {
-    if (!existsSync(target)) store = new Store(target);
-    return { ok: false, error: `Restore failed: ${errorText(e)}` };
+    return { ok: false, error: `Restore failed, nothing was changed: ${errorText(e)}` };
+  }
+  try {
+    // Whatever goes wrong, the app is left with an open database: the backup, the current data or the safety copy.
+    const swap = swapDatabase({ current: store, source, target, safety, close: () => store.close(), open: (f) => new Store(f) });
+    store = swap.store;
+    if (swap.error) {
+      win.webContents.reload(); // the data may be the safety copy now: show what is really there
+      return { ok: false, error: `Restore failed, your data was kept: ${errorText(swap.error)}` };
+    }
+  } catch (e) {
+    return { ok: false, error: `Restore failed: ${errorText(e)}. Close the app and open it again.` };
   }
   callInProgress = false;
+  try {
+    // Only now that the swap worked, and never the file that was just restored from.
+    pruneSafetyCopies(dir, undefined, basename(source));
+  } catch (e) {
+    console.error('Tidying the safety copies failed:', e);
+  }
   win.webContents.reload();
   return { ok: true, path: source };
 }
@@ -246,10 +242,6 @@ async function documentText(file: string): Promise<string | null> {
   }
   if (data.includes(0)) return null;
   return data.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-}
-
-function removeDbFiles(file: string): void {
-  for (const suffix of ['', '-wal', '-shm']) rmSync(file + suffix, { force: true });
 }
 
 /* ---------- Pressing the Linkus hang-up shortcut -------------------------------- */
@@ -422,7 +414,7 @@ function registerIpc(): void {
       await shell.openExternal(url);
     } else if (kind === 'email') {
       if (!isEmail(value)) throw new Error('That is not an email address.');
-      await shell.openExternal('mailto:' + value.trim());
+      await shell.openExternal(mailtoLink(value));
     } else throw new Error('Blocked.');
   });
   handle('sheetsGetConfig', () => getSheetsConfig());
@@ -447,7 +439,7 @@ function registerIpc(): void {
   handle('openEmail', async (to: string, subject: string, body: string) => {
     if (!isEmail(to)) throw new Error('That is not an email address.');
     const q = `subject=${encodeURIComponent(String(subject || '').slice(0, 300))}&body=${encodeURIComponent(String(body || '').slice(0, MAILTO_BODY_LIMIT))}`;
-    await shell.openExternal(`mailto:${to.trim()}?${q}`);
+    await shell.openExternal(`${mailtoLink(to)}?${q}`);
   });
   handle('recordsSince', (since: number) => store.recordsSince(Number(since) || 0));
   handle('agenda', () => store.agenda());
@@ -652,7 +644,7 @@ function registerIpc(): void {
     const dir = join(dataDir(), 'backups');
     if (!existsSync(dir)) return [];
     return readdirSync(dir)
-      .filter((f) => AUTO_BACKUP.test(f))
+      .filter((f) => isListedBackup(f))
       .map((name) => {
         const st = statSync(join(dir, name));
         return { name, at: st.mtimeMs, size: st.size };
@@ -661,7 +653,7 @@ function registerIpc(): void {
   });
   handle('restoreAuto', async (name: string): Promise<FileResult> => {
     // Only a file the app made itself, by its exact name: never a path.
-    if (typeof name !== 'string' || !AUTO_BACKUP.test(name)) return { ok: false, error: 'That is not an automatic backup.' };
+    if (!isListedBackup(name)) return { ok: false, error: 'That is not an automatic backup.' };
     const file = join(dataDir(), 'backups', name);
     if (!existsSync(file)) return { ok: false, error: 'That backup is no longer there.' };
     return restoreFrom(file);
@@ -687,15 +679,23 @@ function registerIpc(): void {
       return { ok: false, error: 'That folder already has Auto-Next Dialer data. Choose an empty folder, or use Restore to load a backup.' };
     }
     try {
-      await store.backupTo(target);
-      assertDialerDatabase(target);
-      store.close();
-      writeFileSync(configFile(), JSON.stringify({ dataDir: dir }, null, 2));
-      store = new Store(target);
-      removeDbFiles(oldFile);
+      const move = await moveDatabase({
+        current: store,
+        oldFile,
+        target,
+        open: (f) => new Store(f),
+        check: assertDialerDatabase,
+        // Written through a temporary file: a half-written settings file would send the app back to its first folder.
+        saveConfig: () => {
+          writeFileSync(configFile() + '.tmp', JSON.stringify({ dataDir: dir }, null, 2));
+          renameSync(configFile() + '.tmp', configFile());
+        },
+      });
+      store = move.store;
+      if (move.error) return { ok: false, error: `Could not move the data, it stays where it was: ${errorText(move.error)}` };
+      if (move.leftBehind) console.error('The old data file could not be removed after the move:', move.leftBehind);
     } catch (e) {
-      if (!store || !existsSync(dbFile())) store = new Store(oldFile);
-      return { ok: false, error: `Could not move the data: ${errorText(e)}` };
+      return { ok: false, error: `Could not move the data: ${errorText(e)}. Close the app and open it again.` };
     }
     callInProgress = false;
     win.webContents.reload();
@@ -860,6 +860,77 @@ async function checkForUpdates(manual: boolean): Promise<void> {
 
 /* ---------- App life cycle -------------------------------------------------- */
 
+/** Tests answer the boxes at start-up with this button number, as no window is open to stub them yet. */
+function startupAnswer(box: Parameters<typeof dialog.showMessageBoxSync>[0]): number {
+  const fake = process.env.AUTO_DIALER_TEST_STARTUP_ANSWER;
+  if (fake !== undefined) return Number(fake);
+  return dialog.showMessageBoxSync(box);
+}
+
+/**
+ * Open the data file. When it is damaged, or the upgrade to this version failed, offer to open the latest automatic
+ * backup: the damaged file is moved aside, never deleted. When it is only locked or out of reach, offer to try again.
+ * False when the app should close.
+ */
+function openStoreAtStart(): boolean {
+  for (;;) {
+    const file = dbFile();
+    try {
+      store = new Store(file);
+      return true;
+    } catch (e) {
+      console.error('The data file did not open:', e);
+      const code = (e as { code?: unknown }).code;
+      if (code === 'DIALER_NEWER') {
+        dialog.showErrorBox('Auto-Next Dialer could not open its data', `${errorText(e)}\n\nData file: ${file}`);
+        return false;
+      }
+      const backup = isDamagedData(e) ? latestGoodBackup(join(dataDir(), 'backups'), assertDialerDatabase) : null;
+      if (!backup) {
+        const again = startupAnswer({
+          type: 'error',
+          buttons: ['Try again', 'Quit'],
+          defaultId: 0,
+          cancelId: 1,
+          title: 'Auto-Next Dialer',
+          message: 'Auto-Next Dialer could not open its data.',
+          detail: code === 'DIALER_UPGRADE_FAILED'
+            ? `${errorText(e)}\n\nData file: ${file}\n\nYour data is unchanged. A copy from before the upgrade is in the backups folder next to it (before-upgrade-v...db). Please install the previous version of the app or contact support, and do not delete anything.`
+            : `${errorText(e)}\n\nData file: ${file}\n\nIf the data is on OneDrive or a network drive, check that it is connected. If another program has the file open, close it. Then try again.`,
+        });
+        if (again === 0 && !process.env.AUTO_DIALER_TEST_STARTUP_ANSWER) continue;
+        return false;
+      }
+      const when = new Date(backup.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+      const choice = startupAnswer({
+        type: 'error',
+        buttons: ['Open the latest automatic backup', 'Quit'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'Auto-Next Dialer',
+        message: 'The data file is damaged and did not open.',
+        detail: `${errorText(e)}\n\nThe app can open its latest automatic backup, from ${when}. Calls saved after that are not in it. The damaged file is kept, not deleted.`,
+      });
+      if (choice !== 0) return false;
+      try {
+        const aside = replaceWithBackup(file, backup.file, stamp());
+        store = new Store(file);
+        startupAnswer({
+          type: 'info',
+          buttons: ['OK'],
+          title: 'Auto-Next Dialer',
+          message: 'The latest automatic backup is open.',
+          detail: `It is from ${when}. The damaged file was kept as:\n${aside}`,
+        });
+        return true;
+      } catch (e2) {
+        dialog.showErrorBox('Auto-Next Dialer could not open its data', `The backup did not open either: ${errorText(e2)}\n\nData file: ${file}`);
+        return false;
+      }
+    }
+  }
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -877,10 +948,7 @@ if (!app.requestSingleInstanceLock()) {
     // The page needs no camera, microphone, location or notifications. Copying the number is allowed.
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
 
-    try {
-      store = new Store(dbFile());
-    } catch (e) {
-      dialog.showErrorBox('Auto-Next Dialer could not open its data', `${errorText(e)}\n\nData file: ${dbFile()}`);
+    if (!openStoreAtStart()) {
       app.exit(1);
       return;
     }

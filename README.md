@@ -251,7 +251,10 @@ The last three can be switched off in Settings.
   like "+1 for the pilot" into an error, or formulas into plain text). It colors rows faster, and when something goes
   wrong inside Google the message says what happened. Only a real Google sign-in page now tells you to change "Who
   has access". A script from 1.21 keeps working until you paste the new one, and you are reminded once per session.
-
+  Until then the dialer sends at most 30 rows at a time, so the old script cannot damage other rows either.
+- **Google Sheets: a teammate's typing is kept.** If someone changes the Status / comment or Notes cell of a lead after
+  the dialer last read the sheet, the dialer does not write over it. It reads that row again first and keeps what
+  they typed.
 - **Google Sheets: you can see that it works.** With a sheet connected, a small sign next to the buttons on top says
   when the sheet was last read or sent to, for example "Sheet: sent 14:07". When results cannot be sent it turns red
   ("Sheet: 2 not sent"). Click it to open the Google Sheets setup, which says the same in full sentences.
@@ -268,6 +271,38 @@ The last three can be switched off in Settings.
 - **Google Sheets: messages point to places that exist.** They name Add leads > Get leads from Google Sheets, Export >
   Send results to Google Sheets and Settings > Connections > Google Sheet > Set up. With a sheet connected, Send
   results to Google Sheets is also in the Export menu in Simple view.
+- **The copy in your own folder is up to date.** The backup copy in a folder of yours (OneDrive, a network drive) is
+  now refreshed with the newest data every few hours. Before, it kept the copy from the start of the day, so a PC lost
+  in the evening lost that day's calls.
+- **The call log shows the number that was called.** The Dialed Number column of the call log export now shows the
+  number each call went to. A Wrong Number on a mobile is no longer listed under the work number the lead moved to.
+  Calls made before 1.22 still show the lead's number of today.
+- **A restore that goes wrong keeps your data.** If going back to a backup fails halfway (a file locked by OneDrive or
+  antivirus, a full disk), the app keeps your current lists open and keeps saving results. It never shows an empty
+  list in their place.
+- **Undo going back to a backup.** The safety copy made before **Go back to this day** now shows in the same list in
+  **Settings > Backup**, as "Before going back". Pick it and press **Undo going back** to return to where you were.
+  The last 3 such copies are kept.
+- **A damaged data file no longer locks you out.** If the app cannot open its data because the file is damaged, it
+  offers to open the latest automatic backup. The damaged file is kept, not deleted. Updates now change the data file
+  all at once or not at all, and keep a copy of it from before the update in the backups folder. If an update cannot
+  change the file, your data stays as it was and the app says so, instead of swapping in an older backup.
+- **Undo going back, even to an old copy.** Going back to the oldest "Before going back" copy no longer deletes that
+  copy on the way.
+- **Typed work is not lost by accident.** Edit lead, Settings, Paste a list, Email templates and Objection answers
+  now ask "Discard your changes?" when you press Esc or the cross after changing something. A click beside such a
+  window does nothing. Nothing changed: they close at once, as before. Cancel still closes without asking. The question
+  puts the cursor on **Keep editing**, so pressing Enter by habit keeps your work.
+- **Esc in the Settings search box** clears the search. Settings stays open.
+- **Your own reason for a no.** Pressing Esc while typing your own reason (key 6) clears the text and goes back to the
+  reasons. The question stays open. A second Esc closes it. Help now mentions key 6.
+- **Odd columns stay out of the job title.** When a pasted list has no header row, a third phone column, a second
+  email column or a second LinkedIn column is left as "Ignore" in the preview instead of becoming the job title. A job
+  title that is only a phone number or an email address is left empty.
+- **Numbers like 070/123-456 are removed** from notes and reasons before they go to the coach or a problem report,
+  the same as numbers written with spaces. Dates such as 10/12/2026 stay readable.
+- **Email addresses are checked more strictly.** An email cell with extra parts such as "?bcc=" (which could add
+  hidden recipients) is shown as plain text, and no email opens for it. Fix it with Edit.
 
 ## A simpler screen and simpler Settings (1.20)
 
@@ -321,7 +356,7 @@ The last three can be switched off in Settings.
   Sheets setup. **Help** holds How everything works, Keyboard shortcuts, the tour, and the Simple view switch.
 - **Reason for Not Interested.** After Not Interested the app asks why, in one click: no budget, no need,
   bad timing, not the right person, unknown reason (keys 1 to 5), or key 6 to write the issue in your own words
-  (Enter for no reason, Esc to go back to the call). The
+  (Enter for no reason, Esc to go back to the call; Esc while typing your own reason clears it first). The
   reason is saved with the call and in the notes, and My results shows **Why people say no**. Settings > Calling
   switches the question off.
 - **Plan my day.** Next to My results. For each country with leads still to call: when their working day is open
@@ -528,7 +563,11 @@ Everything is saved on your computer the moment you tap a status. Closing the ap
 - **Settings > Back up now** saves all lists and results into one file. **Restore from a backup** loads such a file.
 - The app also backs up by itself: a copy from the start of each day (the last 7 days) and a latest copy every few
   hours. In **Settings > Backup** pick one and press
-  **Go back to this day**. Your current data is saved as a safety copy first.
+  **Go back to this day**. Your current data is saved as a safety copy first. It shows in the same list as "Before
+  going back", so a wrong pick can be undone.
+- With a folder of your own chosen (OneDrive, a network drive), a copy of the newest backup goes there too, one file
+  per day for the last 7 days.
+- If the data file is ever damaged, the app offers to open its latest automatic backup when it starts.
 - To move to a new computer: back up on the old one, install the app on the new one, restore.
 
 ## Updates

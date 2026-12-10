@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { backupLabel, isSafetyCopy } from '../../../shared/backupNames';
 import { COUNTRY_NAMES } from '../../../shared/countries';
 import { fmtDur, parseTime } from '../../../shared/format';
 import { parseHotkey } from '../../../shared/hotkey';
@@ -14,6 +15,7 @@ import { MAX_LEADS_PER_LIST, TEXT_SIZES, uid } from '../../../shared/types';
 import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, ClaudeWriteModal, CoachModal, KeysModal, PipelineModal, PlanModal, ReasonModal } from './Extras';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
+import { isEmail } from '../../../shared/pitch';
 import { isScriptUrl, syncLines } from '../../../shared/sheetsync';
 import { STATUSES } from '../../../shared/statuses';
 import type { Settings, StatusKey } from '../../../shared/types';
@@ -22,13 +24,16 @@ import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
   bindSheetList, dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
   testSheet, toast, useApp, agendaNow, goToLead, isOnDnc, restoreAuto, saveObjections, searchEverywhere,
-  checkUpdates, openModal, saveReport, startTour, type ModalState, pickBackupFolder,
+  checkUpdates, openModal, saveReport, startTour, type ModalState, pickBackupFolder, askDiscard, setModalDirty,
 } from '../store';
+import { backdropCloses, unsaved } from '../../../shared/dialogs';
 
 /* ---------- Building blocks ---------------------------------------------------- */
 
-export function Modal({ title, size, onClose, footer, children, testId }: {
+export function Modal({ title, size, onClose, footer, children, testId, dirty }: {
   title: string; size?: 'narrow' | 'wide'; onClose: () => void; footer: ReactNode; children: ReactNode; testId?: string;
+  /** The dialog holds typed or pasted input that is not saved. A click beside it then does nothing, and the cross or Esc ask first. */
+  dirty?: boolean;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   // Put the cursor in the first field as soon as the dialog opens. This must not be delayed with a timer:
@@ -38,12 +43,31 @@ export function Modal({ title, size, onClose, footer, children, testId }: {
     first?.focus();
     if (first instanceof HTMLInputElement && first.type === 'text') first.select();
   }, []);
+  // Tell the store, so Esc (handled for the whole window in App) asks too. Dialogs that never pass `dirty`
+  // (the question dialog among them) leave the flag alone.
+  useEffect(() => {
+    if (dirty === undefined) return;
+    setModalDirty(dirty);
+    return () => setModalDirty(false);
+  }, [dirty]);
+  const close = () => {
+    if (dirty) void askDiscard().then((ok) => ok && onClose());
+    else onClose();
+  };
   return (
-    <div className="modalBack" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="modalBack"
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const back = e.currentTarget;
+        if (backdropCloses({ dirty: !!dirty, x: e.clientX - r.left, y: e.clientY - r.top, width: back.clientWidth, height: back.clientHeight })) onClose();
+      }}
+    >
       <div className={'modal ' + (size || '')} role="dialog" aria-modal="true" aria-label={title} data-testid={testId}>
         <header>
           <h3>{title}</h3>
-          <button className="ghost" aria-label="Close" onClick={onClose}>✕</button>
+          <button className="ghost" aria-label="Close" data-testid="modal-close" onClick={close}>✕</button>
         </header>
         <div className="body" ref={bodyRef}>{children}</div>
         <footer>{footer}</footer>
@@ -67,12 +91,20 @@ export function Toasts() {
 export function AskDialog() {
   const ask = useApp((s) => s.ask);
   const [value, setValue] = useState('');
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const okRef = useRef<HTMLButtonElement>(null);
   useEffect(() => setValue(ask?.defaultValue || ''), [ask]);
+  // A question takes the cursor out of whatever field was being typed in behind it. For a question that throws
+  // something away (Discard, Delete) the cursor goes to the safe button, and Enter does not mean yes.
+  useEffect(() => {
+    if (!ask || ask.kind !== 'confirm') return;
+    (ask.danger ? cancelRef : okRef).current?.focus();
+  }, [ask]);
   useEffect(() => {
     if (!ask) return;
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') ask.resolve(null);
-      else if (e.key === 'Enter' && ask.kind === 'confirm') { e.preventDefault(); ask.resolve(''); }
+      else if (e.key === 'Enter' && ask.kind === 'confirm' && !ask.danger) { e.preventDefault(); ask.resolve(''); }
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
@@ -87,8 +119,8 @@ export function AskDialog() {
       onClose={() => ask.resolve(null)}
       footer={
         <>
-          <button data-testid="ask-cancel" onClick={() => ask.resolve(null)}>{ask.cancelLabel || 'Cancel'}</button>
-          <button className={ask.danger ? 'danger' : 'primary'} data-testid="ask-ok" onClick={ok}>{ask.confirmLabel || 'OK'}</button>
+          <button ref={cancelRef} data-testid="ask-cancel" onClick={() => ask.resolve(null)}>{ask.cancelLabel || 'Cancel'}</button>
+          <button ref={okRef} className={ask.danger ? 'danger' : 'primary'} data-testid="ask-ok" onClick={ok}>{ask.confirmLabel || 'OK'}</button>
         </>
       }
     >
@@ -114,6 +146,8 @@ function ImportModal({ sourceName, rows: fileRows, fromSheet }: { sourceName?: s
   const [text, setText] = useState('');
   const [hasHeader, setHasHeader] = useState(false);
   const [map, setMap] = useState<FieldKey[]>([]);
+  // The columns as the app matched them, to tell whether the rep changed any.
+  const [autoMap, setAutoMap] = useState<FieldKey[]>([]);
   const [skipDup, setSkipDup] = useState(defaultSkip);
   const [remembered, setRemembered] = useState(false);
 
@@ -125,6 +159,7 @@ function ImportModal({ sourceName, rows: fileRows, fromSheet }: { sourceName?: s
     const known = parsed.length > 1 ? recallMapping(useApp.getState().settings.importMaps, parsed[0]) : null;
     setRemembered(!!known && known.join() !== g.map.join());
     setMap(known || g.map);
+    setAutoMap(known || g.map);
     setHasHeader(known ? true : g.hasHeader);
   }, [parsed]);
 
@@ -161,6 +196,7 @@ function ImportModal({ sourceName, rows: fileRows, fromSheet }: { sourceName?: s
       size="wide"
       testId="import-modal"
       onClose={closeModal}
+      dirty={!!text.trim() || unsaved(autoMap, map)}
       footer={
         <>
           <button onClick={closeModal}>Cancel</button>
@@ -332,7 +368,7 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
   const templates = useApp((s) => s.emailTemplates);
   const [emailAfter, setEmailAfter] = useState('');
   if (!lead) return null;
-  const canEmail = followUp && !keeps && !!lead?.email && templates.length > 0;
+  const canEmail = followUp && !keeps && isEmail(lead?.email) && templates.length > 0;
   const canCalendar = calendar !== 'off';
   // The follow-up email opens after the result is saved, so the call is logged first.
   const finish = (at: number | null) => {
@@ -438,12 +474,13 @@ function CallbackModal({ status, keeps }: { status: StatusKey; keeps?: StatusKey
 
 function EditLeadModal({ leadId }: { leadId: string }) {
   const lead = engine.leads.find((l) => l.id === leadId);
-  const [f, setF] = useState(() => ({
+  const [start] = useState(() => ({
     name: lead?.name || '', company: lead?.company || '', title: lead?.title || '', country: lead?.country || '',
     timezone: lead?.timezone || '', industry: lead?.industry || '',
     mobileRaw: lead?.mobileRaw || '', workRaw: lead?.workRaw || '', email: lead?.email || '', linkedin: lead?.linkedin || '',
     cbDate: lead?.callbackAt ? dateValue(new Date(lead.callbackAt)) : '', cbTime: lead?.callbackAt ? timeValue(new Date(lead.callbackAt)) : '', notes: lead?.notes || '', status: (lead?.status || 'Queued') as StatusKey, pendingRetry: !!lead?.pendingRetry,
   }));
+  const [f, setF] = useState(start);
   if (!lead) return null;
   const calling = lead.status === 'Calling';
   // The same rule as saving: a new mobile is dialed even when the lead was on its work number.
@@ -463,6 +500,7 @@ function EditLeadModal({ leadId }: { leadId: string }) {
       title="Edit lead"
       testId="edit-modal"
       onClose={closeModal}
+      dirty={unsaved(start, f)}
       footer={
         <>
           <button className="danger left" data-testid="edit-delete" onClick={() => void deleteLead(lead.id).then((ok) => ok && closeModal())}>
@@ -542,6 +580,8 @@ const SETTINGS_TABS: [string, string][] = [['set_basics', 'Basics'], ['set_calli
 function SettingsModal() {
   const current = useApp((s) => s.settings);
   const boot = useApp((s) => s.boot);
+  // The settings as the dialog opened, to tell whether anything was changed.
+  const [start] = useState<Settings>(current);
   const [st, setSt] = useState<Settings>(current);
   const up = (patch: Partial<Settings>) => setSt((p) => ({ ...p, ...patch }));
   const pickup = useApp((s) => s.pickup);
@@ -627,6 +667,7 @@ function SettingsModal() {
       title="Settings"
       testId="settings-modal"
       onClose={closeModal}
+      dirty={unsaved(start, st) || quickText !== start.quickNotes.join('\n')}
       footer={
         <>
           <span className="muted small left">Version {boot?.appVersion}</span>
@@ -636,7 +677,12 @@ function SettingsModal() {
       }
     >
       <div className="setNav" data-testid="settings-nav">
-        <input type="search" data-testid="settings-find" placeholder="Find a setting, e.g. goal, backup, text size" value={find} onChange={(e) => setFind(e.target.value)} />
+        <input type="search" data-testid="settings-find" placeholder="Find a setting, e.g. goal, backup, text size" value={find} onChange={(e) => setFind(e.target.value)}
+          onKeyDown={(e) => {
+            // Esc in the search box clears it first; with the box empty it closes Settings as usual.
+            if (e.key === 'Escape' && find) { e.preventDefault(); setFind(''); }
+          }}
+        />
         <div className="row setTabs" role="tablist">
           {SETTINGS_TABS.map(([id, label]) => (
             <button key={id} role="tab" aria-selected={!find.trim() && tab === id} className={'chip' + (!find.trim() && tab === id ? ' on' : '')} data-testid={'nav-' + id} onClick={() => jump(id)}>{label}</button>
@@ -916,10 +962,10 @@ function SettingsModal() {
             <div className="row" style={{ marginTop: 6 }}>
               <select data-testid="auto-backups" value={autoPick} onChange={(e) => setAutoPick(e.target.value)}>
                 {autos.map((a) => (
-                  <option key={a.name} value={a.name}>{a.name === 'auto-latest.db' ? 'Latest' : a.name.slice(5, 15) + ', start of the day'}, saved {new Date(a.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</option>
+                  <option key={a.name} value={a.name}>{backupLabel(a.name)}, saved {new Date(a.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</option>
                 ))}
               </select>
-              <button data-testid="auto-restore" disabled={!autoPick} onClick={() => void restoreAuto(autoPick)}>Go back to this day...</button>
+              <button data-testid="auto-restore" disabled={!autoPick} onClick={() => void restoreAuto(autoPick)}>{isSafetyCopy(autoPick) ? 'Undo going back...' : 'Go back to this day...'}</button>
             </div>
           ) : (
             <div className="small muted" data-testid="auto-none">No automatic backup yet.</div>
@@ -1066,6 +1112,7 @@ function EmailTemplatesModal() {
       title="Email templates"
       testId="emails-modal"
       onClose={closeModal}
+      dirty={unsaved(stored, list)}
       footer={
         <>
           <button onClick={closeModal}>Cancel</button>
@@ -1377,6 +1424,7 @@ function ObjectionsModal() {
       title="Objection answers"
       testId="objections-modal"
       onClose={closeModal}
+      dirty={unsaved(stored, list)}
       footer={
         <>
           <button onClick={closeModal}>Cancel</button>
@@ -1754,7 +1802,7 @@ function HelpModal() {
           <li><b>Remembered columns:</b> match the columns of a sheet once, and the next sheet with the same headers is matched the same way.</li>
           <li><b>All keys:</b> press <kbd>?</kbd> for the shortcut card.</li>
           <li><b>The top bar:</b> Add leads holds Paste a list, Import a file, Google Sheets and Add one by hand. Export holds the file exports and Send results to Google Sheets. Help holds this page, the shortcuts, the tour and Simple view.</li>
-          <li><b>Why people say no:</b> Not Interested asks for the reason in one click (keys 1 to 5, Enter for none). My results counts them. Settings switches the question off.</li>
+          <li><b>Why people say no:</b> Not Interested asks for the reason in one click (keys 1 to 5, 6 to write your own, Enter for none; Esc in your own reason clears it). My results counts them. Settings switches the question off.</li>
           <li><b>Plan my day</b> (next to My results): which countries to call when today, in your time, with the hour each picks up best.</li>
           <li><b>When people pick up:</b> a chart in My results, countries down and hours across.</li>
           <li><b>Several leads at once:</b> tick the boxes in the first column, then star, re-queue, move to another list or delete them together. The box in the header ticks all the leads shown.</li>

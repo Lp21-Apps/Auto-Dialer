@@ -113,8 +113,19 @@ async function call(body: Record<string, unknown>): Promise<Record<string, unkno
   return data;
 }
 
+/** The script version the sheet reported on the last read (0 = not known yet). */
+let scriptVersion = 0;
+
+/**
+ * Updates per request. Scripts before version 3 write a column in one block when a request has more than 30 rows
+ * for it, which rewrites the untouched rows in between from their shown text (formulas lost, "+1" turned into a
+ * formula). With at most 30 updates per request they write cell by cell. Version 3 and later always do.
+ */
+export const batchSize = (version: number): number => (version >= 3 ? 500 : 30);
+
 export async function readSheet(): Promise<SheetRead> {
   const d = await call({ action: 'read' });
+  scriptVersion = Number(d.version) || 0;
   const rows = Array.isArray(d.rows) ? (d.rows as unknown[][]).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')) : [])) : [];
   const bg = Array.isArray(d.bg) ? (d.bg as unknown[]).map((c) => String(c ?? '')) : undefined;
   return { rows, name: String(d.name || ''), tab: String(d.tab || ''), version: Number(d.version) || 0, ...(bg ? { bg } : {}) };
@@ -129,8 +140,9 @@ export async function writeSheet(updates: RowUpdate[]): Promise<SheetWriteResult
   })).filter((u) => u.row >= 2 && (u.set.length || 'color' in u) && u.set.every((c) => c.col >= 1 && c.col <= 200));
   const result: SheetWriteResult = { written: 0, skipped: [] };
   // Send in batches so one request never grows too large or runs into Google's time limit for a script.
-  for (let i = 0; i < clean.length; i += 500) {
-    const d = await call({ action: 'write', updates: clean.slice(i, i + 500) });
+  const size = batchSize(scriptVersion);
+  for (let i = 0; i < clean.length; i += size) {
+    const d = await call({ action: 'write', updates: clean.slice(i, i + size) });
     result.written += Number(d.written) || 0;
     if (Array.isArray(d.skipped)) result.skipped.push(...(d.skipped as number[]).map(Number));
   }

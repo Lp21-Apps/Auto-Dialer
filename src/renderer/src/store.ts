@@ -12,7 +12,7 @@ import { inCallingHours, leadTime } from '../../shared/hours';
 import { addPickup, fillTemplate, leadHistory, wrongMobileIds, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats, provenPickup } from '../../shared/extras';
 import { sheetMapping } from '../../shared/importer';
 import { calendarEvent, dayStart, groupAgenda, type AgendaItem, type Objection, type SearchHit } from '../../shared/daily';
-import { normalizePitch, type PitchData } from '../../shared/pitch';
+import { isEmail, normalizePitch, type PitchData } from '../../shared/pitch';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead, type TailorModel } from '../../shared/tailor';
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
 import { applyColors, applyUpdates, clockTime, EMPTY_SYNC, planPush, pullBlock, sendRetryDelay, syncError, syncOk, type PullBlock, type PullState, type SheetSync } from '../../shared/sheetsync';
@@ -20,6 +20,7 @@ import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import type { DayTotal, MeetingOutcome } from '../../shared/streaks';
 import { isArchiveName, requeued, scriptResults, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
 import type { EmailDraft, ImprovedPitch } from '../../shared/assist';
+import { DISCARD_MESSAGE, DISCARD_TITLE } from '../../shared/dialogs';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
 import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, LIST_COLUMNS, type CallRecord, type Lead, type ListColumn, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
@@ -80,6 +81,8 @@ interface AppState {
   settings: Settings;
   toasts: Toast[];
   modal: ModalState;
+  /** The open dialog holds typed or pasted input that is not saved: closing it by Esc, the cross or a click beside it asks first. */
+  modalDirty: boolean;
   ask: AskState | null;
   search: string;
   filter: string;
@@ -140,6 +143,7 @@ export const useApp = create<AppState>(() => ({
   settings: { ...DEFAULT_SETTINGS },
   toasts: [],
   modal: null,
+  modalDirty: false,
   ask: null,
   search: '',
   filter: 'all',
@@ -196,8 +200,22 @@ export const confirmBox = async (title: string, message: string, confirmLabel = 
 export const promptBox = (title: string, message: string, defaultValue = '', confirmLabel = 'OK'): Promise<string | null> =>
   askUser({ kind: 'prompt', title, message, defaultValue, confirmLabel });
 
-export const openModal = (modal: ModalState) => set({ modal });
-export const closeModal = () => set({ modal: null });
+export const openModal = (modal: ModalState) => set({ modal, modalDirty: false });
+export const closeModal = () => set({ modal: null, modalDirty: false });
+/** Set by a dialog while it holds input that is not saved. */
+export const setModalDirty = (dirty: boolean) => { if (get().modalDirty !== dirty) set({ modalDirty: dirty }); };
+/** Asks whether to throw away what was typed in the open dialog. */
+export const askDiscard = (): Promise<boolean> => confirmBox(DISCARD_TITLE, DISCARD_MESSAGE, 'Discard', true);
+/**
+ * Closing a dialog by Esc or its cross: at once when nothing was typed, otherwise only after the rep agrees.
+ * Save, Cancel and dialogs that open another one use closeModal and are not asked.
+ */
+export async function requestClose(): Promise<void> {
+  const { modal, modalDirty } = get();
+  if (!modal) return;
+  if (!modalDirty) return closeModal();
+  if ((await askDiscard()) && get().modal === modal) closeModal();
+}
 
 /* ---------- Dialers ------------------------------------------------------------ */
 
@@ -724,6 +742,7 @@ export async function emailLead(leadId: string, templateId: string): Promise<voi
   const t = get().emailTemplates.find((x) => x.id === templateId);
   if (!lead || !t) return;
   if (!lead.email) return toast(`${leadName(leadId)} has no email address.`);
+  if (!isEmail(lead.email)) return toast(`The email of ${leadName(leadId)} is not a plain email address, so no email was opened. Fix it with Edit.`, 7000);
   const m = fillTemplate(t, lead, get().settings.repName);
   try {
     await window.api.openEmail(lead.email, m.subject, m.body);

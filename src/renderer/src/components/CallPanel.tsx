@@ -11,7 +11,7 @@ import { dialsWorkNumber, hasBothNumbers } from '../../../shared/phone';
 import { dayRecap, dayStart, timeAdvice } from '../../../shared/daily';
 import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isCallbackDue, isDone, statusDef, statusLabel, statusToken } from '../../../shared/statuses';
-import { linkedinUrl } from '../../../shared/pitch';
+import { isEmail, linkedinUrl } from '../../../shared/pitch';
 import { describeView } from '../../../shared/view';
 import type { Lead } from '../../../shared/types';
 import { briefFor, dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, mobileMarkedWrong, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
@@ -247,14 +247,20 @@ function CurrentCard() {
             </dd>
           </>
         )}
-        {l.email && (<><dt>Email</dt><dd data-testid="current-email"><button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button></dd></>)}
+        {l.email && (
+          <><dt>Email</dt><dd data-testid="current-email">
+            {isEmail(l.email)
+              ? <button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button>
+              : <span title="This is not a plain email address, so no email can be opened. Fix it with Edit.">{l.email}</span>}
+          </dd></>
+        )}
         {linkedinUrl(l.linkedin) && (<><dt>LinkedIn</dt><dd><button className="linkBtn" data-testid="current-linkedin" title={linkedinUrl(l.linkedin)} onClick={() => void openLink('linkedin', l.linkedin)}>Open profile</button></dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
         {warm && (<><dt>Warm lead</dt><dd className="small" data-testid="warm-why"><span className="pill warm">Warm</span> {warm.reasons.join('. ')}.</dd></>)}
       </dl>
       <Brief lead={l} />
       {isOnDnc(l.number) && <div className="dncWarn" data-testid="dnc-warn">This number is on the do-not-call list.</div>}
-      {l.email && (
+      {isEmail(l.email) && (
         <div className="emailRow adv">
           {templates.map((t) => (
             <button key={t.id} data-testid="email-template" title={`Open an email to ${l.email} from this template`} onClick={() => void emailLead(l.id, t.id)}>Email: {t.name}</button>

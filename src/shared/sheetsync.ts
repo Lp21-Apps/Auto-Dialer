@@ -213,11 +213,16 @@ export function planPush(
     const worked = (lead.attempts || 0) > 0 || settledStatus(lead) !== 'Queued';
     if (!worked) continue; // nothing to report yet
     const set: CellValue[] = [];
-    const put = (col: number, value: string) => {
-      if (col >= 0 && (row[col] || '').trim() !== value.trim()) set.push({ col: col + 1, value: plain(value) });
+    // Cells a teammate may type in (Status / comment, Notes): the new text is built from what this copy of the sheet
+    // says, so the write only goes ahead if the cell still says that. Otherwise the row is skipped and read again.
+    const guard: CellValue[] = [];
+    const put = (col: number, value: string, typed = false) => {
+      if (col < 0 || (row[col] || '').trim() === value.trim()) return;
+      set.push({ col: col + 1, value: plain(value) });
+      if (typed) guard.push({ col: col + 1, value: (row[col] || '').trim() });
     };
     // "Queued" is the dialer's own word for "not called yet": it is never written over what the sheet says.
-    if (settledStatus(lead) !== 'Queued') put(cols.status, mergeStatusComment(row[cols.status] || '', settledStatus(lead)));
+    if (settledStatus(lead) !== 'Queued') put(cols.status, mergeStatusComment(row[cols.status] || '', settledStatus(lead)), true);
     const d = lead.callbackAt ? new Date(lead.callbackAt) : null;
     const p2 = (n: number) => String(n).padStart(2, '0');
     put(cols.nextCall, d && statusDef(lead.status)?.schedules ? `${fmtCrmDate(lead.callbackAt)} ${p2(d.getHours())}:${p2(d.getMinutes())}` : '');
@@ -225,14 +230,14 @@ export function planPush(
     if (dates.length) cols.calls.forEach((c, i) => put(c, dates[i] || ''));
     // Notes are only written when the dialer's notes already contain what the sheet says, so nothing typed there is lost.
     const sheetNotes = (row[cols.notes] || '').trim();
-    if (cols.notes >= 0 && lead.notes && (!sheetNotes || lead.notes.includes(sheetNotes))) put(cols.notes, lead.notes);
+    if (cols.notes >= 0 && lead.notes && (!sheetNotes || lead.notes.includes(sheetNotes))) put(cols.notes, lead.notes, true);
     // The row gets the color of its result. A lead that is back to Queued loses a color the dialer gave it.
     const has = bg ? normColor(bg[r]) : null;
     const wantColor = SHEET_COLORS[settledStatus(lead)] || (settledStatus(lead) === 'Queued' && (has == null || OUR_COLORS.has(has)) ? 'none' : '');
     // With the row colors known, paint only what differs. Without them (an older script), send the color along with other changes.
     const paint = !!wantColor && (has == null ? set.length > 0 : wantColor === 'none' ? OUR_COLORS.has(has) : has !== wantColor);
     if (!set.length && !paint) continue;
-    updates.push({ row: r + 1, expect, set, ...(paint ? { color: wantColor } : {}) });
+    updates.push({ row: r + 1, expect: [...expect, ...guard], set, ...(paint ? { color: wantColor } : {}) });
   }
   const unmatched = wanted.filter((l) => !found.has(l.id) && ((l.attempts || 0) > 0 || settledStatus(l) !== 'Queued'));
   return { updates, matched: found.size, unmatched, missingColumns };

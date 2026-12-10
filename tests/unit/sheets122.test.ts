@@ -24,7 +24,7 @@ describe('1.22: the row must still hold the same person before a result is writt
     Object.assign(leads[0], { status: 'Not Interested', attempts: 1 });
     const plan = planPush(rows, leads, []);
     expect(plan.updates).toHaveLength(1);
-    expect(plan.updates[0].expect).toEqual([{ col: 1, value: 'Ana' }, { col: 2, value: 'Petrova' }, { col: 4, value: '02 912 3456' }]);
+    expect(plan.updates[0].expect).toEqual([{ col: 1, value: 'Ana' }, { col: 2, value: 'Petrova' }, { col: 4, value: '02 912 3456' }, { col: 5, value: '' }]); // and the Status cell is still empty
   });
 
   it('writes nothing when a teammate sorted the sheet between the read and the write', () => {
@@ -48,7 +48,7 @@ describe('1.22: the row must still hold the same person before a result is writt
     Object.assign(leads[1], { status: 'Pitched', attempts: 1 });
     const u = planPush(rows, leads, []).updates[0];
     expect(u.row).toBe(3);
-    expect(u.expect).toEqual([{ col: 1, value: 'Boris Ivanov' }, { col: 2, value: '' }, { col: 3, value: '02 912 7777' }, { col: 4, value: '' }]);
+    expect(u.expect).toEqual([{ col: 1, value: 'Boris Ivanov' }, { col: 2, value: '' }, { col: 3, value: '02 912 7777' }, { col: 4, value: '' }, { col: 5, value: '' }]);
     // Ana's row (blank mobile and email as well) no longer passes the check.
     const s = withScript([header, rows[2], rows[1]]);
     expect(write(s, [u])).toMatchObject({ written: 0, skipped: [3] });
@@ -59,7 +59,7 @@ describe('1.22: the row must still hold the same person before a result is writt
     const rows = [['Company', 'Phone', 'Status'], ['Acme', '0884 127 730', '']];
     const leads = importRows(rows).leads;
     Object.assign(leads[0], { status: 'Pitched', attempts: 1 });
-    expect(planPush(rows, leads, []).updates[0].expect).toEqual([{ col: 1, value: 'Acme' }, { col: 2, value: '0884 127 730' }]);
+    expect(planPush(rows, leads, []).updates[0].expect).toEqual([{ col: 1, value: 'Acme' }, { col: 2, value: '0884 127 730' }, { col: 3, value: '' }]);
   });
 });
 
@@ -123,7 +123,7 @@ describe('1.22: the automatic read and sending results use the columns the rep c
     Object.assign(leads[0], { status: 'Not Interested', attempts: 1 });
     const plan = planPush(rows, leads, [], 'BG', undefined, null, chosen);
     expect(plan).toMatchObject({ matched: 1, unmatched: [], missingColumns: [] });
-    expect(plan.updates[0].expect).toEqual([{ col: 1, value: 'Ana Petrova' }, { col: 2, value: '02 912 3456' }]);
+    expect(plan.updates[0].expect).toEqual([{ col: 1, value: 'Ana Petrova' }, { col: 2, value: '02 912 3456' }, { col: 4, value: '' }]);
     expect(plan.updates[0].set[0]).toEqual({ col: 4, value: 'Not Interested' });
   });
 
@@ -241,5 +241,15 @@ describe('1.22: what the rep is told when Google does not answer with data', () 
     expect(explainHttpError(404, '<html>Not Found</html>')).toMatch(/could not find the script/);
     expect(explainHttpError(500, '<html><body>Internal error</body></html>')).toBe('Google Sheets had a problem (error 500): Internal error. Try again in a minute.');
     expect(explainHttpError(503, '')).not.toMatch(SIGN_IN);
+  });
+});
+
+describe('1.22: older scripts get small batches', () => {
+  it('30 updates per request before script version 3, so they never write a whole column in one block', async () => {
+    const { batchSize } = await import('../../src/main/sheets');
+    expect(batchSize(0)).toBe(30);
+    expect(batchSize(1)).toBe(30);
+    expect(batchSize(2)).toBe(30);
+    expect(batchSize(3)).toBe(500);
   });
 });
