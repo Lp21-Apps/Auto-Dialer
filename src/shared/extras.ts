@@ -1,5 +1,6 @@
 import { normKey } from './countries';
 import { fillPitch } from './pitch';
+import { dialsWorkNumber, hasBothNumbers } from './phone';
 import { statusDef } from './statuses';
 import type { CallRecord, Lead } from './types';
 
@@ -132,6 +133,15 @@ export function leadHistory(lead: Lead, records: CallRecord[]): HistoryItem[] {
     .map((r) => ({ at: r.endedAt, status: r.status as string, durationSec: r.durationSec, note: r.note, rep: r.userName || '' }));
   const earlier = (lead.priorCalls || []).map((at) => ({ at, status: 'Call', durationSec: 0, note: 'Before the import', rep: '' }));
   return [...own, ...earlier].sort((a, b) => b.at - a.at);
+}
+
+/**
+ * Leads whose mobile was marked a wrong number and that now dial their work number instead. A Wrong Number on the work
+ * number removes the lead, so a Wrong Number in the history of a lead on its work number was about the mobile.
+ */
+export function wrongMobileIds(leads: Lead[], records: CallRecord[]): Set<string> {
+  const wrong = new Set(records.filter((r) => r.status === 'Wrong Number').map((r) => r.leadId));
+  return new Set(leads.filter((l) => wrong.has(l.id) && hasBothNumbers(l) && dialsWorkNumber(l)).map((l) => l.id));
 }
 
 /** Other people at the same company in this list. */

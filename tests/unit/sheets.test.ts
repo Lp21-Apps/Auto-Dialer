@@ -58,7 +58,11 @@ describe('planning what to send', () => {
     expect(plan.updates).toEqual([
       {
         row: 2,
-        expect: [{ col: col('Name'), value: 'Elena Petrova' }, { col: col('Mobile'), value: '0884 127 730' }, { col: col('Email'), value: '' }],
+        expect: [
+          { col: col('Name'), value: 'Elena Petrova' }, { col: col('Mobile'), value: '0884 127 730' }, { col: col('Work Number'), value: '' }, { col: col('Email'), value: '' },
+          // The cells a teammate may type in must still say what this copy of the sheet says.
+          { col: col('Status / comment'), value: 'Warm lead' }, { col: col('Notes'), value: 'Met at the expo' },
+        ],
         set: [
           { col: col('Status / comment'), value: 'Pitched - Warm lead' },
           { col: col('Next Call'), value: '12/9/2026 10:00' },
@@ -70,7 +74,7 @@ describe('planning what to send', () => {
       },
       {
         row: 4, // Ivan (row 3) was never called: nothing is written for him
-        expect: [{ col: col('Name'), value: 'Maria Koleva' }, { col: col('Mobile'), value: '0884 127 732' }, { col: col('Email'), value: '' }],
+        expect: [{ col: col('Name'), value: 'Maria Koleva' }, { col: col('Mobile'), value: '0884 127 732' }, { col: col('Work Number'), value: '' }, { col: col('Email'), value: '' }, { col: col('Status / comment'), value: 'No Answer - try the CEO' }],
         set: [{ col: col('Status / comment'), value: 'Callback - try the CEO' }, { col: col('Call 2'), value: '12/2/2026' }],
         color: '#fbbc04', // Callback: yellow
       },
@@ -81,6 +85,24 @@ describe('planning what to send', () => {
     const after = applyUpdates(rows, plan.updates);
     expect(after[1][col('Status / comment') - 1]).toBe('Pitched - Warm lead');
     expect(planPush(after, leads, records).updates).toEqual([]);
+  });
+  it('a note a teammate typed after the last read is not written over: the row is skipped and read again', () => {
+    const rows = SHEET();
+    const leads = importAll(rows).slice(0, 3);
+    Object.assign(leads[0], { status: 'Not Interested', attempts: 1, notes: 'Met at the expo | Reason: price' });
+    const plan = planPush(rows, leads, []);
+    const live = rows.map((r) => r.slice());
+    live[1][col('Notes') - 1] = 'Met at the expo | spoke to wife, call Tue';
+    const s = new FakeSheet(live);
+    s.script = sheetsScript('k');
+    expect(s.call({ action: 'write', key: 'k', updates: plan.updates })).toMatchObject({ ok: true, written: 0, skipped: [2] });
+    expect(s.grid[1][col('Notes') - 1]).toBe('Met at the expo | spoke to wife, call Tue');
+    expect(s.grid[1][col('Status / comment') - 1]).toBe('Warm lead');
+    // Planned again from the fresh copy: the teammate's note is kept (not contained in the dialer notes), the status goes in.
+    const again = planPush(live, leads, []);
+    expect(s.call({ action: 'write', key: 'k', updates: again.updates })).toMatchObject({ ok: true, written: 1, skipped: [] });
+    expect(s.grid[1][col('Notes') - 1]).toBe('Met at the expo | spoke to wife, call Tue');
+    expect(s.grid[1][col('Status / comment') - 1]).toBe('Not Interested - Warm lead');
   });
   it('paints each row in the color of its result, and only the rows that differ', () => {
     const rows = SHEET();
@@ -183,6 +205,7 @@ describe('the connection script itself', () => {
     expect(s.grid[2][col('Status / comment') - 1]).toBe(''); // the rows in between are unchanged
     expect(s.grid[199][col('Status / comment') - 1]).toBe('No Answer');
     expect(s.grid.slice(1).every((r, i) => r[col('Notes') - 1] === `note ${i}` && r[col('Name') - 1] === `Lead ${i}`)).toBe(true);
+    expect(s.writes).toEqual(updates.map((u) => [u.row, col('Status / comment')])); // only the cells that were set are written
   });
   it('a full round trip: read, import, call, plan, write', () => {
     const s = make();

@@ -6,7 +6,7 @@ import { ListPanel } from './components/ListPanel';
 import { PitchPanel } from './components/PitchPanel';
 import { AskDialog, Modals, Toasts } from './components/Modals';
 import { Tour, TourBanner } from './components/Extras';
-import { closeModal, endCall, endTour, init, openModal, openSnooze, showVoicemail, togglePitch, redial, skip, startOrPause, tag, undo, useApp } from './store';
+import { endCall, endTour, init, openModal, openSnooze, showVoicemail, togglePitch, redial, requestClose, skip, startOrPause, tag, undo, useApp } from './store';
 
 /**
  * The digit a key press stands for. Numpad digits count (with NumLock on), and the top row works by
@@ -29,7 +29,9 @@ function useHotkeys(): void {
         return;
       }
       if (s.modal) {
-        if (e.key === 'Escape') closeModal();
+        // A field in the dialog that used Esc itself (clearing a search, clearing a typed reason) keeps it open.
+        // A dialog with typed input that is not saved asks before it closes.
+        if (e.key === 'Escape' && !e.defaultPrevented) void requestClose();
         return;
       }
       const statuses = activeStatuses(s.settings.extraStatuses);

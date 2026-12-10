@@ -11,7 +11,8 @@ import { dayPlan, pickupGrid, planWindow } from '../../../shared/plan';
 import { BLANK } from '../../../shared/view';
 import { pipeline, PIPELINE_LABELS, PIPELINE_STAGES, type PipelineItem, type PipelineRow } from '../../../shared/pipeline';
 import { goToLead, setMeetingOutcome } from '../store';
-import { NO_REASONS, type StatusKey } from '../../../shared/types';
+import { NO_REASONS, REASON_MAX, type StatusKey } from '../../../shared/types';
+import { reasonEscape } from '../../../shared/dialogs';
 
 /* ---------- Guided tour ------------------------------------------------------------ */
 
@@ -627,7 +628,7 @@ export function ReasonModal({ status }: { status: StatusKey }) {
   const lead = engine.current;
   const [own, setOwn] = useState('');
   const ownRef = useRef<HTMLInputElement>(null);
-  const saveOwn = () => { if (own.trim()) tagReason(status, own.trim().slice(0, 80)); };
+  const saveOwn = () => { if (own.trim()) tagReason(status, own.trim().slice(0, REASON_MAX)); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target === ownRef.current) return; // typing the own reason
@@ -672,10 +673,20 @@ export function ReasonModal({ status }: { status: StatusKey }) {
             data-testid="reason-own"
             aria-label="Your own reason"
             placeholder="Custom: write what the issue is"
-            maxLength={80}
+            maxLength={REASON_MAX}
             value={own}
             onChange={(e) => setOwn(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); saveOwn(); } }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); saveOwn(); }
+              else if (e.key === 'Escape' && reasonEscape(own) === 'clear') {
+                // Esc with text typed clears it and goes back to the reasons; the question stays open.
+                // A second Esc (the box now empty) closes it as before.
+                e.preventDefault();
+                e.stopPropagation();
+                setOwn('');
+                document.querySelector<HTMLElement>('[data-testid="reason-1"]')?.focus();
+              }
+            }}
           />
           <button data-testid="reason-own-save" disabled={!own.trim()} onClick={saveOwn}>Save</button>
         </div>

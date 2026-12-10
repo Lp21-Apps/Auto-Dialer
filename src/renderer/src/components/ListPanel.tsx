@@ -12,6 +12,7 @@ import { activeStatuses, isCallbackDue, isDone, isHidden, isOpen, isRemoved, sta
 import { LIST_COLUMNS, LIST_COLUMN_LABELS, type Lead, type ListColumn } from '../../../shared/types';
 import { arrange, BLANK, describeView, distinct, isNarrowed, nextSort, type SortKey } from '../../../shared/view';
 import { noteTags, warmFirst, type Warmth } from '../../../shared/insights';
+import { wrongMobileIds } from '../../../shared/extras';
 import {
   addLead, addNoteTo, bulkDelete, bulkMove, bulkRequeue, bulkStar, callLead, clearSelection, engine, importFile, isOnDnc, moveColumn, openModal, resetColumns, restartPractice,
   selectAll, setColumnWidth, setView, startPractice, toggleColumn, toggleSelect, toggleStar, useApp, warmNow,
@@ -44,7 +45,7 @@ const C = ({ children, title }: { children: ReactNode; title?: string }) => (
 );
 
 // `due` is passed in so a row redraws when its callback time comes, even though the lead itself did not change.
-const Row = memo(function Row({ lead, index, current, countdown, due, clock, auto, closed, blocked, warm, cols, selected }: {
+const Row = memo(function Row({ lead, index, current, countdown, due, clock, auto, closed, blocked, wrongMobile, warm, cols, selected }: {
   /** The columns to draw, in order, as one string ("name,company,mobile"). */
   cols: string;
   /** Ticked for a bulk action. */
@@ -60,9 +61,13 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, aut
   closed: boolean;
   /** Still to be called, but its number is on the do-not-call list. */
   blocked: boolean;
+  /** The mobile was marked a wrong number, so the work number is dialed. */
+  wrongMobile: boolean;
 }) {
   const removed = isHidden(lead);
   const viaWork = dialsWorkNumber(lead);
+  // A lead that has a mobile but dials its work number still shows the mobile, greyed.
+  const spareMobile = viaWork && /\d/.test(lead.mobileRaw);
   const upNext = current && countdown;
   const cells: Record<ListColumn, ReactNode> = {
     timezone: (
@@ -89,13 +94,14 @@ const Row = memo(function Row({ lead, index, current, countdown, due, clock, aut
       </td>
     ),
     mobile: (
-      <td key="mobile" className="mob" data-testid="lead-mobile">
-        {viaWork ? '' : lead.number || lead.mobileRaw}
+      <td key="mobile" className={'mob' + (spareMobile ? ' unused' : '') + (wrongMobile ? ' struck' : '')} data-testid="lead-mobile"
+        title={wrongMobile ? 'Marked as a wrong number: the work number is called' : spareMobile ? 'Not dialed: the work number is called' : undefined}>
+        {viaWork ? (spareMobile ? lead.mobileRaw : '') : lead.number || lead.mobileRaw}
         {!viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
       </td>
     ),
     work: (
-      <td key="work" className={'mob work' + (viaWork ? '' : ' unused')} data-testid="lead-work" title={viaWork ? 'No mobile: the dialer calls this work number' : lead.workRaw ? 'Not dialed: the mobile is called' : ''}>
+      <td key="work" className={'mob work' + (viaWork ? '' : ' unused')} data-testid="lead-work" title={viaWork ? (spareMobile ? 'The dialer calls this work number' : 'No mobile: the dialer calls this work number') : lead.workRaw ? 'Not dialed: the mobile is called' : ''}>
         {viaWork ? lead.number : lead.workRaw}
         {viaWork && lead.numberWarning && <span className="warn">{lead.numberWarning}</span>}
       </td>
@@ -248,7 +254,10 @@ export function ListPanel() {
   const heldCount = useMemo(() => leads.filter((l) => l.holdUntil != null && l.status !== 'Calling').length, [leads]);
   const removedCount = useMemo(() => leads.filter((l) => isRemoved(l) && l.holdUntil == null).length, [leads]);
   const listed = leads.length - removedCount - heldCount;
-  const dueCount = leads.filter((l) => isCallbackDue(l)).length;
+  // A callback whose number is on the do-not-call list is not dialed, so it does not count as due.
+  const dueNow = (l: Lead) => isCallbackDue(l) && !isOnDnc(l.number);
+  const dueCount = leads.filter(dueNow).length;
+  const wrongIds = useMemo(() => wrongMobileIds(leads, engine.records), [leads, engine.records]);
 
   const warm: Map<string, Warmth> = warmNow();
   const quick = hours.quickNotes;
@@ -279,7 +288,7 @@ export function ListPanel() {
       const held = l.holdUntil != null && l.status !== 'Calling';
       if (f === 'hold' ? !held : held || (isRemoved(l) && l.status !== f)) return;
       index++;
-      if (f === 'cbdue' && !isCallbackDue(l)) return;
+      if (f === 'cbdue' && !dueNow(l)) return;
       if (f === 'closed' && (inCallingHours(l, hours) || !isOpen(l))) return;
       if (f === 'open' && !isOpen(l)) return;
       if (f === 'done' && !isDone(l)) return;
@@ -492,12 +501,13 @@ export function ListPanel() {
             <tbody data-testid="lead-body">
               {first > 0 && <tr className="spacer" style={{ height: first * rowH }}><td colSpan={COL_WIDTHS.length} /></tr>}
               {shown.map(({ lead, index }) => (
-                <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead)}
+                <Row key={lead.id} lead={lead} index={index} current={lead.id === state.currentLeadId} countdown={state.countdown != null} due={isCallbackDue(lead) && !isOnDnc(lead.number)}
                   clock={hours.callingHours && parseOffset(lead) != null ? leadTime(lead) : ''}
                   auto={autoText(lead)}
                   cols={cols}
                   selected={picked.has(lead.id)}
                   blocked={isOpen(lead) && isOnDnc(lead.number)}
+                  wrongMobile={wrongIds.has(lead.id)}
                   warm={warm.get(lead.id)?.reasons.join('. ') || ''}
                   closed={hours.callingHours && isOpen(lead) && !isCallbackDue(lead) && !inCallingHours(lead, hours)}
                 />

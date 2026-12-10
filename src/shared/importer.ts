@@ -1,5 +1,5 @@
 import { countryCode, normKey } from './countries';
-import { cleanDial, cleanNumber, looksPhone } from './phone';
+import { cleanDial, cleanNumber, dialAfterEdit, looksPhone, sameNumber } from './phone';
 import { parseStatus, statusDef } from './statuses';
 import { HOLD_AFTER_CALLS, HOLD_MS, uid, type Lead } from './types';
 
@@ -54,7 +54,8 @@ export const FIELDS: [FieldKey, string][] = [
   ['minutes', 'Time on Calls (min)'],
 ];
 
-const FIELD_ALIASES: Record<Exclude<FieldKey, 'ignore'>, string[]> = {
+/** The header names each field is known by (lower case, as `normKey` gives them). */
+export const FIELD_ALIASES: Record<Exclude<FieldKey, 'ignore'>, string[]> = {
   name: ['name', 'full name', 'fullname', 'contact', 'contact name', 'lead', 'lead name', 'person', 'ime', 'ime i prezime'],
   first: ['first name', 'firstname', 'first', 'given name', 'forename'],
   last: ['last name', 'lastname', 'surname', 'family name', 'last', 'prezime'],
@@ -150,6 +151,14 @@ export function rememberMapping(maps: ImportMaps | undefined, row: string[], map
   return next;
 }
 
+const isEmailLike = (x: string) => /^\S+@\S+\.\S+$/.test(x.trim());
+
+/** A job title from a list: a cell that is only a phone number or an email address is not one, and is left empty. */
+export function cleanTitle(v: string | undefined): string {
+  const t = (v || '').trim();
+  return looksPhone(t) || isEmailLike(t) ? '' : t;
+}
+
 /** Guess what each column holds, from a header row when there is one, otherwise from the values. */
 export function guessMapping(rows: string[][]): MappingGuess {
   const first = rows[0] || [];
@@ -171,7 +180,7 @@ export function guessMapping(rows: string[][]): MappingGuess {
   for (let i = 0; i < ncol; i++) {
     if (!map.includes('mobile') && share(i, looksPhone) > 0.6) map[i] = 'mobile';
     else if (!map.includes('work') && share(i, looksPhone) > 0.6) map[i] = 'work'; // a second phone column
-    else if (!map.includes('email') && share(i, (x) => /^\S+@\S+\.\S+$/.test(x)) > 0.6) map[i] = 'email';
+    else if (!map.includes('email') && share(i, isEmailLike) > 0.6) map[i] = 'email';
     else if (!map.includes('linkedin') && share(i, (x) => /linkedin\.com/i.test(x)) > 0.6) map[i] = 'linkedin';
     else if (!map.includes('country') && share(i, (x) => !!countryCode(x) && !looksPhone(x)) > 0.6) map[i] = 'country';
     else if (!map.includes('status') && share(i, (x) => !!parseStatus(x)) > 0.6) map[i] = 'status';
@@ -179,10 +188,25 @@ export function guessMapping(rows: string[][]): MappingGuess {
   const order: FieldKey[] = ['name', 'company', 'title', 'notes'];
   for (let i = 0; i < ncol; i++) {
     if (map[i] !== 'ignore') continue;
+    // A third phone column, a second email or LinkedIn column is not a name, company, job title or note:
+    // it stays "Ignore" for the rep to set, so it never shows (or goes to Claude) as the job title.
+    if (share(i, looksPhone) > 0.6 || share(i, isEmailLike) > 0.6 || share(i, (x) => /linkedin\.com/i.test(x)) > 0.6) continue;
     const f = order.find((o) => !map.includes(o));
     if (f) map[i] = f;
   }
   return { hasHeader, map };
+}
+
+/**
+ * How to read a sheet that is read without the rep looking (the automatic Google Sheets check, sending results):
+ * the column choices the rep made at import for this header row, else the guess. A remembered choice without any
+ * number column is not used, since nothing could be imported with it.
+ */
+export function sheetMapping(maps: ImportMaps | undefined, rows: string[][]): MappingGuess {
+  const saved = rows.length ? recallMapping(maps, rows[0]) : null;
+  if (saved && (saved.includes('mobile') || saved.includes('work') || saved.includes('dialed'))) return { hasHeader: true, map: saved };
+  // A header that gained or lost a column no longer matches what was remembered: that sheet is guessed again.
+  return guessMapping(rows);
 }
 
 export interface LeadFields {
@@ -233,7 +257,14 @@ function parseCallDates(text: string | undefined): number[] {
 
 /** Build a lead from loose text fields (import, paste, Add lead row). */
 export function makeLead(f: LeadFields, listId: string, position: number, defaultCountry = ''): Lead {
-  let { number, warning } = cleanDial(f.mobile, f.work, f.country, defaultCountry);
+  // A dialer export of a lead that was switched to its work number (its mobile was wrong, or did not answer):
+  // the Dialed Number is the work number, so the lead keeps calling the work number, not the mobile.
+  const dialedNum = /\d/.test(f.mobile || '') && /\d/.test(f.work || '') && /\d/.test(f.dialed || '') ? cleanNumber(f.dialed, f.country, defaultCountry).number : '';
+  const onWork =
+    !!dialedNum &&
+    sameNumber(dialedNum, cleanNumber(f.work, f.country, defaultCountry).number) &&
+    !sameNumber(dialedNum, cleanNumber(f.mobile, f.country, defaultCountry).number);
+  let { number, warning } = cleanDial(f.mobile, f.work, f.country, defaultCountry, onWork);
   if (!number.startsWith('+') && /^\s*\+/.test(f.dialed || '')) ({ number, warning } = cleanNumber(f.dialed));
   const status = parseStatus(f.status) || 'Queued';
   // A dialer export says whether a retry is pending. A CRM sheet does not: there, a lead that did not answer is
@@ -255,7 +286,7 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
     position,
     name: (f.name || '').trim(),
     company: (f.company || '').trim(),
-    title: (f.title || '').trim(),
+    title: cleanTitle(f.title),
     country: (f.country || '').trim(),
     timezone: (f.timezone || '').trim(),
     industry: (f.industry || '').trim(),
@@ -266,6 +297,7 @@ export function makeLead(f: LeadFields, listId: string, position: number, defaul
     priorCalls,
     number,
     numberWarning: warning,
+    ...(onWork ? { dialWork: true } : {}),
     status,
     prevStatus: null,
     // Only a retryable status (No Answer) can be waiting for a retry.
@@ -332,8 +364,9 @@ const DETAIL_KEYS = ['timezone', 'industry', 'country', 'company', 'title', 'nam
  * Only details are taken over (and only non-empty ones): the status, calls, hold and history stay as they are,
  * except that a Wrong Number lead with a new number is queued again.
  * A note from the import is added when the lead does not have it yet. Returns null when nothing changed.
+ * `blocked`: numbers on the do-not-call list. A Wrong Number lead is not brought back on one of them.
  */
-export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = ''): Lead | null {
+export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = '', blocked?: Set<string>): Lead | null {
   const next: Lead = { ...existing };
   let changed = false;
   for (const k of DETAIL_KEYS) {
@@ -342,29 +375,39 @@ export function mergeDetails(existing: Lead, incoming: Lead, defaultCountry = ''
       changed = true;
     }
   }
-  if (incoming.notes && !existing.notes.includes(incoming.notes)) {
-    next.notes = existing.notes ? existing.notes + ' | ' + incoming.notes : incoming.notes;
+  // The sheet's notes are taken as they are when they already hold the lead's notes (a teammate added to the cell the
+  // dialer wrote). Otherwise they are added at the end, so nothing typed on either side is lost.
+  const inc = incoming.notes, cur = existing.notes;
+  if (inc && inc !== cur && !cur.includes(inc)) {
+    next.notes = !cur || inc.includes(cur) ? inc : cur + ' | ' + inc;
     changed = true;
   }
   if (!changed) return null;
-  const dial = cleanDial(next.mobileRaw, next.workRaw, next.country, defaultCountry, !!next.dialWork);
-  if (next.dialWork && !(dial.source === 'work' && /\d/.test(next.mobileRaw))) next.dialWork = false;
+  // Numbers are compared cleaned: the same number written another way is not a new number.
+  const dial = dialAfterEdit(existing, next, defaultCountry, blocked ? (n) => blocked.has(n) : undefined);
   if (dial.number && (dial.number.startsWith('+') || !existing.number.startsWith('+'))) {
     next.number = dial.number;
     next.numberWarning = dial.warning;
+    if (dial.dialWork) next.dialWork = true;
+    else if (next.dialWork) next.dialWork = false;
   }
-  // A mobile arrived for someone who only had a work number: the mobile was never called, so an unanswered lead is
-  // Queued again. With "mobiles first" it then goes ahead of the work-only leads.
-  if (!/\d/.test(existing.mobileRaw) && /\d/.test(next.mobileRaw) && next.number !== existing.number && statusDef(existing.status)?.retryable) {
+  // A mobile that was never called is dialed now: it arrived for someone who only had a work number, or it replaced a
+  // mobile the lead had moved away from (it was wrong, or not answered). An unanswered lead is Queued again, with a
+  // fresh round of calls. With "mobiles first" it then goes ahead of the work-only leads.
+  const freshMobile =
+    dial.source === 'mobile' && next.number !== existing.number && (!/\d/.test(existing.mobileRaw) || (!!existing.dialWork && dial.mobileChanged));
+  if (freshMobile && (statusDef(existing.status)?.retryable || existing.status === 'Queued')) {
     next.status = 'Queued';
     next.pendingRetry = false;
     next.holdUntil = null;
+    next.roundStart = existing.attempts || 0;
   }
   // A lead that was removed as Wrong Number gets a fresh start when the CRM brings a new number for it.
-  if (next.number !== existing.number && existing.status === 'Wrong Number') {
+  if (next.number !== existing.number && existing.status === 'Wrong Number' && !sameNumber(next.number, existing.number)) {
     next.status = 'Queued';
     next.pendingRetry = false;
     next.holdUntil = null;
+    next.roundStart = existing.attempts || 0;
   }
   return next;
 }
@@ -482,7 +525,7 @@ export function buildLeads(rows: string[][], o: BuildOptions): BuildResult {
         // Already in the list: bring its details up to date. A second row for the same lead is a duplicate.
         if (seenExisting.has(match.id)) { duplicates++; continue; }
         seenExisting.add(match.id);
-        const merged = mergeDetails(match, l, o.defaultCountry);
+        const merged = mergeDetails(match, l, o.defaultCountry, o.blocked);
         if (merged) updatedById.set(match.id, merged);
         else unchanged++;
         continue;

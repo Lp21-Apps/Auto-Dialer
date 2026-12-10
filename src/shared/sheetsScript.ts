@@ -1,5 +1,10 @@
-/** The version the app expects the pasted script to report. Raise it when the script below changes. */
-export const SCRIPT_VERSION = 2;
+/**
+ * The version the app expects the pasted script to report. Raise it when the script below changes.
+ * 1: read and write. 2 (1.21): row colors, and "read" returns them as `bg`. 3 (1.22): only the cells the dialer
+ * changes are written (never the rows in between), rows are painted with one call per color, and an error inside the
+ * script comes back as a readable message. Answers of versions 1 and 2 are still understood.
+ */
+export const SCRIPT_VERSION = 3;
 
 /**
  * The Google Apps Script the rep pastes into their sheet once (Extensions > Apps Script).
@@ -16,7 +21,12 @@ var VERSION = ${SCRIPT_VERSION};
 function doPost(e) {
   var p;
   try { p = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'Bad request' }); }
-  return handle(p);
+  try {
+    return handle(p);
+  } catch (err) {
+    // Without this, Google answers with an error page the dialer cannot read.
+    return out({ ok: false, error: 'The sheet script stopped: ' + ((err && err.message) || err) });
+  }
 }
 
 function doGet() {
@@ -40,7 +50,8 @@ function handle(p) {
     try {
       var range = sh.getDataRange();
       var values = range.getDisplayValues();
-      var written = 0, skipped = [], touched = {};
+      var width = Math.max(1, values[0].length);
+      var written = 0, skipped = [], touched = {}, paint = {};
       (p.updates || []).forEach(function (u) {
         var r = u.row - 1;
         if (r < 1 || r >= values.length) { skipped.push(u.row); return; }
@@ -51,25 +62,38 @@ function handle(p) {
         (u.set || []).forEach(function (x) {
           while (values[r].length < x.col) values[r].push('');
           values[r][x.col - 1] = x.value;
-          if (!touched[x.col]) touched[x.col] = [];
-          touched[x.col].push(u.row);
+          if (!touched[x.col]) touched[x.col] = {};
+          touched[x.col][u.row] = true;
         });
-        // The color of the result, over the whole row of the table.
-        if (u.color === 'none' || /^#[0-9a-fA-F]{6}$/.test(String(u.color || ''))) {
-          sh.getRange(u.row, 1, 1, Math.max(1, values[0].length)).setBackground(u.color === 'none' ? null : u.color);
-        }
+        // The color of the result, over the whole row of the table. Painted below, one call per color.
+        if (u.color === 'none' || /^#[0-9a-fA-F]{6}$/.test(String(u.color || ''))) paint[u.row] = u.color;
         written++;
       });
+      // Only the cells that were set are written: a run of rows one under the other in one go, never the rows in
+      // between (writing those back would turn their shown text into new input and break formulas and notes).
       Object.keys(touched).forEach(function (c) {
-        var col = Number(c), rows = touched[c];
-        if (rows.length <= 30) {
-          rows.forEach(function (row) { sh.getRange(row, col).setValue(values[row - 1][col - 1]); });
-        } else {
-          // Many rows: write the column in one go (far quicker than cell by cell).
-          var first = Math.min.apply(null, rows), last = Math.max.apply(null, rows), block = [];
-          for (var i = first; i <= last; i++) block.push([values[i - 1][col - 1] == null ? '' : values[i - 1][col - 1]]);
-          sh.getRange(first, col, block.length, 1).setValues(block);
+        var col = Number(c);
+        var rows = Object.keys(touched[c]).map(Number).sort(function (a, b) { return a - b; });
+        var i = 0;
+        while (i < rows.length) {
+          var j = i;
+          while (j + 1 < rows.length && rows[j + 1] === rows[j] + 1) j++;
+          var block = [];
+          for (var k = i; k <= j; k++) block.push([values[rows[k] - 1][col - 1] == null ? '' : values[rows[k] - 1][col - 1]]);
+          sh.getRange(rows[i], col, block.length, 1).setValues(block);
+          i = j + 1;
         }
+      });
+      var byColor = {};
+      Object.keys(paint).forEach(function (row) {
+        var c = paint[row];
+        if (!byColor[c]) byColor[c] = [];
+        byColor[c].push(sh.getRange(Number(row), 1, 1, width).getA1Notation());
+      });
+      Object.keys(byColor).forEach(function (c) {
+        // Taking a color away is rare (a lead back to Queued) and done row by row, where null is known to clear it.
+        if (c === 'none') byColor[c].forEach(function (a1) { sh.getRange(a1).setBackground(null); });
+        else sh.getRangeList(byColor[c]).setBackground(c);
       });
       return out({ ok: true, version: VERSION, written: written, skipped: skipped });
     } finally {

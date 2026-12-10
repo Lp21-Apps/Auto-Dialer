@@ -70,7 +70,16 @@ export function linkedinUrl(cell: unknown): string {
   return /^https:\/\/([a-z0-9-]+\.)?linkedin\.com\/[^\s]*$/i.test(withScheme) ? withScheme : '';
 }
 
-export const isEmail = (s: unknown): s is string => typeof s === 'string' && /^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(s.trim());
+/**
+ * A plain email address. Characters that mean something in a mailto: link (? & # % = , ; : / \\) are not allowed,
+ * so an imported cell such as "ana@acme.mk?bcc=boss%40other.com" cannot add hidden recipients or garble the email.
+ * Letters from any alphabet, + and . still pass.
+ */
+export const isEmail = (s: unknown): s is string =>
+  typeof s === 'string' && /^[^\s@<>"'?&#%=,;:/\\]+@[^\s@<>"'?&#%=,;:/\\]+\.[\p{L}]{2,}$/iu.test(s.trim());
+
+/** The mailto: link for an address that passed isEmail. Encoded as well, so nothing in it is read as a link part. */
+export const mailtoLink = (address: string): string => 'mailto:' + encodeURIComponent(address.trim()).replace(/%40/g, '@');
 
 /* ---------- Reading view ------------------------------------------------------------ */
 

@@ -1,7 +1,7 @@
 import { app, net, safeStorage } from 'electron';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isScriptUrl, type RowUpdate, type SheetRead, type SheetWriteResult } from '../shared/sheetsync';
+import { explainHttpError, explainNonJson, isScriptUrl, sheetListAfterSave, type RowUpdate, type SheetRead, type SheetWriteResult } from '../shared/sheetsync';
 
 /** The Google Sheets connection: the script address, the tab, and the key (encrypted with Windows' own protection). */
 interface Stored {
@@ -10,12 +10,15 @@ interface Stored {
   /** base64 of the encrypted key, or of the plain key where the system offers no encryption */
   key: string;
   encrypted: boolean;
+  /** The list the sheet feeds: the automatic check adds the sheet's people only to this list. */
+  listId?: string;
 }
 
 export interface SheetsConfig {
   url: string;
   tab: string;
   hasKey: boolean;
+  listId: string;
 }
 
 const file = () => join(app.getPath('userData'), 'google-sheets.json');
@@ -44,11 +47,11 @@ function keyOf(s: Stored): string {
 
 export function getSheetsConfig(): SheetsConfig {
   const s = load();
-  return { url: s.url, tab: s.tab, hasKey: !!keyOf(s) };
+  return { url: s.url, tab: s.tab, hasKey: !!keyOf(s), listId: String(s.listId || '') };
 }
 
-/** Save the connection. An empty key keeps the one already stored. */
-export function saveSheetsConfig(input: { url: string; tab: string; key?: string }): SheetsConfig {
+/** Save the connection. An empty key keeps the one already stored. Without a list id, the same sheet keeps feeding its list. */
+export function saveSheetsConfig(input: { url: string; tab: string; key?: string; listId?: string }): SheetsConfig {
   const url = String(input.url || '').trim();
   if (url && !urlAllowed(url)) {
     throw new Error('That is not a Google Apps Script web app address. It looks like https://script.google.com/macros/s/.../exec');
@@ -61,6 +64,7 @@ export function saveSheetsConfig(input: { url: string; tab: string; key?: string
     tab: String(input.tab || '').trim(),
     key: key ? (encrypted ? safeStorage.encryptString(key) : Buffer.from(key, 'utf8')).toString('base64') : '',
     encrypted,
+    listId: sheetListAfterSave(prev.url, String(prev.listId || ''), url, input.listId === undefined ? undefined : String(input.listId)),
   };
   writeFileSync(file(), JSON.stringify(stored, null, 2));
   return getSheetsConfig();
@@ -69,11 +73,13 @@ export function saveSheetsConfig(input: { url: string; tab: string; key?: string
 async function call(body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const s = load();
   const key = keyOf(s);
-  if (!s.url || !key) throw new Error('Google Sheets is not set up yet. Open Sheet > Set up.');
-  if (!urlAllowed(s.url)) throw new Error('The saved Google Sheets address is not valid. Open Sheet > Set up.');
+  if (!s.url || !key) throw new Error('Google Sheets is not set up yet. Open Settings > Connections > Google Sheet > Set up.');
+  if (!urlAllowed(s.url)) throw new Error('The saved Google Sheets address is not valid. Open Settings > Connections > Google Sheet > Set up.');
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 90_000);
   let text: string;
+  let status: number;
+  let finalUrl: string;
   try {
     // Electron's own network stack: it uses the Windows proxy settings, like the browser does.
     const res = await net.fetch(s.url, {
@@ -83,21 +89,22 @@ async function call(body: Record<string, unknown>): Promise<Record<string, unkno
       redirect: 'follow',
       signal: ctl.signal,
     });
+    status = res.status;
+    finalUrl = res.url || '';
     text = await res.text();
-    if (!res.ok) throw new Error(`Google answered with error ${res.status}. Check the web app address, and that the script is deployed for "Anyone".`);
-  } catch (e) {
+  } catch {
     if (ctl.signal.aborted) throw new Error('Google Sheets did not answer in time. Try again.');
-    if (e instanceof Error && /Google answered/.test(e.message)) throw e;
     throw new Error('Could not reach Google Sheets. Check the internet connection, and that this computer may open script.google.com.');
   } finally {
     clearTimeout(timer);
   }
+  // Only a sign-in page means the deployment is not open to "Anyone". Any other page is an error inside Google or the script.
+  if (status < 200 || status >= 300) throw new Error(explainHttpError(status, text, finalUrl));
   let data: Record<string, unknown>;
   try {
     data = JSON.parse(text);
   } catch {
-    // A sign-in page instead of data: the deployment is not open to "Anyone".
-    throw new Error('Google asked to sign in instead of answering. In the script, use Deploy > Manage deployments and set "Who has access" to Anyone.');
+    throw new Error(explainNonJson(text, finalUrl));
   }
   if (!data.ok) {
     const why = String(data.error || 'unknown error');
@@ -106,8 +113,19 @@ async function call(body: Record<string, unknown>): Promise<Record<string, unkno
   return data;
 }
 
+/** The script version the sheet reported on the last read (0 = not known yet). */
+let scriptVersion = 0;
+
+/**
+ * Updates per request. Scripts before version 3 write a column in one block when a request has more than 30 rows
+ * for it, which rewrites the untouched rows in between from their shown text (formulas lost, "+1" turned into a
+ * formula). With at most 30 updates per request they write cell by cell. Version 3 and later always do.
+ */
+export const batchSize = (version: number): number => (version >= 3 ? 500 : 30);
+
 export async function readSheet(): Promise<SheetRead> {
   const d = await call({ action: 'read' });
+  scriptVersion = Number(d.version) || 0;
   const rows = Array.isArray(d.rows) ? (d.rows as unknown[][]).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')) : [])) : [];
   const bg = Array.isArray(d.bg) ? (d.bg as unknown[]).map((c) => String(c ?? '')) : undefined;
   return { rows, name: String(d.name || ''), tab: String(d.tab || ''), version: Number(d.version) || 0, ...(bg ? { bg } : {}) };
@@ -121,9 +139,10 @@ export async function writeSheet(updates: RowUpdate[]): Promise<SheetWriteResult
     ...(u.color === 'none' || /^#[0-9a-f]{6}$/i.test(String(u.color || '')) ? { color: String(u.color) } : {}),
   })).filter((u) => u.row >= 2 && (u.set.length || 'color' in u) && u.set.every((c) => c.col >= 1 && c.col <= 200));
   const result: SheetWriteResult = { written: 0, skipped: [] };
-  // Send in batches so one request never grows too large or runs too long.
-  for (let i = 0; i < clean.length; i += 2000) {
-    const d = await call({ action: 'write', updates: clean.slice(i, i + 2000) });
+  // Send in batches so one request never grows too large or runs into Google's time limit for a script.
+  const size = batchSize(scriptVersion);
+  for (let i = 0; i < clean.length; i += size) {
+    const d = await call({ action: 'write', updates: clean.slice(i, i + size) });
     result.written += Number(d.written) || 0;
     if (Array.isArray(d.skipped)) result.skipped.push(...(d.skipped as number[]).map(Number));
   }

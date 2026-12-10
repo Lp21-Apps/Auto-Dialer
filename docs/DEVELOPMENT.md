@@ -192,13 +192,153 @@ E2E coverage is in `tests/e2e/daily.spec.ts`, unit tests in `tests/unit/daily.te
 - The stand-in Claude server in `tests/e2e/polish.spec.ts` records the PDF of a request in `seen[].pdf`.
 
 
+## 1.22.0
+
+- Review fixes: `planPush` adds the cached Status / comment and Notes text to `expect` when it writes those cells,
+  so a teammate's edit since the last read makes the script skip the row (read again on the next attempt).
+  `main/sheets.ts` remembers the script version of the last read and sends at most 30 updates per request below
+  version 3 (`batchSize`), so old scripts never take their whole-column write path.
+- `isDamagedData`: `DIALER_UPGRADE_FAILED` counts as damage only when its cause is `SQLITE_CORRUPT` or `SQLITE_NOTADB`;
+  otherwise the rolled-back file is good and start-up shows the error with Try again / Quit.
+- `restoreFrom` prunes the safety copies only after the swap worked, and never the file restored from
+  (`pruneSafetyCopies(dir, keep, spare)`).
+- `AskDialog` focuses Cancel for a danger confirm (Discard, Delete) and OK otherwise; Enter only means OK for a
+  non-danger confirm.
+- Numbers are compared cleaned, not as raw digits: `sameNumber(a, b)` in `phone.ts` (equal, or one is the other with
+  a 1 to 3 digit country code in front, at least 7 digits). A reformatted number is never a new number.
+- `dialAfterEdit(lead, edit, defaultCountry, blocked?)` in `phone.ts` is the one rule for the number after an edit,
+  used by `updateLead`, `mergeDetails` and the Edit dialog preview (`previewNumber(lead, edit)`): a changed mobile
+  turns `dialWork` off and is dialed; a Wrong Number lead with the same mobile and a changed work number moves to the
+  work number (`mergeDetails` passes the do-not-call set and skips a blocked work number).
+- A never-called mobile (added to a work-only lead, or replacing the mobile of a `dialWork` lead) puts a retryable or
+  Queued lead back to Queued with retry and hold cleared.
+- `tag()`: the work number is used only when `!sameNumber(work, l.number)`, for both the Wrong Number switch and the
+  two-unanswered fallback. On the Wrong Number switch the mobile is blocked (`block({ ...lead, number: mobile })`) and
+  stored as `UndoEntry.blockedMobile`; undo unblocks it.
+- `makeLead`: with a mobile and a work number, a `dialed` value that cleans to the work number (and not the mobile)
+  builds the lead with `dialWork: true`, so an exported file imports back on the work number.
+- `Lead.roundStart` (column `round_start`, schema 12, default 0): the call count when the lead got a new number.
+  `tag()` counts the round of `HOLD_AFTER_CALLS` from it (`Math.max(1, attempts - roundStart)`). Set by the mobile
+  re-queue (`updateLead`, `mergeDetails`), the Wrong Number re-queue on a new number, and the Wrong-Number-to-work
+  switch (`attempts`). Reset to 0 with `attempts` (`resetStatuses`, `requeued`); undo restores it. `attempts` itself
+  is never changed, so stats, exports and the sheet are unaffected. The import's hold guess (`attempts % 5`) ignores it.
+- Tests: `tests/unit/mobilefirst.test.ts` (1.22 blocks), `phone.test.ts`, `db.test.ts`; e2e in `session.spec.ts`.
+- `pickNext` step 0 and `dueCallbacks()` share `dueNow(l, now)`: `isCallbackDue` and not `host.isBlocked`. A due
+  callback on the do-not-call list is never auto-dialed or announced. `ListPanel` leaves it out of the due count, the
+  `cbdue` filter and the row's due mark (`isOnDnc`).
+- `SessionEngine.skippedDue`: `skip()` on a due callback adds its id. `pickNext` takes due callbacks not in the set
+  first, then priority, Queued and retries (`pickRest`), then the most overdue skipped one, so the session never ends
+  with a skipped callback still due. Cleared by a fresh `start()`, `load()` and `unload()`; an id is removed by `tag()`,
+  `callLead()`, `snooze()` and an `updateLead()` that changes `callbackAt` or the status.
+- `tag()` toast is 5000 ms also when the lead moves to its work number (`tryWork`, or a retry that turned `dialWork` on).
+- `REASON_MAX = 80` in `types.ts`, used by `ReasonModal`, `tag()` and `Store.addRecord`. The note lower-cases only the
+  fixed `NO_REASONS`; a custom reason keeps its case. `results()` groups reasons by a lower-case, space-collapsed key and
+  shows the first spelling.
+- `wrongMobileIds(leads, records)` in `extras.ts`: leads on their work number (`dialsWorkNumber`, both numbers) with a
+  Wrong Number record. `ListPanel` shows such a mobile with `.unused.struck`, any spare mobile of a `dialWork` lead with
+  `.unused`; `CallPanel` shows "(marked wrong)" (`mobile-wrong`); `useWorkNumber(id, false)` asks first
+  (`mobileMarkedWrong`), in place of the do-not-call question.
+- Tests: `tests/unit/engine122.test.ts`, `db.test.ts`, `batch117.test.ts`; e2e in `session.spec.ts` and `polish.spec.ts`.
+- Google Sheets, `planPush`: `expect` holds every identity column of the map (`name`, `first`, `last`, `mobile`,
+  `work`, `email`; `company` only when there is no name, first or last column), not just name, mobile and email. A
+  matched row whose identity cells are all blank gets no update and its lead counts as unmatched (cannot happen with
+  the current skip rule, kept as a guard). The script still writes when `expect` is empty, so the check lives in the app.
+- `planPush(rows, leads, records, country, only, bg, columns?)`: `columns` is the map to read the sheet with.
+  `sheetMapping(importMaps, rows)` in `importer.ts` gives the remembered import map (`recallMapping`, `hasHeader:
+  true`) when it has a mobile, work or dialed column, else `guessMapping`. Used by `autoPull`, `sheetPush` and
+  `flushSheetSend` (`sheetColumns` in `store.ts`). `FIELD_ALIASES` is exported; `resultColumns` takes the leftmost
+  column with one of the old names first, then any `FIELD_ALIASES.status` / `nextCall` / `notes` name.
+- `mergeDetails` notes: `inc` is taken as is when it contains `cur` (or `cur` is empty); appended with ` | ` only when
+  neither contains the other. Stops the push, teammate edit, auto read loop from doubling the cell.
+- Sheet script `SCRIPT_VERSION = 3`: per column, touched rows are de-duplicated, sorted as numbers and written as runs
+  of consecutive rows with one `setValues` each (the old block write from first to last row rewrote untouched rows
+  from their display text). Paints are collected per row and applied with one `getRangeList(a1s).setBackground` per
+  color after the value writes ('none' clears row by row with `getRange(a1).setBackground(null)`). `doPost` wraps `handle` in try/catch and answers `{ ok: false, error: 'The sheet
+  script stopped: ...' }`. Version 1 and 2 answers are read as before (`bg` optional). `noteOldScript` and
+  `testSheet` give a reason that fits the version (`oldScriptWhy`).
+- `src/main/sheets.ts`: a non-2xx status goes through `explainHttpError(status, body, url)`, a non-JSON body through
+  `explainNonJson(body, url)` (both in `sheetsync.ts`). Only a sign-in page (final URL on accounts.google.com, or
+  ServiceLogin / a sign-in title in the body, or 401/403) gives the "Who has access: Anyone" message; anything else
+  shows the page text (`pageText`, 200 characters). `writeSheet` sends 500 updates per request (was 2000).
+- `tests/helpers/fakeSheet.ts`: `writes` (every cell written), `backgroundCalls`, `getRangeList`, `getA1Notation`,
+  `failWith` (the sheet throws) and `htmlAnswer` (the HTTP server answers with that page). `setValues` checks the
+  data size against the range.
+- Tests: `tests/unit/sheets122.test.ts`, `sheets.test.ts`; e2e in `sheets.spec.ts` (the second test waits for the
+  one-minute retry of a failed send).
+- Sheet sync state: `SheetSync` in `sheetsync.ts` (`lastReadAt`, `lastSentAt`, `pending`, `retryAt`, `error`,
+  `errorKind`, `errorSince`) lives in the store's `sheet` slice, updated with `syncOk` / `syncError` by `testSheet`,
+  `sheetPull`, `sheetPush`, `autoPull`, `pullNow` and `flushSheetSend`. `syncChip` drives the `sheet-chip` button in
+  the header (only with a sheet connected and after a read or send in this session; the quiet `ok` chip is `adv`, the
+  red `err` chip shows in Simple view too). `syncLines` is the `sheets-status` block in the Sheets setup.
+- `pullBlock(PullState)` decides whether the sheet may be read: not set up, busy (`sheet.busy` or the background
+  `sheetWork` flag), practice list, another list than the one the sheet feeds, then (timer only) Never, a dialog, a
+  call (`engine.callInProgress`) and the interval. `autoPull` and `pullNow` share `readSheetOnce(manual)`, which
+  checks again after the read and returns a sentence. `pullNow` ignores the interval, Never, dialogs and calls, sets
+  `busy`, imports with `importRows(..., 'silent')` (no toast) and returns `{ ok, text }` for `sheets-checked`.
+  `importRows` now returns the counts (`ImportOutcome`) or `false`.
+- The list a sheet feeds: `listId` in `google-sheets.json` (`SheetsConfig.listId`, `sheetListAfterSave`: kept while
+  the Web app URL stays the same, cleared for a new URL). Set by a manual Get leads import (`fromSheet` on the import
+  modal, `bindSheetList`), by the first automatic read when none is set or the list is gone (1.21 connections keep
+  working), and by "Use this list" in the setup. Never the practice list.
+- Sending: `pendingSend` is a `Map<leadId, listId>`, also kept in `localStorage` (`sheetPendingSend`, lead ids only)
+  and resumed 5 s after start. `flushSheetSend` sends per list (a closed list's leads come from `loadList`), never
+  while `sheet.busy` or `sheetWork`. On failure the ids go back and the next try is planned after
+  `sendRetryDelay(failures)` (1, 2, 5, then 10 minutes); only the first failure of a streak toasts, a later success
+  toasts once. A window `online` event tries at once. Rows still skipped after the second try get one toast; leads
+  not in the sheet are not retried. Turning auto send off drops the queue; a successful `sheetPush` clears the
+  open list's entries.
+- With a sheet connected, Export > Send results to Google Sheets is no longer `adv`. Messages name real places:
+  Add leads > Get leads, Export > Send results, and Settings > Connections > Google Sheet > Set up.
+- Tests: `tests/unit/sheetsyncStatus.test.ts`; e2e in `sheets.spec.ts` (Check now with the dialog open, the practice
+  list, the failed send and its retry, Simple view).
+- Backups: the file work lives in `src/main/backups.ts` (no Electron, unit tested in `tests/unit/data122.test.ts`).
+  `writeAutoBackup` returns the file it wrote (`auto-<day>.db` the first time in a day, else `auto-latest.db`) and
+  `autoBackup` copies that file to the rep's folder (`copyToFolder`), so the off-PC copy is the newest one. With
+  `AUTO_DIALER_FAKE_HOTKEYS` set, `globalThis.__autoBackup` runs one for e2e tests.
+- `CallRecord.number` (column `call_records.number`, schema 13): the number dialed, set in `tag()` from the lead before
+  the Wrong Number or fallback switch. `addRecord` stores `null` when it is missing. `callLogRows` uses
+  `r.number || lead.number`, so records from before 1.22 show the lead's current number.
+- Restore: `swapDatabase` copies the backup to `<db>.new` before closing the store, removes `-wal`/`-shm` and renames
+  it over the file. On any failure it reopens the current file, or when that is gone or will not open, the
+  `before-restore-*` safety copy; never a new empty database. `moveDatabase` (Change data folder) opens the new file
+  before `config.json` is written (through a `.tmp` and rename); a failure reopens the old file. `Store.isOpen`.
+- Safety copies: `BEFORE_RESTORE` in `src/shared/backupNames.ts` (exact names, 13-digit ms). `autoBackups` and
+  `restoreAuto` accept `isListedBackup` names; `pruneSafetyCopies` keeps 3. `backupLabel` gives the list text, and the
+  button reads "Undo going back..." for a safety copy.
+- `Store.migrate` runs all steps and `user_version` in one transaction; a failure throws with
+  `code: 'DIALER_UPGRADE_FAILED'` (a newer database: `DIALER_NEWER`). Before an upgrade from v >= 1 it writes
+  `backups/before-upgrade-v<v>.db` with `VACUUM INTO` (not listed in the app). The constructor closes the handle when
+  it throws.
+- Start-up (`openStoreAtStart`): for a damaged file (`isDamagedData`: `SQLITE_CORRUPT*`, `SQLITE_NOTADB`,
+  `DIALER_UPGRADE_FAILED`) it offers the newest automatic backup that passes `assertDialerDatabase`
+  (`latestGoodBackup`); `replaceWithBackup` renames the file and its `-wal`/`-shm` to `broken-<day>-<ms>.db` and
+  copies the backup in. Other errors offer Try again / Quit; a newer database only explains and quits. E2e tests
+  answer these boxes with `AUTO_DIALER_TEST_STARTUP_ANSWER`. E2e in `daily.spec.ts`.
+- Unsaved dialogs: `Modal` takes `dirty`. While it is set the backdrop does nothing and the cross asks
+  (`askDiscard`). `Modal` copies it to the store (`modalDirty`, `setModalDirty`) so App's Esc calls `requestClose()`,
+  which asks only when dirty. Dialogs that never pass `dirty` (AskDialog) leave the flag alone. Save, Cancel and
+  `openModal` from a dialog still close at once. A backdrop press on its own scroll bar never closes
+  (`backdropCloses` in `src/shared/dialogs.ts`). App ignores an Esc whose `defaultPrevented` is set: the Settings
+  search box and the own-reason box use that to clear themselves first (`reasonEscape`). Dirty sources: Edit lead
+  (form vs. its start), Settings (`st` and quick notes vs. start), Import (pasted text, or the column choices vs. the
+  guess), Email templates and Objections (list vs. stored).
+- `guessMapping` without a header no longer fills name, company, title or notes from a column that is mostly phones,
+  emails or LinkedIn links; it stays `ignore`. `makeLead` uses `cleanTitle`, which drops a title that is only a phone
+  number or an email, so it never reaches Claude or `{job title}`.
+- `scrub` allows `/` in numbers (070/123-456, 02/3111-222). Dates and times are set aside first (`SCRUB_DATE`,
+  `SCRUB_TIME`, private-use placeholders) and put back after, so a number right after a date is still removed.
+- `isEmail` refuses `? & # % = , ; : / \` and allows any letters; `mailtoLink` encodes the address. Both email
+  handlers in `src/main/index.ts` use it. The call card shows a failing address as text, with no email buttons.
+- Tests: `tests/unit/ux122.test.ts`; e2e in `tests/e2e/dialogs.spec.ts`.
+
 ## Mobiles first (1.21.0)
 
 - `Settings.mobileFirst` (default on). `SessionEngine.pickNext` order: due callbacks, the host's `priority` leads,
   Queued with a mobile (`mobileRaw` has digits and `dialWork` is off), other Queued, retries with a mobile, other
   retries. Each group keeps the `callOrder` the rep sees.
 - `tag('Wrong Number')` on the mobile of a lead with both numbers (work number not blocked): the lead becomes Queued
-  with `dialWork` on, a note is added, nothing goes on the do-not-call list, and undo restores the mobile (`toWork`).
+  with `dialWork` on, a note is added, and undo restores the mobile (`toWork`). Since 1.22 the mobile goes on the
+  do-not-call list (see 1.22.0).
 - A mobile added to a work-only lead (`mergeDetails`, `updateLead`): an unanswered (`retryable`) status goes back to
   Queued, retry and hold cleared.
 - `sheetAutoPullMin` defaults to 5. `Store.getSettings` moves saved settings with 0 to 5 once (value `autoPull5`);

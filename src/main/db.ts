@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
-import { existsSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { AgendaItem, SearchHit } from '../shared/daily';
 import type { DncEntry, Elsewhere } from '../shared/extras';
 import { ARCHIVE_LIST_NAME, isArchiveName, type ResultRow } from '../shared/insights';
@@ -9,11 +9,11 @@ import type { PipelineRow } from '../shared/pipeline';
 import { MEETING_OUTCOMES, type DayTotal, type MeetingOutcome, type MeetingOutcomeRow } from '../shared/streaks';
 import { recleanLead } from '../shared/phone';
 import {
-  DEFAULT_SETTINGS, MAX_LEADS_PER_LIST, normalizeSettings, uid,
+  DEFAULT_SETTINGS, MAX_LEADS_PER_LIST, normalizeSettings, REASON_MAX, uid,
   type CallList, type CallRecord, type Lead, type ListInfo, type Settings, type StatusKey,
 } from '../shared/types';
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 13;
 /** Calls made in a practice list never count. */
 const NOT_PRACTICE = 'list_id NOT IN (SELECT id FROM lists WHERE practice = 1)';
 
@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS leads (
   prev_status TEXT,
   pending_retry INTEGER NOT NULL DEFAULT 0,
   attempts INTEGER NOT NULL DEFAULT 0,
+  round_start INTEGER NOT NULL DEFAULT 0,
   notes TEXT NOT NULL DEFAULT '',
   last_called_at INTEGER,
   hold_until INTEGER,
@@ -68,7 +69,8 @@ CREATE TABLE IF NOT EXISTS call_records (
   source TEXT NOT NULL DEFAULT 'uri',
   user_name TEXT,
   script TEXT,
-  reason TEXT
+  reason TEXT,
+  number TEXT
 );
 CREATE INDEX IF NOT EXISTS records_list ON call_records(list_id, ended_at);
 CREATE INDEX IF NOT EXISTS records_lead ON call_records(lead_id);
@@ -101,11 +103,12 @@ interface LeadRow {
   id: string; list_id: string; position: number; name: string; company: string; title: string; country: string;
   timezone: string; industry: string; work_raw: string; email: string; linkedin: string; prior_calls: string;
   mobile_raw: string; number: string; number_warning: string; dial_work?: number; starred?: number; status: string; prev_status: string | null;
-  pending_retry: number; attempts: number; notes: string; last_called_at: number | null; hold_until: number | null; callback_at: number | null; total_call_seconds: number; created_at: number;
+  pending_retry: number; attempts: number; round_start?: number; notes: string; last_called_at: number | null; hold_until: number | null; callback_at: number | null; total_call_seconds: number; created_at: number;
 }
 interface RecordRow {
   id: string; lead_id: string; list_id: string; started_at: number; ended_at: number; duration_sec: number;
   status: string; note: string; source: string; user_name: string | null; script?: string | null; reason?: string | null;
+  number?: string | null;
 }
 
 const parseStamps = (json: string | null): number[] => {
@@ -121,14 +124,14 @@ const toLead = (r: LeadRow): Lead => ({
   id: r.id, listId: r.list_id, position: r.position, name: r.name, company: r.company, title: r.title, country: r.country,
   timezone: r.timezone || '', industry: r.industry || '', workRaw: r.work_raw || '', email: r.email || '', linkedin: r.linkedin || '', priorCalls: parseStamps(r.prior_calls),
   mobileRaw: r.mobile_raw, number: r.number, numberWarning: r.number_warning, dialWork: !!r.dial_work, status: r.status as StatusKey,
-  prevStatus: (r.prev_status as StatusKey | null) || null, pendingRetry: !!r.pending_retry, attempts: r.attempts, notes: r.notes,
+  prevStatus: (r.prev_status as StatusKey | null) || null, pendingRetry: !!r.pending_retry, attempts: r.attempts, roundStart: r.round_start || 0, notes: r.notes,
   lastCalledAt: r.last_called_at || null, holdUntil: r.hold_until || null, callbackAt: r.callback_at || null, totalCallSeconds: r.total_call_seconds, createdAt: r.created_at, starred: !!r.starred,
 });
 const fromLead = (l: Lead) => ({
   id: l.id, list_id: l.listId, position: l.position, name: l.name, company: l.company, title: l.title, country: l.country,
   timezone: l.timezone || '', industry: l.industry || '', work_raw: l.workRaw || '', email: l.email || '', linkedin: l.linkedin || '', prior_calls: JSON.stringify(l.priorCalls || []),
   mobile_raw: l.mobileRaw, number: l.number, number_warning: l.numberWarning, dial_work: l.dialWork ? 1 : 0, status: l.status, prev_status: l.prevStatus,
-  pending_retry: l.pendingRetry ? 1 : 0, attempts: l.attempts, notes: l.notes, last_called_at: l.lastCalledAt, hold_until: l.holdUntil ?? null, callback_at: l.callbackAt ?? null,
+  pending_retry: l.pendingRetry ? 1 : 0, attempts: l.attempts, round_start: Math.max(0, l.roundStart || 0), notes: l.notes, last_called_at: l.lastCalledAt, hold_until: l.holdUntil ?? null, callback_at: l.callbackAt ?? null,
   total_call_seconds: l.totalCallSeconds, created_at: l.createdAt, starred: l.starred ? 1 : 0,
 });
 const toRecord = (r: RecordRow): CallRecord => ({
@@ -136,7 +139,13 @@ const toRecord = (r: RecordRow): CallRecord => ({
   status: r.status as StatusKey, note: r.note, source: r.source === 'api' ? 'api' : 'uri', userName: r.user_name || undefined,
   ...(r.script ? { script: r.script } : {}),
   ...(r.reason ? { reason: r.reason } : {}),
+  ...(r.number ? { number: r.number } : {}),
 });
+
+/** Why the data file could not be opened. Set on the errors Store throws itself, next to SQLite's own codes. */
+export type StoreErrorCode = 'DIALER_NEWER' | 'DIALER_UPGRADE_FAILED';
+const storeError = (message: string, code: StoreErrorCode, cause?: unknown): Error =>
+  Object.assign(new Error(message, cause === undefined ? undefined : { cause }), { code });
 
 /** Throws when the file is not an Auto-Next Dialer database. */
 export function assertDialerDatabase(file: string): void {
@@ -165,19 +174,64 @@ export class Store {
     this.file = file;
     if (file !== ':memory:' && !existsSync(dirname(file))) mkdirSync(dirname(file), { recursive: true });
     this.db = new Database(file);
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('synchronous = NORMAL');
-    this.db.pragma('foreign_keys = ON');
-    // SQLite only folds case for A to Z. Names here are also Cyrillic or have accents.
-    this.db.function('ulower', { deterministic: true }, (s: unknown) => String(s ?? '').toLowerCase());
-    this.migrate();
-    this.recoverCallingLeads();
-    this.ensureList();
+    try {
+      this.db.pragma('journal_mode = WAL');
+      this.db.pragma('synchronous = NORMAL');
+      this.db.pragma('foreign_keys = ON');
+      // SQLite only folds case for A to Z. Names here are also Cyrillic or have accents.
+      this.db.function('ulower', { deterministic: true }, (s: unknown) => String(s ?? '').toLowerCase());
+      this.migrate();
+      this.recoverCallingLeads();
+      this.ensureList();
+    } catch (e) {
+      // Let go of the file: on Windows an open handle would stop it being moved aside or replaced.
+      try {
+        this.db.close();
+      } catch {
+        /* already closed */
+      }
+      throw e;
+    }
+  }
+
+  /** False once the database was closed (before a restore or a move of the data folder). */
+  get isOpen(): boolean {
+    return this.db.open;
   }
 
   private migrate(): void {
     const v = this.db.pragma('user_version', { simple: true }) as number;
-    if (v > SCHEMA_VERSION) throw new Error('This data was created by a newer version of Auto-Next Dialer. Please update the app.');
+    if (v > SCHEMA_VERSION) throw storeError('This data was created by a newer version of Auto-Next Dialer. Please update the app.', 'DIALER_NEWER');
+    if (v === SCHEMA_VERSION) return;
+    if (v >= 1) this.copyBeforeUpgrade(v);
+    try {
+      // All steps and the new version number go in together, or none of them: a step that fails halfway
+      // must not leave columns behind that the next start would try to add again.
+      this.db.transaction(() => this.upgrade(v))();
+    } catch (e) {
+      throw storeError(`The data could not be upgraded to this version of the app: ${e instanceof Error ? e.message : String(e)}`, 'DIALER_UPGRADE_FAILED', e);
+    }
+  }
+
+  /**
+   * A copy of the data as it was before an upgrade, in the backups folder. VACUUM INTO gives a consistent copy that
+   * includes changes still in the -wal file. Not being able to make it does not stop the upgrade, which goes in
+   * one transaction anyway.
+   */
+  private copyBeforeUpgrade(v: number): void {
+    if (this.file === ':memory:' || !this.file) return;
+    try {
+      const dir = join(dirname(this.file), 'backups');
+      mkdirSync(dir, { recursive: true });
+      const target = join(dir, `before-upgrade-v${v}.db`);
+      rmSync(target, { force: true });
+      this.db.prepare('VACUUM INTO ?').run(target);
+    } catch (e) {
+      console.error('Copy before the upgrade failed:', e);
+    }
+  }
+
+  private upgrade(v: number): void {
     if (v < 1) {
       this.db.exec(SCHEMA); // a new database gets the latest schema in one go
     } else {
@@ -237,9 +291,17 @@ CREATE TABLE IF NOT EXISTS meeting_outcomes (
 );
 `);
       }
-      // Future schema changes: add "if (v < 12) { ... }" steps here.
+      if (v < 12) {
+        // 1.22: where the current round of calls started (a new number starts a new round).
+        this.db.exec('ALTER TABLE leads ADD COLUMN round_start INTEGER NOT NULL DEFAULT 0;');
+      }
+      if (v < 13) {
+        // 1.22: the number each call went to, which can differ from the lead's number today (mobile, then work).
+        this.db.exec('ALTER TABLE call_records ADD COLUMN number TEXT;');
+      }
+      // Future schema changes: add "if (v < 14) { ... }" steps here.
     }
-    if (v < SCHEMA_VERSION) this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
+    this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
 
   /** After a crash or power cut, a lead stuck in "Calling" goes back to its previous status. */
@@ -367,14 +429,14 @@ CREATE TABLE IF NOT EXISTS meeting_outcomes (
     if (!leads.length) return;
     const stmt = this.db.prepare(
       `INSERT INTO leads (id, list_id, position, name, company, title, country, timezone, industry, mobile_raw, work_raw, email, linkedin, prior_calls, number, number_warning, dial_work, status,
-         prev_status, pending_retry, attempts, notes, last_called_at, hold_until, callback_at, total_call_seconds, created_at, starred)
+         prev_status, pending_retry, attempts, round_start, notes, last_called_at, hold_until, callback_at, total_call_seconds, created_at, starred)
        VALUES (@id, @list_id, @position, @name, @company, @title, @country, @timezone, @industry, @mobile_raw, @work_raw, @email, @linkedin, @prior_calls, @number, @number_warning, @dial_work, @status,
-         @prev_status, @pending_retry, @attempts, @notes, @last_called_at, @hold_until, @callback_at, @total_call_seconds, @created_at, @starred)
+         @prev_status, @pending_retry, @attempts, @round_start, @notes, @last_called_at, @hold_until, @callback_at, @total_call_seconds, @created_at, @starred)
        ON CONFLICT(id) DO UPDATE SET
          list_id = excluded.list_id, position = excluded.position, name = excluded.name, company = excluded.company,
          title = excluded.title, country = excluded.country, timezone = excluded.timezone, industry = excluded.industry, mobile_raw = excluded.mobile_raw, work_raw = excluded.work_raw, email = excluded.email, linkedin = excluded.linkedin, prior_calls = excluded.prior_calls, number = excluded.number,
          number_warning = excluded.number_warning, dial_work = excluded.dial_work, status = excluded.status, prev_status = excluded.prev_status,
-         pending_retry = excluded.pending_retry, attempts = excluded.attempts, notes = excluded.notes,
+         pending_retry = excluded.pending_retry, attempts = excluded.attempts, round_start = excluded.round_start, notes = excluded.notes,
          last_called_at = excluded.last_called_at, hold_until = excluded.hold_until, callback_at = excluded.callback_at, total_call_seconds = excluded.total_call_seconds, starred = excluded.starred`,
     );
     this.db.transaction(() => {
@@ -392,10 +454,17 @@ CREATE TABLE IF NOT EXISTS meeting_outcomes (
   addRecord(r: CallRecord): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, user_name, script, reason)
-         VALUES (@id, @leadId, @listId, @startedAt, @endedAt, @durationSec, @status, @note, @source, @userName, @script, @reason)`,
+        `INSERT OR REPLACE INTO call_records (id, lead_id, list_id, started_at, ended_at, duration_sec, status, note, source, user_name, script, reason, number)
+         VALUES (@id, @leadId, @listId, @startedAt, @endedAt, @durationSec, @status, @note, @source, @userName, @script, @reason, @number)`,
       )
-      .run({ ...r, userName: r.userName || null, script: r.script ? String(r.script).slice(0, 80) : null, reason: r.reason ? String(r.reason).slice(0, 60) : null });
+      .run({
+        ...r,
+        userName: r.userName || null,
+        script: r.script ? String(r.script).slice(0, 80) : null,
+        reason: r.reason ? String(r.reason).slice(0, REASON_MAX) : null,
+        // Records from an older window, or brought back by an undo, may not have it.
+        number: r.number ? String(r.number).slice(0, 32) : null,
+      });
   }
 
   deleteRecords(ids: string[]): void {

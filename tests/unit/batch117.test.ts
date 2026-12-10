@@ -31,8 +31,9 @@ describe('why people say no', () => {
     engine.setNotes('Spoke to her');
     engine.tag('Not Interested', { reason: 'Has a supplier' });
     expect(saved[0].reason).toBe('Has a supplier');
-    expect(saved[0].note).toBe('Spoke to her | Reason: has a supplier');
-    expect(engine.leads[0].notes).toContain('Reason: has a supplier');
+    // 1.22: a reason in the rep's own words keeps its capitals.
+    expect(saved[0].note).toBe('Spoke to her | Reason: Has a supplier');
+    expect(engine.leads[0].notes).toContain('Reason: Has a supplier');
   });
   it('counts the reasons in My results, most common first', () => {
     const row = (status: string, reason = ''): ResultRow => ({ startedAt: at(10) - DAY, durationSec: 30, status, country: 'Germany', leadId: 'x', listName: 'Main', script: '', reason });

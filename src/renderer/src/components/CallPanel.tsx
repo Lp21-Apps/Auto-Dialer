@@ -11,10 +11,10 @@ import { dialsWorkNumber, hasBothNumbers } from '../../../shared/phone';
 import { dayRecap, dayStart, timeAdvice } from '../../../shared/daily';
 import { listStats, sessionRate } from '../../../shared/stats';
 import { activeStatuses, isCallbackDue, isDone, statusDef, statusLabel, statusToken } from '../../../shared/statuses';
-import { linkedinUrl } from '../../../shared/pitch';
+import { isEmail, linkedinUrl } from '../../../shared/pitch';
 import { describeView } from '../../../shared/view';
 import type { Lead } from '../../../shared/types';
-import { briefFor, dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { briefFor, dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, mobileMarkedWrong, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -178,6 +178,8 @@ function CurrentCard() {
   const warm = warmNow().get(l.id);
   const both = hasBothNumbers(l);
   const viaWork = dialsWorkNumber(l);
+  // The lead moved to its work number because the mobile was a wrong number.
+  const wrongMobile = both && viaWork && mobileMarkedWrong(l.id);
   // Calls in this round that were not answered, all of them on the number now dialed.
   const unanswered = !viaWork && both && (l.prevStatus === 'No Answer' || l.prevStatus === 'Voicemail') ? l.attempts || 0 : 0;
   return (
@@ -239,19 +241,26 @@ function CurrentCard() {
           <>
             <dt>Mobile</dt>
             <dd>
-              <span className="muted">{l.mobileRaw}</span>{' '}
-              <button className="ghost small" data-testid="use-mobile" title="Go back to dialing the mobile" onClick={() => void switchNumber(l.id, false)}>Call this number</button>
+              <span className={'muted' + (wrongMobile ? ' struck' : '')}>{l.mobileRaw}</span>{' '}
+              {wrongMobile && <span className="warn" data-testid="mobile-wrong">(marked wrong)</span>}{' '}
+              <button className="ghost small" data-testid="use-mobile" title={wrongMobile ? 'This mobile was marked as a wrong number. You are asked before it is dialed.' : 'Go back to dialing the mobile'} onClick={() => void switchNumber(l.id, false)}>Call this number</button>
             </dd>
           </>
         )}
-        {l.email && (<><dt>Email</dt><dd data-testid="current-email"><button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button></dd></>)}
+        {l.email && (
+          <><dt>Email</dt><dd data-testid="current-email">
+            {isEmail(l.email)
+              ? <button className="linkBtn" title="Write an email to this lead" onClick={() => void openLink('email', l.email)}>{l.email}</button>
+              : <span title="This is not a plain email address, so no email can be opened. Fix it with Edit.">{l.email}</span>}
+          </dd></>
+        )}
         {linkedinUrl(l.linkedin) && (<><dt>LinkedIn</dt><dd><button className="linkBtn" data-testid="current-linkedin" title={linkedinUrl(l.linkedin)} onClick={() => void openLink('linkedin', l.linkedin)}>Open profile</button></dd></>)}
         {l.notes && (<><dt>Earlier notes</dt><dd className="small">{l.notes}</dd></>)}
         {warm && (<><dt>Warm lead</dt><dd className="small" data-testid="warm-why"><span className="pill warm">Warm</span> {warm.reasons.join('. ')}.</dd></>)}
       </dl>
       <Brief lead={l} />
       {isOnDnc(l.number) && <div className="dncWarn" data-testid="dnc-warn">This number is on the do-not-call list.</div>}
-      {l.email && (
+      {isEmail(l.email) && (
         <div className="emailRow adv">
           {templates.map((t) => (
             <button key={t.id} data-testid="email-template" title={`Open an email to ${l.email} from this template`} onClick={() => void emailLead(l.id, t.id)}>Email: {t.name}</button>

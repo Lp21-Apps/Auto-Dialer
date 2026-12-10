@@ -6,27 +6,28 @@ import {
 } from '../../shared/exporter';
 import { buildLeads, importSummary, makeLead, SAMPLE_ROWS, type FieldKey, type LeadFields, rememberMapping } from '../../shared/importer';
 import { parseHotkey } from '../../shared/hotkey';
-import { buildDialUri, cleanDial, cleanNumber, isValidDialUri, recleanLead } from '../../shared/phone';
+import { buildDialUri, cleanDial, cleanNumber, dialAfterEdit, isValidDialUri, recleanLead, type NumbersEdit } from '../../shared/phone';
 import { SessionEngine, type LeadEdit } from '../../shared/session';
 import { inCallingHours, leadTime } from '../../shared/hours';
-import { addPickup, fillTemplate, leadHistory, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats, provenPickup } from '../../shared/extras';
-import { guessMapping } from '../../shared/importer';
+import { addPickup, fillTemplate, leadHistory, wrongMobileIds, MAILTO_BODY_LIMIT, smartOrder, type DncEntry, type EmailTemplate, type PickupStats, provenPickup } from '../../shared/extras';
+import { sheetMapping } from '../../shared/importer';
 import { calendarEvent, dayStart, groupAgenda, type AgendaItem, type Objection, type SearchHit } from '../../shared/daily';
-import { normalizePitch, type PitchData } from '../../shared/pitch';
+import { isEmail, normalizePitch, type PitchData } from '../../shared/pitch';
 import { cleanTailored, DEFAULT_TAILOR_MODEL, tailorClipboardPrompt, tailorLead, type TailorModel } from '../../shared/tailor';
 import { SCRIPT_VERSION } from '../../shared/sheetsScript';
-import { applyColors, applyUpdates, planPush } from '../../shared/sheetsync';
+import { applyColors, applyUpdates, clockTime, EMPTY_SYNC, planPush, pullBlock, sendRetryDelay, syncError, syncOk, type PullBlock, type PullState, type SheetSync } from '../../shared/sheetsync';
 import { arrange, DEFAULT_VIEW, type ListView } from '../../shared/view';
 import type { DayTotal, MeetingOutcome } from '../../shared/streaks';
 import { isArchiveName, requeued, scriptResults, staleLeads, warmFirst, warmLeads, type Warmth } from '../../shared/insights';
 import type { EmailDraft, ImprovedPitch } from '../../shared/assist';
+import { DISCARD_MESSAGE, DISCARD_TITLE } from '../../shared/dialogs';
 import { isCallbackDue, statusDef } from '../../shared/statuses';
-import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, LIST_COLUMNS, type CallRecord, type ListColumn, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
+import { MAX_LEADS_PER_LIST, RECAP_MIN_CALLS, normalizeSettings, uid, DEFAULT_SETTINGS, LIST_COLUMNS, type CallRecord, type Lead, type ListColumn, type ListInfo, type Settings, type StatusKey } from '../../shared/types';
 
 /* ---------- UI state --------------------------------------------------------- */
 
 export type ModalState =
-  | { type: 'import'; sourceName?: string; rows?: string[][] }
+  | { type: 'import'; sourceName?: string; rows?: string[][]; fromSheet?: boolean }
   | { type: 'edit'; leadId: string }
   | { type: 'callback'; status: StatusKey; /** The lead stays this (Pitched) and only gets a new follow-up time. */ keeps?: StatusKey }
   | { type: 'settings' }
@@ -80,14 +81,16 @@ interface AppState {
   settings: Settings;
   toasts: Toast[];
   modal: ModalState;
+  /** The open dialog holds typed or pasted input that is not saved: closing it by Esc, the cross or a click beside it asks first. */
+  modalDirty: boolean;
   ask: AskState | null;
   search: string;
   filter: string;
   /** How the list is sorted and which country / industry it is narrowed to. The dialer calls in this order. */
   view: ListView;
   update: UpdateStatus;
-  /** The Google Sheets connection. */
-  sheet: { url: string; tab: string; hasKey: boolean; busy: boolean };
+  /** The Google Sheets connection, the list it feeds, and how reading and sending went in this session. */
+  sheet: { url: string; tab: string; hasKey: boolean; busy: boolean; listId: string } & SheetSync;
   /** The do-not-call list, shared by every list. */
   dnc: DncEntry[];
   /** How past calls went per country and hour. */
@@ -140,12 +143,13 @@ export const useApp = create<AppState>(() => ({
   settings: { ...DEFAULT_SETTINGS },
   toasts: [],
   modal: null,
+  modalDirty: false,
   ask: null,
   search: '',
   filter: 'all',
   view: DEFAULT_VIEW,
   update: { state: 'idle' },
-  sheet: { url: '', tab: '', hasKey: false, busy: false },
+  sheet: { url: '', tab: '', hasKey: false, busy: false, listId: '', ...EMPTY_SYNC },
   dnc: [],
   pickup: {},
   emailTemplates: [],
@@ -196,8 +200,22 @@ export const confirmBox = async (title: string, message: string, confirmLabel = 
 export const promptBox = (title: string, message: string, defaultValue = '', confirmLabel = 'OK'): Promise<string | null> =>
   askUser({ kind: 'prompt', title, message, defaultValue, confirmLabel });
 
-export const openModal = (modal: ModalState) => set({ modal });
-export const closeModal = () => set({ modal: null });
+export const openModal = (modal: ModalState) => set({ modal, modalDirty: false });
+export const closeModal = () => set({ modal: null, modalDirty: false });
+/** Set by a dialog while it holds input that is not saved. */
+export const setModalDirty = (dirty: boolean) => { if (get().modalDirty !== dirty) set({ modalDirty: dirty }); };
+/** Asks whether to throw away what was typed in the open dialog. */
+export const askDiscard = (): Promise<boolean> => confirmBox(DISCARD_TITLE, DISCARD_MESSAGE, 'Discard', true);
+/**
+ * Closing a dialog by Esc or its cross: at once when nothing was typed, otherwise only after the rep agrees.
+ * Save, Cancel and dialogs that open another one use closeModal and are not asked.
+ */
+export async function requestClose(): Promise<void> {
+  const { modal, modalDirty } = get();
+  if (!modal) return;
+  if (!modalDirty) return closeModal();
+  if ((await askDiscard()) && get().modal === modal) closeModal();
+}
 
 /* ---------- Dialers ------------------------------------------------------------ */
 
@@ -404,10 +422,13 @@ export async function init(): Promise<void> {
     void window.api.getObjections().then((objections) => set({ objections })).catch(() => {});
     refreshDay();
     setInterval(refreshDay, 60_000);
-    setInterval(() => void autoPull(), 60_000);
+    startSheetSync();
     void window.api.getPitch().then((d) => set({ pitch: normalizePitch(d) })).catch(() => set({ pitch: normalizePitch(null) }));
     void window.api.claudeGetConfig().then((c) => set({ claude: c })).catch(() => {});
-    void window.api.sheetsGetConfig().then((c) => set((s) => ({ sheet: { ...s.sheet, ...c } }))).catch(() => {});
+    void window.api.sheetsGetConfig().then((c) => {
+      set((s) => ({ sheet: { ...s.sheet, ...c } }));
+      resumeSheetSend();
+    }).catch(() => {});
     window.api.onUpdateStatus((update) => {
       set({ update });
       if (update.state === 'available' && !announcedUpdate) {
@@ -525,12 +546,22 @@ export function addQuickNote(text: string): void {
   engine.setNotes(cur ? `${cur}, ${text}` : text);
 }
 
+/** The lead dials its work number because its mobile was marked a wrong number. */
+export function mobileMarkedWrong(id: string): boolean {
+  const lead = engine.leads.find((x) => x.id === id);
+  return !!lead && wrongMobileIds([lead], engine.records).has(id);
+}
+
 /** Dial the lead's work number instead of the mobile (or back). On a live call the new number is dialed at once. */
 export async function useWorkNumber(id: string, on: boolean): Promise<void> {
   const lead = engine.leads.find((x) => x.id === id);
   if (!lead) return;
   const target = cleanDial(lead.mobileRaw, lead.workRaw, lead.country, get().settings.defaultCountry, on).number;
-  if (dncSet.has(target) && !(await confirmBox('On the do-not-call list', `${target} is on the do-not-call list. Call ${leadName(id)} on it anyway?`, 'Call anyway', true))) return;
+  // Back to a mobile that was marked a wrong number: ask first, so it is not redialed by accident.
+  if (!on && mobileMarkedWrong(id)) {
+    const ok = await confirmBox('Mobile marked wrong', `The mobile ${lead.mobileRaw} was marked as a wrong number. Call ${leadName(id)} on it anyway?`, 'Call anyway', true);
+    if (!ok) return;
+  } else if (dncSet.has(target) && !(await confirmBox('On the do-not-call list', `${target} is on the do-not-call list. Call ${leadName(id)} on it anyway?`, 'Call anyway', true))) return;
   if (!engine.setDialWork(id, on)) return toast(on ? 'This lead has no work number.' : 'This lead has no mobile number.');
   const l = engine.leads.find((x) => x.id === id);
   if (engine.current?.id === id && engine.state.dialed) engine.redial();
@@ -711,6 +742,7 @@ export async function emailLead(leadId: string, templateId: string): Promise<voi
   const t = get().emailTemplates.find((x) => x.id === templateId);
   if (!lead || !t) return;
   if (!lead.email) return toast(`${leadName(leadId)} has no email address.`);
+  if (!isEmail(lead.email)) return toast(`The email of ${leadName(leadId)} is not a plain email address, so no email was opened. Fix it with Edit.`, 7000);
   const m = fillTemplate(t, lead, get().settings.repName);
   try {
     await window.api.openEmail(lead.email, m.subject, m.body);
@@ -1407,11 +1439,15 @@ function autoTailor(): void {
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': Error: /, '');
 export const sheetReady = () => !!get().sheet.url && get().sheet.hasKey;
 const busy = (b: boolean) => set((s) => ({ sheet: { ...s.sheet, busy: b } }));
+/** Note how reading or sending went, for the sign in the top bar and the Google Sheets setup. */
+const sync = (f: (s: SheetSync) => SheetSync) => set((st) => ({ sheet: { ...st.sheet, ...f(st.sheet) } }));
 
 /** The sheet as last read, so a single result can be sent without reading thousands of rows again. */
 let sheetRows: string[][] | null = null;
 /** The row colors as last read (script version 2 and later), so only rows that differ are painted. */
 let sheetBg: string[] | null = null;
+/** A read or send of the sheet runs in the background (the automatic check, or sending a result). */
+let sheetWork = false;
 
 export async function saveSheetConfig(config: { url: string; tab: string; key?: string }): Promise<boolean> {
   try {
@@ -1426,13 +1462,26 @@ export async function saveSheetConfig(config: { url: string; tab: string; key?: 
   }
 }
 
+/** Make the sheet feed this list: the automatic check adds the sheet's people only to it. Never the practice list. */
+export async function bindSheetList(listId = engine.listId): Promise<void> {
+  const st = get();
+  if (!st.sheet.url || !listId || st.sheet.listId === listId || st.lists.find((l) => l.id === listId)?.practice) return;
+  try {
+    const c = await window.api.sheetsSaveConfig({ url: st.sheet.url, tab: st.sheet.tab, listId });
+    set((s) => ({ sheet: { ...s.sheet, ...c } }));
+  } catch {
+    /* the list is remembered next time the sheet is read */
+  }
+}
+
 /** Try the connection. Returns a line to show, or throws with the reason. */
 export async function testSheet(): Promise<string> {
   const r = await window.api.sheetsRead();
   sheetRows = r.rows;
   sheetBg = r.bg || null;
+  sync((s) => syncOk(s, 'read', Date.now()));
   const n = Math.max(0, r.rows.length - 1);
-  return `Connected to "${r.name}", tab "${r.tab}": ${n} row${n === 1 ? '' : 's'}.` + (r.version < SCRIPT_VERSION ? ' The script in the sheet is an older version. To color the rows by result, copy the script again from here, paste it over the old one, then Deploy > Manage deployments > Edit > Version: New version > Deploy.' : '');
+  return `Connected to "${r.name}", tab "${r.tab}": ${n} row${n === 1 ? '' : 's'}.` + (r.version < SCRIPT_VERSION ? ` The script in the sheet is an older version. ${oldScriptWhy(r.version)} Press Make a new script and key, copy the script again from here, paste it over the old one, then Deploy > Manage deployments > Edit > Version: New version > Deploy.` : '');
 }
 
 /** Read the sheet and open the import preview. People already in the list are updated, new ones are added. */
@@ -1443,22 +1492,34 @@ export async function sheetPull(): Promise<void> {
     const r = await window.api.sheetsRead();
     sheetRows = r.rows;
     sheetBg = r.bg || null;
+    sync((s) => syncOk(s, 'read', Date.now()));
     if (r.rows.length < 2) toast(`The tab "${r.tab}" has no rows under the header.`, 5000);
-    else openModal({ type: 'import', sourceName: `Google Sheet "${r.name}"`, rows: r.rows });
+    else openModal({ type: 'import', sourceName: `Google Sheet "${r.name}"`, rows: r.rows, fromSheet: true });
   } catch (e) {
+    sync((s) => syncError(s, 'read', errText(e), Date.now()));
     toast(errText(e), 8000);
   } finally {
     busy(false);
   }
 }
 
+/** What the rep gains by pasting the newest script over an older one. */
+function oldScriptWhy(version: number): string {
+  return version < 2
+    ? 'The new script colors the rows by result and never touches rows the dialer did not change.'
+    : 'The new script is safer: it never touches rows the dialer did not change, even when you send many results at once.';
+}
+
 let oldScriptTold = false;
-/** Say once per session that the script in the sheet is from an older version (it cannot paint rows). */
+/** Say once per session that the script in the sheet is from an older version. */
 function noteOldScript(version: number): void {
   if (oldScriptTold || version >= SCRIPT_VERSION) return;
   oldScriptTold = true;
-  toast('To color the rows in your Google Sheet by result, the script in the sheet needs an update. Open Export > Sheets setup: the steps are under "How to use it".', 12000);
+  toast(`The script in your Google Sheet needs an update. ${oldScriptWhy(version)} Open Settings > Connections > Google Sheet > Set up: the steps are under "How to use it".`, 12000);
 }
+
+/** What each column of the sheet holds: the rep's choices from the import of this sheet, else the guess. */
+const sheetColumns = (rows: string[][]) => sheetMapping(get().settings.importMaps, rows);
 
 /** Write the results of every lead in this list into its row in the sheet. */
 export async function sheetPush(): Promise<void> {
@@ -1468,7 +1529,7 @@ export async function sheetPush(): Promise<void> {
     const r = await window.api.sheetsRead();
     noteOldScript(r.version);
     sheetBg = r.bg || null;
-    const plan = planPush(r.rows, engine.leads, engine.records, get().settings.defaultCountry, undefined, sheetBg);
+    const plan = planPush(r.rows, engine.leads, engine.records, get().settings.defaultCountry, undefined, sheetBg, sheetColumns(r.rows).map);
     if (plan.missingColumns.length === 3) {
       toast('The sheet has no Status / comment, Next Call or Call 1 to Call 5 columns to write results into.', 8000);
       sheetRows = r.rows;
@@ -1477,6 +1538,11 @@ export async function sheetPush(): Promise<void> {
     const w = plan.updates.length ? await window.api.sheetsWrite(plan.updates) : { written: 0, skipped: [] };
     sheetRows = applyUpdates(r.rows, plan.updates, w.skipped);
     sheetBg = applyColors(sheetBg, plan.updates, w.skipped);
+    // Every result of this list went out, so none of them waits any more.
+    for (const [id, list] of pendingSend) if (list === engine.listId) pendingSend.delete(id);
+    if (!pendingSend.size) sendFailures = 0;
+    savePending();
+    sync((s) => ({ ...syncOk(syncOk(s, 'read', Date.now()), 'send', Date.now()), retryAt: pendingSend.size ? s.retryAt : 0 }));
     toast(
       (w.written ? `Sent results for ${w.written} lead${w.written === 1 ? '' : 's'} to the sheet.` : 'The sheet is already up to date.') +
         (plan.unmatched.length ? ` ${plan.unmatched.length} called lead${plan.unmatched.length === 1 ? ' is' : 's are'} not in the sheet.` : '') +
@@ -1485,6 +1551,7 @@ export async function sheetPush(): Promise<void> {
       8000,
     );
   } catch (e) {
+    sync((s) => syncError(s, 'send', errText(e), Date.now()));
     toast(errText(e), 8000);
   } finally {
     busy(false);
@@ -1494,77 +1561,211 @@ export async function sheetPush(): Promise<void> {
 let lastPull = Date.now();
 let pullFailed = false;
 
+/** Everything that decides whether the sheet may be read into the open list now. */
+function pullState(manual: boolean): PullState {
+  const st = get();
+  return {
+    manual,
+    every: st.settings.sheetAutoPullMin,
+    ready: sheetReady(),
+    busy: st.sheet.busy || sheetWork,
+    dialog: !!(st.modal || st.ask),
+    inCall: engine.callInProgress,
+    practice: inPractice(),
+    activeList: engine.listId,
+    sheetList: st.sheet.listId,
+    sheetListExists: st.lists.some((l) => l.id === st.sheet.listId),
+    lastPull,
+    now: Date.now(),
+  };
+}
+
+/** Why Check now did not read the sheet, in a sentence. */
+function pullBlockText(block: PullBlock): string {
+  if (block === 'not-set-up') return 'Press Save and test first, then Check now.';
+  if (block === 'busy') return 'The dialer is busy with the sheet right now. Try again in a moment.';
+  if (block === 'practice') return 'The practice list is open. The sheet is never read into it: open your own list first.';
+  if (block === 'other-list') {
+    const name = get().lists.find((l) => l.id === get().sheet.listId)?.name || 'another list';
+    return `This sheet feeds the list "${name}". Open that list to check the sheet, or press Use this list.`;
+  }
+  return '';
+}
+
+/** Read the sheet into the open list: new people are added, known ones updated. Returns what happened, in a sentence. */
+async function readSheetOnce(manual: boolean): Promise<string> {
+  const r = await window.api.sheetsRead();
+  sheetRows = r.rows;
+  sheetBg = r.bg || null;
+  sync((s) => syncOk(s, 'read', Date.now()));
+  noteOldScript(r.version);
+  const at = `Checked at ${clockTime(Date.now())}`;
+  if (r.rows.length < 2) return `${at}: the tab "${r.tab}" has no rows under the header.`;
+  // The columns are read the way the rep chose at import for this sheet (else guessed), so a column set to Work
+  // Number or Ignore stays that way.
+  const g = sheetColumns(r.rows);
+  // Without a header row the columns cannot be matched safely without the rep looking.
+  if (!g.hasHeader) return `${at}: the tab "${r.tab}" has no header row, so nothing was added. Use Add leads > Get leads from Google Sheets and choose the columns.`;
+  // The rep may have opened another list while the sheet was read.
+  const block = pullBlock({ ...pullState(true), busy: false });
+  if (block) return `${at}. ${pullBlockText(block)}`;
+  // The first list the sheet is read into is the one it feeds from now on.
+  if (!get().lists.some((l) => l.id === get().sheet.listId)) await bindSheetList(engine.listId);
+  const out = await importRows(r.rows, g.map, true, true, manual ? 'silent' : true);
+  if (!out) return `${at}: the sheet has no Mobile or Work Number column the dialer recognizes. Use Add leads > Get leads from Google Sheets and choose the columns.`;
+  return out.added + (out.updated || 0) ? `${at}. ${importSummary(out)}` : `${at}: nothing new in the sheet.`;
+}
+
 /** Read the Google Sheet by itself every so often, when that is switched on: new people are added, known ones updated. */
 async function autoPull(): Promise<void> {
-  const st = get();
-  const every = st.settings.sheetAutoPullMin;
-  if (!every || !sheetReady() || st.sheet.busy || st.modal || st.ask) return;
-  if (Date.now() - lastPull < every * 60_000 - 5000) return;
+  if (pullBlock(pullState(false))) return;
   lastPull = Date.now();
+  sheetWork = true;
   try {
-    const r = await window.api.sheetsRead();
-    sheetRows = r.rows;
-    sheetBg = r.bg || null;
-    noteOldScript(r.version);
-    if (r.rows.length < 2) return;
-    const g = guessMapping(r.rows);
-    if (!g.hasHeader) return; // without a header row the columns cannot be matched safely without the rep looking
-    await importRows(r.rows, g.map, true, true, true);
+    await readSheetOnce(false);
     pullFailed = false;
   } catch (e) {
-    if (!pullFailed) toast('Automatic Google Sheets check failed: ' + errText(e), 8000);
+    sync((s) => syncError(s, 'read', errText(e), Date.now()));
+    if (!pullFailed) toast('Automatic Google Sheets check failed: ' + errText(e) + ' The dialer tries again by itself.', 8000);
     pullFailed = true;
+  } finally {
+    sheetWork = false;
   }
 }
 
-/** For the setup screen: run the automatic check now. */
-export async function pullNow(): Promise<void> {
-  lastPull = 0;
-  await autoPull();
+/** For the setup screen: read the sheet now, even with the dialog open, and say what happened. */
+export async function pullNow(): Promise<{ ok: boolean; text: string }> {
+  const block = pullBlock(pullState(true));
+  if (block) return { ok: false, text: pullBlockText(block) };
+  busy(true);
+  try {
+    const text = await readSheetOnce(true);
+    lastPull = Date.now(); // the automatic check counts from here
+    pullFailed = false;
+    return { ok: true, text };
+  } catch (e) {
+    sync((s) => syncError(s, 'read', errText(e), Date.now()));
+    return { ok: false, text: errText(e) };
+  } finally {
+    busy(false);
+  }
 }
 
-const pendingSend = new Set<string>();
+/** Results waiting to be sent: lead id to its list. */
+const pendingSend = new Map<string, string>();
+/** Kept on this computer too, so results tapped just before the dialer closed are sent at the next start. */
+const PENDING_KEY = 'sheetPendingSend';
 let sendTimer: ReturnType<typeof setTimeout> | null = null;
-let sendFailed = false;
+/** Sends in a row that went wrong. Each one waits longer before the next try, up to 10 minutes. */
+let sendFailures = 0;
+
+function planSend(ms: number): void {
+  if (sendTimer) clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => void flushSheetSend(), ms);
+}
+
+function savePending(): void {
+  try {
+    if (pendingSend.size) localStorage.setItem(PENDING_KEY, JSON.stringify([...pendingSend]));
+    else localStorage.removeItem(PENDING_KEY);
+  } catch {
+    /* kept in memory only */
+  }
+  sync((s) => ({ ...s, pending: pendingSend.size, retryAt: pendingSend.size ? s.retryAt : 0 }));
+}
+
+/** At start: send the results that were still waiting when the dialer closed. */
+function resumeSheetSend(): void {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+    if (Array.isArray(saved)) for (const p of saved) if (Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'string') pendingSend.set(p[0], p[1]);
+  } catch {
+    /* nothing saved */
+  }
+  if (!pendingSend.size) return;
+  savePending();
+  planSend(5000);
+}
+
+/** The automatic check every minute, and sending at once when the computer is back online. */
+function startSheetSync(): void {
+  setInterval(() => void autoPull(), 60_000);
+  window.addEventListener('online', () => {
+    if (pendingSend.size) planSend(1000);
+  });
+}
 
 /** Run a tagging action, then (when switched on) send that lead's result to the sheet in the background. */
 function tagAndSend(run: () => void): void {
   const id = engine.current?.id;
   run();
   if (!id || !get().settings.sheetAutoSend || !sheetReady() || inPractice()) return;
-  pendingSend.add(id);
-  if (sendTimer) clearTimeout(sendTimer);
-  sendTimer = setTimeout(() => void flushSheetSend(), 1200);
+  pendingSend.set(id, engine.listId);
+  savePending();
+  planSend(1200);
 }
 
 async function flushSheetSend(): Promise<void> {
   sendTimer = null;
-  if (!pendingSend.size || get().sheet.busy) {
-    if (pendingSend.size) sendTimer = setTimeout(() => void flushSheetSend(), 3000);
+  if (!pendingSend.size) return;
+  if (!get().settings.sheetAutoSend || !sheetReady()) {
+    // Sending by itself was switched off: Export > Send results to Google Sheets sends everything when wanted.
+    pendingSend.clear();
+    sendFailures = 0;
+    savePending();
     return;
   }
-  const ids = new Set(pendingSend);
+  // Never two reads or writes of the sheet at once: wait for the other one.
+  if (get().sheet.busy || sheetWork) return planSend(3000);
+  sheetWork = true;
+  const batch = new Map(pendingSend);
   pendingSend.clear();
+  const failedBefore = sendFailures > 0;
+  let skipped = 0;
   try {
     const country = get().settings.defaultCountry;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (!sheetRows || attempt === 1) { // fresh rows on the second try
-        const r = await window.api.sheetsRead();
-        sheetRows = r.rows;
-        sheetBg = r.bg || null;
+    for (const listId of new Set(batch.values())) {
+      const ids = new Set([...batch].filter(([, l]) => l === listId).map(([id]) => id));
+      // A result from a list that is no longer open is sent from that list's saved leads.
+      const data = listId === engine.listId ? { leads: engine.leads, records: engine.records } : await window.api.loadList(listId).catch(() => null);
+      if (!data) continue; // the list was deleted
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (!sheetRows || attempt === 1) { // fresh rows on the second try
+          const r = await window.api.sheetsRead();
+          sheetRows = r.rows;
+          sheetBg = r.bg || null;
+        }
+        const plan = planPush(sheetRows, data.leads, data.records, country, ids, sheetBg, sheetColumns(sheetRows).map);
+        const w = plan.updates.length ? await window.api.sheetsWrite(plan.updates) : { written: 0, skipped: [] };
+        sheetRows = applyUpdates(sheetRows, plan.updates, w.skipped);
+        sheetBg = applyColors(sheetBg, plan.updates, w.skipped);
+        // A row that moved, or a lead not found in the remembered rows: read the sheet again once and retry.
+        // A lead that is still not found is simply not in the sheet, and is not tried again.
+        if (attempt === 1) skipped += w.skipped.length;
+        if (!w.skipped.length && !plan.unmatched.length) break;
       }
-      const plan = planPush(sheetRows, engine.leads, engine.records, country, ids, sheetBg);
-      const w = plan.updates.length ? await window.api.sheetsWrite(plan.updates) : { written: 0, skipped: [] };
-      sheetRows = applyUpdates(sheetRows, plan.updates, w.skipped);
-      sheetBg = applyColors(sheetBg, plan.updates, w.skipped);
-      // A row that moved, or a lead not found in the remembered rows: read the sheet again once and retry.
-      if (!w.skipped.length && !plan.unmatched.length) break;
     }
-    sendFailed = false;
+    sendFailures = 0;
+    sync((s) => ({ ...syncOk(s, 'send', Date.now()), retryAt: 0 }));
+    if (failedBefore) toast('Google Sheets works again: the waiting results were sent.', 6000);
+    if (skipped) {
+      toast(
+        `${skipped} row${skipped === 1 ? '' : 's'} changed in the sheet while the dialer was writing, so ${skipped === 1 ? 'it was' : 'they were'} left alone. ` +
+          'Use Export > Send results to Google Sheets to send again.',
+        9000,
+      );
+    }
   } catch (e) {
-    for (const id of ids) pendingSend.add(id); // keep them for the next result or the next manual send
-    if (!sendFailed) toast('Could not send to Google Sheets: ' + errText(e) + ' Results are safe in the dialer: use Export > Send results to Google Sheets later.', 9000);
-    sendFailed = true;
+    // Keep them, and try again by itself: after 1, 2, 5, then every 10 minutes. Only the first failure shows a message.
+    for (const [id, list] of batch) if (!pendingSend.has(id)) pendingSend.set(id, list);
+    sendFailures++;
+    const wait = sendRetryDelay(sendFailures);
+    if (!sendTimer) planSend(wait); // a result tapped meanwhile has already asked for a try
+    sync((s) => ({ ...syncError(s, 'send', errText(e), Date.now()), retryAt: Date.now() + wait }));
+    if (sendFailures === 1) toast('Could not send to Google Sheets: ' + errText(e) + ' The results are safe in the dialer, and it tries again by itself.', 9000);
+  } finally {
+    sheetWork = false;
+    savePending();
   }
 }
 
@@ -1693,12 +1894,18 @@ export async function addLead(fields: LeadFields): Promise<boolean> {
   return true;
 }
 
+/** What an import did: the counts of added, updated and left-out rows. */
+export type ImportOutcome = ReturnType<typeof buildLeads> & { elsewhere: number };
+
 /**
  * Bring rows into the list: new people are added, known people updated. Numbers on the do-not-call list are left out,
  * and the rep is asked about people who are already in another list. `quiet` is for the automatic Google Sheets pull:
- * no questions, and a message only when something changed.
+ * no questions, and a message only when something changed ('silent': no message, the caller says what happened).
+ * Returns the counts, or false when nothing could be imported.
  */
-export async function importRows(rows: string[][], map: FieldKey[], hasHeader: boolean, skipDuplicates: boolean, quiet = false, skipWarned = false): Promise<boolean> {
+export async function importRows(
+  rows: string[][], map: FieldKey[], hasHeader: boolean, skipDuplicates: boolean, quiet: boolean | 'silent' = false, skipWarned = false,
+): Promise<ImportOutcome | false> {
   const data = hasHeader ? rows.slice(1) : rows;
   if (!data.length) {
     if (!quiet) toast('Nothing to import yet. Paste some rows first.');
@@ -1757,9 +1964,10 @@ export async function importRows(rows: string[][], map: FieldKey[], hasHeader: b
   engine.replaceLeads(result.updates);
   engine.addLeads(leads);
   const changed = leads.length + result.updated;
-  if (!quiet) toast(importSummary({ ...result, added: leads.length, elsewhere }), result.overLimit ? 9000 : 5500);
-  else if (changed) toast(`Google Sheets: ${importSummary({ ...result, added: leads.length }).replace(/^Added/, 'added')}`, 6000);
-  return true;
+  const outcome: ImportOutcome = { ...result, added: leads.length, elsewhere };
+  if (!quiet) toast(importSummary(outcome), result.overLimit ? 9000 : 5500);
+  else if (changed && quiet !== 'silent') toast(`Google Sheets: ${importSummary(outcome).replace(/^Added/, 'added')}`, 6000);
+  return outcome;
 }
 
 export async function importFile(): Promise<void> {
@@ -1867,7 +2075,8 @@ export async function deleteLead(id: string): Promise<boolean> {
   return true;
 }
 
-export const previewNumber = (mobile: string, work: string, country: string, preferWork = false) => cleanDial(mobile, work, country, get().settings.defaultCountry, preferWork);
+/** The number a lead will dial once the Edit dialog is saved with these numbers. */
+export const previewNumber = (lead: Lead, edit: NumbersEdit) => dialAfterEdit(lead, edit, get().settings.defaultCountry);
 
 /* ---------- Settings ----------------------------------------------------------------------- */
 
