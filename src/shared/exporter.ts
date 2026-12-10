@@ -127,7 +127,8 @@ export function callLogRows(leads: Lead[], records: CallRecord[]): Cell[][] {
         l?.title || '',
         l?.industry || '',
         l?.country || '',
-        l?.number || '',
+        // The number this call went to. Calls saved before 1.22 did not keep it: those show the lead's number.
+        r.number || l?.number || '',
         r.status,
         r.durationSec,
         r.note,

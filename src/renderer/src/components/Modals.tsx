@@ -14,13 +14,13 @@ import { MAX_LEADS_PER_LIST, TEXT_SIZES, uid } from '../../../shared/types';
 import { EmailDraftModal, ImprovePitchModal, ResultsModal, StaleModal, ClaudeWriteModal, CoachModal, KeysModal, PipelineModal, PlanModal, ReasonModal } from './Extras';
 import { TAILOR_MODELS } from '../../../shared/tailor';
 import { sheetsScript } from '../../../shared/sheetsScript';
-import { isScriptUrl } from '../../../shared/sheetsync';
+import { isScriptUrl, syncLines } from '../../../shared/sheetsync';
 import { STATUSES } from '../../../shared/statuses';
 import type { Settings, StatusKey } from '../../../shared/types';
 import { setMeetingOutcome } from '../store';
 import {
   backup, changeDataFolder, closeModal, deleteLead, engine, importRows, previewNumber, restore, saveLead, saveSettings,
-  dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
+  bindSheetList, dncAddNumber, dncRemove, emailLead, pullNow, saveClaudeConfig, saveEmailTemplates, saveSheetConfig, snoozeLead, tagCallback, testDial,
   testSheet, toast, useApp, agendaNow, goToLead, isOnDnc, restoreAuto, saveObjections, searchEverywhere,
   checkUpdates, openModal, saveReport, startTour, type ModalState, pickBackupFolder,
 } from '../store';
@@ -109,7 +109,7 @@ export function AskDialog() {
 
 /* ---------- Paste / import -------------------------------------------------------- */
 
-function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows?: string[][] }) {
+function ImportModal({ sourceName, rows: fileRows, fromSheet }: { sourceName?: string; rows?: string[][]; fromSheet?: boolean }) {
   const defaultSkip = useApp((s) => s.settings.skipDuplicates);
   const [text, setText] = useState('');
   const [hasHeader, setHasHeader] = useState(false);
@@ -147,7 +147,12 @@ function ImportModal({ sourceName, rows: fileRows }: { sourceName?: string; rows
     });
   }, [checkRows, mapKey, hasHeader, skipDup, skipWarned, defaultCountry, dncCount]); // eslint-disable-line react-hooks/exhaustive-deps
   const doImport = () => {
-    void importRows(parsed, mapping, hasHeader, skipDup, false, skipWarned).then((ok) => ok && closeModal());
+    void importRows(parsed, mapping, hasHeader, skipDup, false, skipWarned).then((ok) => {
+      if (!ok) return;
+      // Leads got from the Google Sheet: the automatic check keeps feeding this list.
+      if (fromSheet) void bindSheetList();
+      closeModal();
+    });
   };
 
   return (
@@ -441,7 +446,8 @@ function EditLeadModal({ leadId }: { leadId: string }) {
   }));
   if (!lead) return null;
   const calling = lead.status === 'Calling';
-  const clean = previewNumber(f.mobileRaw, f.workRaw, f.country, !!lead.dialWork && /\d/.test(f.mobileRaw));
+  // The same rule as saving: a new mobile is dialed even when the lead was on its work number.
+  const clean = previewNumber(lead, f);
   const history = engine.records.filter((r) => r.leadId === lead.id);
   const field = (k: keyof typeof f) => ({
     value: f[k] as string,
@@ -482,7 +488,7 @@ function EditLeadModal({ leadId }: { leadId: string }) {
         <div>
           <input id="e_work" style={{ width: '100%' }} {...field('workRaw')} />
           <div className="small muted" style={{ marginTop: 3 }} data-testid="edit-clean">
-            {clean.number ? `Will dial ${clean.number}${clean.source === 'work' ? ' (work number, no mobile)' : ''}${clean.warning ? '. ' + clean.warning : ''}` : clean.warning}
+            {clean.number ? `Will dial ${clean.number}${clean.source === 'work' ? (clean.dialWork ? ' (work number)' : ' (work number, no mobile)') : ''}${clean.warning ? '. ' + clean.warning : ''}` : clean.warning}
           </div>
         </div>
         <label htmlFor="e_email">Email</label><input id="e_email" {...field('email')} />
@@ -1506,7 +1512,26 @@ function SheetsModal() {
   const [key, setKey] = useState(() => (sheet.hasKey ? '' : randomKey()));
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [working, setWorking] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<{ ok: boolean; text: string } | null>(null);
   const newKey = key !== '';
+  const lists = useApp((s) => s.lists);
+  const activeListId = useApp((s) => s.activeListId);
+  const fed = lists.find((l) => l.id === sheet.listId);
+  const here = lists.find((l) => l.id === activeListId);
+  const status = syncLines(sheet);
+
+  const checkNow = async () => {
+    // Check now reads with the saved connection: changes typed above are not used until they are saved.
+    if (url.trim() !== sheet.url || tab.trim() !== sheet.tab) {
+      setChecked({ ok: false, text: 'Press Save and test first, then Check now.' });
+      return;
+    }
+    setChecking(true);
+    setChecked(null);
+    setChecked(await pullNow());
+    setChecking(false);
+  };
 
   const copyScript = async () => {
     if (!newKey) return;
@@ -1584,14 +1609,15 @@ function SheetsModal() {
         {result && <p className={result.ok ? '' : 'err'} data-testid="sheets-result" style={{ marginTop: 10 }}>{result.text}</p>}
         <h4>4. How to use it</h4>
         <ul>
-          <li><b>Sheet &gt; Get leads from Google Sheets</b> reads the tab. New people are added and people already in the list are updated.</li>
-          <li><b>Sheet &gt; Send results to Google Sheets</b> writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each lead's row.</li>
+          <li><b>Add leads &gt; Get leads from Google Sheets</b> reads the tab. New people are added and people already in the list are updated.</li>
+          <li><b>Export &gt; Send results to Google Sheets</b> writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each lead's row.</li>
           <li data-testid="sheets-colors">
             <b>Row colors:</b> each row is painted in the color of its result: Not Interested red, Wrong Number grey, Pitched green, Meeting Booked blue,
             Callback yellow, No Answer orange, Voicemail purple.
           </li>
           <li>
-            <b>Script from before version 1.21?</b> Colors need the new script. Press <b>Make a new script and key</b> and <b>Copy the script</b> above, paste
+            <b>Script from before version 1.22?</b> Paste the new one: it colors the rows faster, never touches rows the dialer did not change, and
+            says what went wrong when Google has a problem. Press <b>Make a new script and key</b> and <b>Copy the script</b> above, paste
             it over the old one in Apps Script and press Save. Then <b>Deploy &gt; Manage deployments &gt; Edit (the pencil) &gt; Version: New version &gt;
             Deploy</b>. The Web app URL stays the same. Back here press <b>Save and test</b>.
           </li>
@@ -1614,12 +1640,29 @@ function SheetsModal() {
             <option value={30}>Every 30 minutes</option>
             <option value={60}>Every hour</option>
           </select>{' '}
-          <button data-testid="sheets-pullnow" onClick={() => void pullNow()}>Check now</button>
+          <button data-testid="sheets-pullnow" disabled={checking || working || sheet.busy} onClick={() => void checkNow()}>{checking ? 'Checking…' : 'Check now'}</button>
         </label>
         <p className="small muted" style={{ marginTop: 4 }}>
           The automatic check adds new people and updates known ones without asking. It needs a header row in the sheet, and it waits while a
-          dialog is open.
+          dialog is open or a call is going on. Check now reads the sheet right away.
         </p>
+        {checked && <p className={'small' + (checked.ok ? '' : ' err')} data-testid="sheets-checked" style={{ marginTop: 4 }}>{checked.text}</p>}
+        {sheet.url && (
+          <p className="small" data-testid="sheets-list" style={{ marginTop: 4 }}>
+            {fed ? <>New people from the sheet go into the list <b>{fed.name}</b>, and only when it is open.</> : 'New people from the sheet go into the first list you get leads into.'}
+            {fed && here && here.id !== fed.id && !here.practice && (
+              <>
+                {' '}
+                <button data-testid="sheets-uselist" onClick={() => void bindSheetList(here.id)}>Use this list ({here.name}) instead</button>
+              </>
+            )}
+          </p>
+        )}
+        {sheet.url && (
+          <div className={'small' + (sheet.error ? ' err' : ' muted')} data-testid="sheets-status" style={{ marginTop: 8 }}>
+            {status.map((line) => <div key={line}>{line}</div>)}
+          </div>
+        )}
         <p className="small muted" style={{ marginTop: 8 }}>
           The key is stored on this computer, protected by Windows. Anyone who has both the Web app URL and the key could read and change
           this tab, so do not share them. To cut the connection, delete the deployment in Apps Script.
@@ -1755,7 +1798,7 @@ export function Modals() {
   const modal = useApp((s) => s.modal);
   useApp((s) => s.v);
   if (!modal) return null;
-  if (modal.type === 'import') return <ImportModal sourceName={modal.sourceName} rows={modal.rows} />;
+  if (modal.type === 'import') return <ImportModal sourceName={modal.sourceName} rows={modal.rows} fromSheet={modal.fromSheet} />;
   if (modal.type === 'edit') return <EditLeadModal leadId={modal.leadId} />;
   if (modal.type === 'callback') return <CallbackModal status={modal.status} keeps={modal.keeps} />;
   if (modal.type === 'settings') return <SettingsModal />;

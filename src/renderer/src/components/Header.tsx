@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { groupAgenda } from '../../../shared/daily';
+import { syncChip } from '../../../shared/sheetsync';
 import {
   agendaNow, clearLeads, deleteList, dismissBulkUndo, dismissSetup, duplicateList, exportList, importFile, installUpdate, checkUpdates, newList, openModal,
   renameList, requeueNoAnswer, resetStatuses, sheetPull, sheetPush, startPractice, startTour, switchList, testDial, togglePitch, toggleSimple, undoBulk, useApp,
@@ -39,7 +40,11 @@ export function Header() {
   const testMode = useApp((s) => s.settings.testMode);
   const practice = !!lists.find((l) => l.id === activeListId)?.practice;
   const pitchOpen = useApp((s) => s.settings.pitchOpen);
-  const sheetBusy = useApp((s) => s.sheet.busy);
+  const sheet = useApp((s) => s.sheet);
+  const sheetBusy = sheet.busy;
+  const sheetOn = !!sheet.url && sheet.hasKey;
+  // Shown only with a sheet connected and something to say. A problem shows in Simple view too.
+  const chip = sheetOn ? syncChip(sheet) : null;
   const simple = useApp((s) => s.settings.simpleMode);
   const version = useApp((s) => s.boot?.appVersion || '');
   const update = useApp((s) => s.update);
@@ -102,6 +107,11 @@ export function Header() {
         </Dropdown>
       </div>
       <div className="spacer" />
+      {chip && (
+        <button className={'sheetChip ' + chip.tone + (chip.tone === 'ok' ? ' adv' : '')} data-testid="sheet-chip" title={chip.title} onClick={() => openModal({ type: 'sheets' })}>
+          {chip.text}
+        </button>
+      )}
       <div className="actions">
         <button data-testid="btn-agenda" className={ag.overdue.length ? 'attn' : ''} title="Callbacks, follow-ups and meetings that are due, from every list. Key: A" onClick={() => openModal({ type: 'agenda' })}>
           Agenda{dueToday ? <span className="badge" data-testid="agenda-badge">{dueToday}</span> : null}
@@ -123,8 +133,9 @@ export function Header() {
           <hr />
           <button role="menuitem" onClick={() => void exportList('log-xlsx')}>Call log, one row per call (.xlsx)</button>
           <button role="menuitem" onClick={() => void exportList('log-csv')}>Call log, one row per call (CSV)</button>
-          <hr className="adv" />
-          <button role="menuitem" className="adv" data-testid="sheet-push" disabled={sheetBusy} onClick={() => void sheetPush()}>Send results to Google Sheets</button>
+          {/* With a sheet connected, sending results by hand stays in Simple view too: the messages about the sheet point here. */}
+          <hr className={sheetOn ? '' : 'adv'} />
+          <button role="menuitem" className={sheetOn ? '' : 'adv'} data-testid="sheet-push" disabled={sheetBusy} onClick={() => void sheetPush()}>Send results to Google Sheets</button>
           <button role="menuitem" className="adv" data-testid="sheet-setup" onClick={() => openModal({ type: 'sheets' })}>Set up Google Sheets…</button>
         </Dropdown>
         <button data-testid="btn-pitch" className={pitchOpen ? 'primary' : ''} title="Show or hide your pitch script. Key: T" onClick={togglePitch}>Pitch</button>

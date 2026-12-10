@@ -236,6 +236,18 @@ describe('today, agenda, search and the work number choice', () => {
     expect(store.loadList('L1').leads[0].dialWork).toBe(true);
     store.close();
   });
+  it('1.22: keeps where the round of calls started, and the upgrade starts every lead at 0', () => {
+    const file = tmpDb();
+    createV1(file);
+    const store = new Store(file);
+    const lead = store.loadList('L1').leads[0];
+    expect(lead.roundStart).toBe(0);
+    store.saveLeads([{ ...lead, attempts: 6, roundStart: 4 }]);
+    expect(store.loadList('L1').leads[0]).toMatchObject({ attempts: 6, roundStart: 4 });
+    store.saveLeads([{ ...lead, roundStart: undefined }]);
+    expect(store.loadList('L1').leads[0].roundStart).toBe(0);
+    store.close();
+  });
   it('1.21: settings saved with the sheet check on Never move to every 5 minutes once', () => {
     const file = tmpDb();
     const store = new Store(file);
@@ -250,5 +262,20 @@ describe('today, agenda, search and the work number choice', () => {
     const again = new Store(file);
     expect(again.getSettings().sheetAutoPullMin).toBe(0);
     again.close();
+  });
+});
+
+describe('1.22: a reason in the rep\'s own words', () => {
+  it('keeps all 80 characters in the call record and in My results', () => {
+    const store = new Store(tmpDb());
+    const listId = store.getActiveListId();
+    const l = makeLead({ name: 'Ana', mobile: '+359884127730' }, listId, 1);
+    store.saveLeads([l]);
+    const reason = 'Uses SAP Business One already, contract runs until 2028, ask again in Q3 2028!!!';
+    expect(reason).toHaveLength(80);
+    store.addRecord({ id: 'r1', leadId: l.id, listId, startedAt: 1000, endedAt: 2000, durationSec: 1, status: 'Not Interested', note: '', source: 'uri', reason: reason + ' cut' });
+    expect(store.loadList(listId).records[0].reason).toBe(reason);
+    expect(store.resultRows(0)[0].reason).toBe(reason);
+    store.close();
   });
 });

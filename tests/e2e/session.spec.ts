@@ -448,6 +448,64 @@ test('Wrong Number on the mobile: the lead stays and its work number is called',
   expect(await a.dialed()).toEqual(['tel:+359884127730', 'tel:+359884127731', 'tel:+35925550100']);
 });
 
+test('1.22: a mobile marked wrong stays visible, struck through, and is not redialed by accident', async () => {
+  const { page } = a;
+  await pasteList(page, [
+    'Name\tCountry\tMobile\tWork Number',
+    'Has Both\tBulgaria\t0884127730\t02 555 0100',
+    'Mobile Only\tBulgaria\t0884127731\t',
+  ].join('\n'));
+  await key(page, 'p');
+  await key(page, '6');
+  await expect(currentName(page)).toHaveText('Mobile Only');
+  // The list still shows the old mobile, greyed and struck through, next to the work number that is called now.
+  const row = rows(page).filter({ hasText: 'Has Both' });
+  await expect(row.getByTestId('lead-mobile')).toHaveText('0884127730');
+  await expect(row.getByTestId('lead-mobile')).toHaveClass(/struck/);
+  await expect(row.getByTestId('lead-mobile')).toHaveAttribute('title', 'Marked as a wrong number: the work number is called');
+  await expect(row.getByTestId('lead-work')).toHaveAttribute('title', 'The dialer calls this work number');
+  await key(page, '6');
+  await expect(currentName(page)).toHaveText('Has Both');
+  await expect(page.getByTestId('current-number')).toHaveText('+35925550100');
+  // The card says the mobile was wrong, and asks before going back to it.
+  await expect(page.getByTestId('mobile-wrong')).toHaveText('(marked wrong)');
+  await page.getByTestId('use-mobile').click();
+  await expect(page.getByTestId('ask-dialog')).toContainText('was marked as a wrong number');
+  await page.getByTestId('ask-cancel').click();
+  await expect(page.getByTestId('current-number')).toHaveText('+35925550100');
+  expect(await a.dialed()).toEqual(['tel:+359884127730', 'tel:+359884127731', 'tel:+35925550100']);
+});
+
+test('1.22: a new mobile typed in Edit is called, although the lead was moved to its work number', async () => {
+  const { page } = a;
+  await pasteList(page, [
+    'Name\tCountry\tMobile\tWork Number',
+    'Has Both\tBulgaria\t0884127730\t02 555 0100',
+    'Mobile Only\tBulgaria\t0884127731\t',
+  ].join('\n'));
+  await key(page, 'p');
+  await expect(currentName(page)).toHaveText('Has Both');
+  await key(page, '6');
+  await expect(toastText(page)).toContainText('Has Both: Wrong Number (the mobile was wrong: the work number will be called)');
+  await expect(currentName(page)).toHaveText('Mobile Only');
+
+  await rows(page).filter({ hasText: 'Has Both' }).getByTestId('row-edit').click();
+  await expect(page.getByTestId('edit-clean')).toHaveText('Will dial +35925550100 (work number)');
+  // The same wrong mobile written another way is not a new number.
+  await page.locator('#e_mobile').fill('+359 88 412 7730');
+  await expect(page.getByTestId('edit-clean')).toHaveText('Will dial +35925550100 (work number)');
+  await page.locator('#e_mobile').fill('0884 127 799');
+  await expect(page.getByTestId('edit-clean')).toHaveText('Will dial +359884127799');
+  await page.getByTestId('edit-save').click();
+  await expect(page.getByTestId('edit-modal')).toHaveCount(0);
+
+  await key(page, '6');
+  await expect(toastText(page)).toContainText('Mobile Only: Wrong Number (removed from the list)');
+  await expect(currentName(page)).toHaveText('Has Both');
+  await expect(page.getByTestId('current-number')).toHaveText('+359884127799');
+  expect(await a.dialed()).toEqual(['tel:+359884127730', 'tel:+359884127731', 'tel:+359884127799']);
+});
+
 test('mobile is always dialed when there is one; otherwise the work number', async () => {
   const { page } = a;
   await pasteList(page, [

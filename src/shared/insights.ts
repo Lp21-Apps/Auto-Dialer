@@ -96,7 +96,7 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
   };
   const hours = new Map<number, { calls: number; conv: number }>();
   const countries = new Map<string, { country: string; calls: number; conversations: number; pitches: number }>();
-  const reasons = new Map<string, number>();
+  const reasons = new Map<string, { reason: string; count: number }>();
   const industries = new Map<string, { industry: string; calls: number; conversations: number; pitches: number; meetings: number }>();
   for (const row of rows) {
     if (row.startedAt > now + DAY_MS) continue;
@@ -140,9 +140,13 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
     if (pitch) c.pitches++;
     countries.set(key, c);
     if (row.status === 'Not Interested') {
-      const why = (row.reason || '').trim();
-      if (why) reasons.set(why, (reasons.get(why) || 0) + 1);
-      else r.noReason++;
+      // The same reason typed with other capitals or spaces counts once, under the first spelling seen.
+      const why = (row.reason || '').trim().replace(/\s+/g, ' ');
+      const k = why.toLowerCase();
+      if (why) {
+        const seen = reasons.get(k);
+        reasons.set(k, { reason: seen?.reason || why, count: (seen?.count || 0) + 1 });
+      } else r.noReason++;
     }
     const ik = normKey(row.industry || '') || '-';
     const ind = industries.get(ik) || { industry: (row.industry || '').trim() || 'No industry', calls: 0, conversations: 0, pitches: 0, meetings: 0 };
@@ -168,7 +172,7 @@ export function results(rows: ResultRow[], days: number, now = Date.now()): Resu
     .map((c) => ({ ...c, rate: c.conversations / c.calls }))
     .sort((a, b) => b.calls - a.calls || a.industry.localeCompare(b.industry))
     .slice(0, 8);
-  r.reasons = [...reasons.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)).slice(0, 8);
+  r.reasons = [...reasons.values()].sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)).slice(0, 8);
   r.activeDays = points.filter((p) => p.calls > 0).length;
   r.bestDay = points.reduce<DayPoint | null>((best, p) => (p.calls > 0 && (!best || p.calls > best.calls) ? p : best), null);
   return r;
@@ -301,6 +305,7 @@ export function requeued(l: Lead, now = Date.now()): Lead {
     prevStatus: null,
     pendingRetry: false,
     attempts: 0,
+    roundStart: 0,
     holdUntil: null,
     callbackAt: null,
     dialWork: false,

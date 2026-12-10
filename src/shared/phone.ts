@@ -80,6 +80,66 @@ export function cleanDial(mobileRaw: unknown, workRaw: unknown, country?: unknow
   return { number: '', warning: 'No number', source: '' };
 }
 
+/**
+ * Two cleaned numbers are the same phone. Also when one was written without its country code
+ * ("0884127730" and "+359884127730"), so the same number in another format never counts as a new number.
+ */
+export function sameNumber(a: unknown, b: unknown): boolean {
+  const da = String(a ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  const db = String(b ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  if (!da || !db) return false;
+  if (da === db) return true;
+  const [short, long] = da.length <= db.length ? [da, db] : [db, da];
+  // The longer one is the shorter one with a country code (1 to 3 digits) in front.
+  return short.length >= 7 && long.length - short.length <= 3 && long.endsWith(short);
+}
+
+export interface NumbersEdit {
+  mobileRaw: string;
+  workRaw: string;
+  country: string;
+}
+
+export interface EditDial extends DialResult {
+  /** The lead dials its work number although it has a mobile. */
+  dialWork: boolean;
+  /** A different mobile was given (not the same one written another way). */
+  mobileChanged: boolean;
+  /** The work number was given, taken away or changed (not just written another way). */
+  workChanged: boolean;
+}
+
+/**
+ * The number a lead dials after its mobile or work number was edited: by hand in Edit, or by an import or the sheet.
+ *  - A new mobile is dialed, even when the lead was on its work number: that number was never called.
+ *  - A Wrong Number lead whose mobile stayed the same and that got a new work number is switched to the work number.
+ *  - Otherwise the lead keeps its choice of the work number while it has a mobile and a work number.
+ * @param blocked numbers on the do-not-call list: a Wrong Number lead is not switched to one of them.
+ */
+export function dialAfterEdit(
+  lead: { mobileRaw: string; workRaw: string; country: string; number: string; status?: string; dialWork?: boolean },
+  edit: NumbersEdit,
+  defaultCountry?: unknown,
+  blocked?: (number: string) => boolean,
+): EditDial {
+  const cleaned = (raw: string, country: string) => (/\d/.test(raw) ? cleanNumber(raw, country, defaultCountry).number : '');
+  const differs = (a: string, b: string) => a !== b && !(a && b && sameNumber(a, b));
+  const newMobile = cleaned(edit.mobileRaw, edit.country);
+  const mobileChanged = !!newMobile && differs(newMobile, cleaned(lead.mobileRaw, lead.country));
+  const workChanged = differs(cleaned(edit.workRaw, edit.country), cleaned(lead.workRaw, lead.country));
+  let viaWork = !!lead.dialWork && !mobileChanged;
+  let dial = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, defaultCountry, viaWork);
+  if (lead.status === 'Wrong Number' && !mobileChanged && workChanged && dial.source !== 'work' && sameNumber(dial.number, lead.number)) {
+    // The mobile was the wrong one and a work number was given: that is the number to try now.
+    const work = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, defaultCountry, true);
+    if (work.source === 'work' && work.number && !sameNumber(work.number, lead.number) && !blocked?.(work.number)) {
+      dial = work;
+      viaWork = true;
+    }
+  }
+  return { ...dial, dialWork: viaWork && dial.source === 'work' && /\d/.test(edit.mobileRaw), mobileChanged, workChanged };
+}
+
 /** True when the lead has no mobile, so its work number is the one dialed. */
 export const dialsWorkNumber = (l: { mobileRaw: string; workRaw: string; dialWork?: boolean }): boolean =>
   /\d/.test(l.workRaw) && (!!l.dialWork || !/\d/.test(l.mobileRaw));

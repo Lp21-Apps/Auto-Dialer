@@ -1,8 +1,8 @@
-import { cleanDial, hasBothNumbers, recleanLead } from './phone';
+import { cleanDial, dialAfterEdit, hasBothNumbers, recleanLead, sameNumber } from './phone';
 import { inCallingHours, nextOpening } from './hours';
 import { retryTime, retryWaitText } from './retry';
 import { isCallbackDue, isOnHold, isOpen, statusDef } from './statuses';
-import { HOLD_AFTER_CALLS, HOLD_DAYS, HOLD_MS, uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
+import { HOLD_AFTER_CALLS, HOLD_DAYS, HOLD_MS, NO_REASONS, REASON_MAX, uid, type CallRecord, type DialSource, type Lead, type Settings, type StatusKey } from './types';
 
 export interface SessionState {
   /** Session active */
@@ -72,6 +72,8 @@ interface UndoEntry {
   sessionCalls: number;
   /** This result switched the lead to its work number. */
   toWork?: boolean;
+  /** This result put the lead's wrong mobile on the do-not-call list. */
+  blockedMobile?: string;
 }
 
 export interface LeadEdit {
@@ -145,6 +147,11 @@ export class SessionEngine {
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Short wait between hanging up and dialing the next lead. */
   private advanceTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Due callbacks the rep skipped in this sitting. They wait until the other leads have been called, instead of coming
+   * straight back after the next call. Cleared on a new Start and when the list changes.
+   */
+  private skippedDue = new Set<string>();
 
   constructor(private host: EngineHost) {}
 
@@ -172,6 +179,7 @@ export class SessionEngine {
     this.records = [...records];
     this.releaseExpiredHolds(true);
     this.undoStack = [];
+    this.skippedDue.clear();
     Object.assign(this.state, {
       running: false, paused: false, currentLeadId: null, dialed: false, callStartedAt: 0, countdown: null, notes: '', undoDepth: 0,
     });
@@ -181,6 +189,7 @@ export class SessionEngine {
   /** Stop the session and release the current call, before switching lists. */
   unload(): void {
     this.releaseCurrent();
+    this.skippedDue.clear();
     this.state.running = false;
     this.state.paused = false;
     this.state.notes = '';
@@ -200,17 +209,26 @@ export class SessionEngine {
   }
 
   /**
+   * 0. A callback whose time has come, unless the rep skipped it in this sitting.
    * 1. First lead in list order with status Queued (with "mobiles first": those with a mobile before work-only leads).
    * 2. Otherwise the first lead waiting for a retry.
-   * 3. Never the lead just tagged or skipped.
+   * 3. Otherwise a due callback the rep skipped.
+   * Never the lead just tagged or skipped, and never a number on the do-not-call list.
    */
   pickNext(excludeId?: string | null): Lead | null {
     const L = excludeId ? this.leads.filter((l) => l.id !== excludeId) : this.leads;
     // 0. A callback whose agreed time has come goes first, the most overdue one at the front,
     //    whatever the rep is filtering on: that time was agreed with the person.
     const now = this.now();
-    const due = L.filter((l) => isCallbackDue(l, now)).sort((a, b) => a.callbackAt! - b.callbackAt!)[0];
+    const dueAll = L.filter((l) => this.dueNow(l, now)).sort((a, b) => a.callbackAt! - b.callbackAt!);
+    const due = dueAll.find((l) => !this.skippedDue.has(l.id));
     if (due) return due;
+    // 3. A skipped callback is still due: it comes back once nothing else can be called.
+    return this.pickRest(L, now) || dueAll[0] || null;
+  }
+
+  /** Steps 1 and 2 of pickNext: Queued leads and retries, in the order and selection the rep sees. */
+  private pickRest(L: Lead[], now: number): Lead | null {
     // The rest follows the order and selection the rep sees.
     const pool = this.host.callOrder ? this.host.callOrder(L) : L;
     // 1 and 2. Queued leads, then retries, but only those whose own local time is inside calling hours.
@@ -297,10 +315,15 @@ export class SessionEngine {
     return { count, readyAt };
   }
 
-  /** Callbacks whose time has come, most overdue first. */
+  /** Callbacks whose time has come, most overdue first. Not those whose number is on the do-not-call list. */
   dueCallbacks(): Lead[] {
     const now = this.now();
-    return this.leads.filter((l) => isCallbackDue(l, now)).sort((a, b) => a.callbackAt! - b.callbackAt!);
+    return this.leads.filter((l) => this.dueNow(l, now)).sort((a, b) => a.callbackAt! - b.callbackAt!);
+  }
+
+  /** A callback that is due and may be dialed: its number is not on the do-not-call list. */
+  private dueNow(l: Lead, now: number): boolean {
+    return isCallbackDue(l, now) && !this.host.isBlocked?.(l);
   }
 
   nextPosition(): number {
@@ -463,6 +486,8 @@ export class SessionEngine {
     }
     this.state.running = true;
     this.state.paused = false;
+    // A new Start: callbacks skipped earlier go first again.
+    this.skippedDue.clear();
     if (!this.state.sessionStartedAt) this.state.sessionStartedAt = this.now();
     if (this.current) {
       // a manual call is already in progress: do not dial again
@@ -519,6 +544,8 @@ export class SessionEngine {
     const l = this.current;
     if (!l) return;
     this.releaseCurrent();
+    // A due callback is not put first again after the next call: it waits until the other leads have been called.
+    if (isCallbackDue(this.leads.find((x) => x.id === l.id) || l, this.now())) this.skippedDue.add(l.id);
     const moved = this.moveToEnd(l.id)!;
     this.host.saveLeads([moved]);
     this.state.notes = '';
@@ -539,6 +566,7 @@ export class SessionEngine {
       this.releaseCurrent();
       this.state.notes = '';
     }
+    this.skippedDue.delete(id);
     const next = this.patch(id, { holdUntil: until, pendingRetry: false, callbackAt: null })!;
     this.host.saveLeads([next]);
     this.host.toast(`${label(next)} snoozed until ${fmtWhen(until).slice(0, 10)}.`);
@@ -566,6 +594,7 @@ export class SessionEngine {
     const l = this.leads.find((x) => x.id === id);
     if (!l) return;
     const c = this.current;
+    this.skippedDue.delete(id);
     if (c && c.id === id) {
       this.redial();
       return;
@@ -611,9 +640,12 @@ export class SessionEngine {
       return;
     }
     const durationSec = Math.max(0, Math.round((now - this.state.callStartedAt) / 1000));
-    const reason = String(opts.reason || '').trim().slice(0, 60);
+    this.skippedDue.delete(l.id);
+    const reason = String(opts.reason || '').trim().slice(0, REASON_MAX);
     // The reason is part of the note too, so it shows in the history, the exports and the CRM sheet.
-    const note = [this.state.notes.trim(), reason ? 'Reason: ' + reason.toLowerCase() : ''].filter(Boolean).join(' | ');
+    // One of the fixed reasons reads as part of a sentence; the rep's own words are kept as typed.
+    const fixedReason = (NO_REASONS as readonly string[]).includes(reason);
+    const note = [this.state.notes.trim(), reason ? 'Reason: ' + (fixedReason ? reason.toLowerCase() : reason) : ''].filter(Boolean).join(' | ');
     const record: CallRecord = {
       id: uid(),
       leadId: l.id,
@@ -627,6 +659,8 @@ export class SessionEngine {
       userName: settings.repName || undefined,
       script: this.host.scriptName?.() || undefined,
       reason: reason || undefined,
+      // The number this call went to. The lead may switch to its work number below, so it is taken now.
+      number: l.number || undefined,
     };
 
     this.undoStack.push({
@@ -640,7 +674,8 @@ export class SessionEngine {
 
     const attempts = (l.attempts || 0) + 1;
     // Calls are counted in rounds of 5. A round that ends without a pitch puts the lead on hold for two weeks.
-    const inRound = attempts % HOLD_AFTER_CALLS || HOLD_AFTER_CALLS;
+    // A round starts again when the lead got a new number (roundStart): the calls on the old number do not count.
+    const inRound = Math.max(1, attempts - (l.roundStart || 0)) % HOLD_AFTER_CALLS || HOLD_AFTER_CALLS;
     const hold = inRound === HOLD_AFTER_CALLS && !def.noHold && !def.removes;
     const retry = !hold && !!def.retryable && settings.retryNoAnswer && inRound < settings.maxAttempts;
     // A Pitched lead that does not answer a later call stays Pitched. A scheduled follow-up moves on by a day.
@@ -666,7 +701,11 @@ export class SessionEngine {
     const toWork = fallback || wrongMobile;
     const maybeWork = toWork ? cleanDial(l.mobileRaw, l.workRaw, l.country, settings.defaultCountry, true) : null;
     // Not when the work number is on the do-not-call list: the lead would never be dialed again.
-    const work = maybeWork && maybeWork.source === 'work' && !this.host.isBlocked?.({ ...l, number: maybeWork.number }) ? maybeWork : null;
+    // Not when the work number is the same number as the mobile (CRM sheets often copy one number into both columns).
+    const work =
+      maybeWork && maybeWork.source === 'work' && !sameNumber(maybeWork.number, l.number) && !this.host.isBlocked?.({ ...l, number: maybeWork.number })
+        ? maybeWork
+        : null;
     if (work?.source === 'work') this.undoStack[this.undoStack.length - 1].toWork = true;
     // The mobile was wrong and the work number can be called: the lead waits in the queue for a call on that number.
     const tryWork = wrongMobile && !!work;
@@ -674,6 +713,8 @@ export class SessionEngine {
     const allNotes = [l.notes, note, wrongNote].filter(Boolean).join(' | ');
     const tagged = this.patch(l.id, {
       ...(work && work.source === 'work' ? { dialWork: true, number: work.number, numberWarning: work.warning } : {}),
+      // The work number was never called: it gets a full round of its own.
+      ...(tryWork ? { roundStart: attempts } : {}),
       attempts,
       status: tryWork ? 'Queued' : finalStatus,
       prevStatus: null,
@@ -697,6 +738,12 @@ export class SessionEngine {
     this.host.saveLeads([tagged]);
     this.host.addRecord(record);
     if (def.removes && !sticky && !tryWork) this.host.block?.(tagged, status);
+    // The lead moves on to its work number, but the wrong mobile goes on the do-not-call list, so it is never called
+    // again: not from this lead, not from another list or import.
+    if (tryWork) {
+      this.host.block?.({ ...tagged, number: l.number }, status);
+      this.undoStack[this.undoStack.length - 1].blockedMobile = l.number;
+    }
     this.host.tagged?.();
     const word = statusDef(finalStatus)?.scheduleWord || 'callback';
     const detail = sticky && kept?.noAutoCall
@@ -716,7 +763,9 @@ export class SessionEngine {
             : tagged.callbackAt
               ? ` (${word === 'meeting' ? 'meeting' : word === 'follow-up' ? 'follow up' : 'call back'} ${fmtWhen(tagged.callbackAt)})`
               : '';
-    this.host.toast(`${label(tagged)}: ${status}${detail}`, hold || sticky ? 5000 : undefined);
+    // Longer when the app did something other than what was pressed: the work number is called next.
+    const toWorkNow = tryWork || (retry && !sticky && tagged.dialWork && !l.dialWork);
+    this.host.toast(`${label(tagged)}: ${status}${detail}`, hold || sticky || toWorkNow ? 5000 : undefined);
     const advance = () => {
       this.advanceTimer = null;
       if (this.state.running && !this.state.paused && !this.current) this.goNext(tagged.id);
@@ -788,6 +837,7 @@ export class SessionEngine {
       callbackAt: u.lead.callbackAt,
       totalCallSeconds: u.lead.totalCallSeconds,
       position: u.lead.position,
+      roundStart: u.lead.roundStart,
       // The result had moved the lead to its work number: back to the mobile.
       ...(u.toWork && existing.dialWork ? { dialWork: false, ...numberOf(existing, this.host.settings().defaultCountry) } : {}),
     })!;
@@ -802,6 +852,7 @@ export class SessionEngine {
     this.host.saveLeads([restored]);
     this.host.deleteRecords([u.recordId]);
     if (statusDef(existing.status)?.removes) this.host.unblock?.(restored);
+    if (u.blockedMobile) this.host.unblock?.({ ...restored, number: u.blockedMobile });
     this.host.changed();
     this.host.focusLead?.(restored.id);
     this.host.toast('Undone. Auto-dial is paused: tag this call again, then Resume.', 5000);
@@ -837,27 +888,20 @@ export class SessionEngine {
     const l = this.leads.find((x) => x.id === id);
     if (!l) return;
     const country = this.host.settings().defaultCountry;
-    let dial = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, country, !!l.dialWork);
-    let viaWork = !!l.dialWork;
+    // A new mobile is dialed even when the lead was on its work number. The same number written another way is not new.
+    const dial = dialAfterEdit(l, edit, country);
     const calling = l.status === 'Calling';
     // A Wrong Number lead comes back only with a new number: when the mobile or the work number was changed.
     const wasWrong = l.status === 'Wrong Number';
-    const digits = (s: string) => String(s || '').replace(/\D/g, '');
-    const workChanged = digits(edit.workRaw) !== digits(l.workRaw);
-    const numbersChanged = workChanged || digits(edit.mobileRaw) !== digits(l.mobileRaw);
-    if (wasWrong && dial.number === l.number && workChanged && dial.source !== 'work') {
-      // The mobile was the wrong one and a work number was given: that is the number to try now.
-      const work = cleanDial(edit.mobileRaw, edit.workRaw, edit.country, country, true);
-      if (work.source === 'work' && work.number && work.number !== l.number) {
-        dial = work;
-        viaWork = true;
-      }
-    }
+    const numbersChanged = dial.workChanged || dial.mobileChanged;
     const { number, warning } = dial;
-    const newNumber = wasWrong && numbersChanged && !!number && number !== l.number;
-    // A mobile was added to someone who only had a work number: the mobile was never called, so an unanswered lead is Queued again.
-    const gotMobile = !calling && !/\d/.test(l.mobileRaw) && /\d/.test(edit.mobileRaw) && dial.source !== 'work' && !!number && edit.status === l.status && !!statusDef(l.status)?.retryable;
+    const newNumber = wasWrong && numbersChanged && !!number && !sameNumber(number, l.number);
+    // A mobile that was never called is dialed now: it was added to someone who only had a work number, or it replaced
+    // a mobile the lead had moved away from. An unanswered lead is Queued again, with a fresh round of calls.
+    const freshMobile = dial.source === 'mobile' && !!number && number !== l.number && (!/\d/.test(l.mobileRaw) || (!!l.dialWork && dial.mobileChanged));
+    const gotMobile = !calling && freshMobile && edit.status === l.status && (!!statusDef(l.status)?.retryable || l.status === 'Queued');
     const status = gotMobile ? 'Queued' : calling ? l.status : wasWrong ? (newNumber ? (edit.status === 'Wrong Number' ? 'Queued' : edit.status) : 'Wrong Number') : edit.status;
+    const freshRound = gotMobile || (newNumber && !statusDef(status)?.removes);
     const next = this.patch(id, {
       name: edit.name.trim(),
       company: edit.company.trim(),
@@ -873,13 +917,17 @@ export class SessionEngine {
       number,
       numberWarning: warning,
       // The choice of the work number ends when that number is taken away.
-      dialWork: viaWork && dial.source === 'work' && /\d/.test(edit.mobileRaw),
+      dialWork: dial.dialWork,
       status,
+      // A new number starts a new round of calls: the calls on the old one do not count towards its hold.
+      ...(freshRound ? { roundStart: l.attempts || 0 } : {}),
       // Changing the status by hand ends a hold (for example back to Queued, or to Pitched).
       holdUntil: status !== l.status || statusDef(status)?.noHold ? null : l.holdUntil,
       callbackAt: statusDef(status)?.schedules || calling ? (edit.callbackAt === undefined ? l.callbackAt : edit.callbackAt) : null,
       pendingRetry: edit.pendingRetry && (calling || !!statusDef(status)?.retryable),
     })!;
+    // A new callback time or status brings a skipped callback back as normal.
+    if (next.callbackAt !== l.callbackAt || next.status !== l.status) this.skippedDue.delete(id);
     this.host.saveLeads([next]);
     // Bringing a removed lead back by hand also takes it off the do-not-call list; removing one by hand puts it on.
     const wasRemoved = !!statusDef(l.status)?.removes;
@@ -985,7 +1033,7 @@ export class SessionEngine {
     this.state.undoDepth = 0;
     // A Wrong Number lead stays out: it comes back only when it gets a new number.
     this.leads = this.leads.map((l) => l.status === 'Wrong Number' ? { ...l, prevStatus: null, pendingRetry: false, holdUntil: null, callbackAt: null } : ({
-      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, priorCalls: [], lastCalledAt: null, holdUntil: null, callbackAt: null, totalCallSeconds: 0,
+      ...l, status: 'Queued', prevStatus: null, pendingRetry: false, attempts: 0, roundStart: 0, priorCalls: [], lastCalledAt: null, holdUntil: null, callbackAt: null, totalCallSeconds: 0,
     }));
     this.records = [];
     this.host.saveLeads(this.leads);

@@ -1108,12 +1108,15 @@ test('reasons for a no, the day plan, several leads at once, movable columns, th
     await expect(page.getByTestId('reason-own-save')).toBeDisabled();
     await page.keyboard.press('6');
     await expect(page.getByTestId('reason-own')).toBeFocused();
-    await page.keyboard.type('Contract until 2028');
+    // 1.22: all 80 characters and the rep's capitals are kept.
+    const own = 'Contract with SAP until 2028, ask again in the spring once the new budget is set';
+    expect(own).toHaveLength(80);
+    await page.keyboard.type(own);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('reason-modal')).toHaveCount(0);
     await expect(rows(page)).toHaveCount(2);
     await page.getByTestId('btn-results').click();
-    await expect(page.getByTestId('res-reasons')).toContainText('Contract until 2028');
+    await expect(page.getByTestId('res-reasons')).toContainText(own);
     // The chart of pickups by country and hour.
     await expect(page.getByTestId('res-heat').locator('tbody th')).toHaveText(['Bulgaria']);
     await expect(page.getByTestId('res-heat').locator('tbody td:not(.none)')).toHaveText(['100']);
@@ -1240,7 +1243,7 @@ test('reasons for a no, the day plan, several leads at once, movable columns, th
     const sent = claude.seen.at(-1)!;
     expect(sent.system).toContain('You coach a sales rep');
     expect(sent.user).toContain('Calls: 13');
-    expect(sent.user).toContain('- Contract until 2028: 1');
+    expect(sent.user).toContain('- Contract with SAP until 2028, ask again in the spring once the new budget is set: 1');
     expect(sent.user).toContain('- Pitched: Asked about price, call [number]');
     expect(sent.user).not.toContain('0884127732');
     expect(sent.user).not.toContain('Maria');

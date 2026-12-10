@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { countryCode } from '../../src/shared/countries';
-import { buildDialUri, cleanDial, cleanNumber, dialsWorkNumber, isValidDialUri, looksPhone } from '../../src/shared/phone';
+import { buildDialUri, cleanDial, cleanNumber, dialAfterEdit, dialsWorkNumber, isValidDialUri, looksPhone, sameNumber } from '../../src/shared/phone';
 
 describe('cleanNumber: handoff section 8 table', () => {
   const cases: [string, string, string, string][] = [
@@ -119,5 +119,33 @@ describe('hang-up shortcut', () => {
     expect(isSafeSendKeys('^+f')).toBe(true);
     expect(isSafeSendKeys('%{F9}')).toBe(true);
     for (const bad of ["^+f'); calc", '{ENTER}', '^+fg', '', 'calc', '^+F', null]) expect(isSafeSendKeys(bad)).toBe(false);
+  });
+});
+
+describe('1.22: comparing cleaned numbers', () => {
+  it('sameNumber: one number written two ways is the same, two numbers are not', () => {
+    expect(sameNumber('+359884127730', '+359884127730')).toBe(true);
+    expect(sameNumber('0884127730', '+359884127730')).toBe(true); // no country code on one of them
+    expect(sameNumber('025550100', '+35925550100')).toBe(true);
+    expect(sameNumber('+359884127730', '+359884127731')).toBe(false);
+    expect(sameNumber('+35925550100', '+35925550101')).toBe(false);
+    expect(sameNumber('', '')).toBe(false);
+    expect(sameNumber('+359884127730', '')).toBe(false);
+    expect(sameNumber('127730', '+359884127730')).toBe(false); // too short to tell
+  });
+  const lead = { mobileRaw: '0884127730', workRaw: '02 555 0100', country: 'Bulgaria', number: '+35925550100', dialWork: true, status: 'Queued' };
+  it('dialAfterEdit: a new mobile is dialed even on a lead that was on its work number', () => {
+    expect(dialAfterEdit(lead, { ...lead, mobileRaw: '0884 999 999' })).toMatchObject({ number: '+359884999999', source: 'mobile', dialWork: false, mobileChanged: true, workChanged: false });
+  });
+  it('dialAfterEdit: the same mobile in another format keeps the work number', () => {
+    expect(dialAfterEdit(lead, { ...lead, mobileRaw: '+359 88 412 7730' })).toMatchObject({ number: '+35925550100', source: 'work', dialWork: true, mobileChanged: false });
+    expect(dialAfterEdit(lead, { ...lead, workRaw: '+359 2 555 0100' }).workChanged).toBe(false);
+  });
+  it('dialAfterEdit: a Wrong Number lead with the same mobile and a new work number moves to the work number, unless it is blocked', () => {
+    const wrong = { mobileRaw: '0884127730', workRaw: '', country: 'Bulgaria', number: '+359884127730', status: 'Wrong Number' };
+    expect(dialAfterEdit(wrong, { ...wrong, workRaw: '02 555 0100' })).toMatchObject({ number: '+35925550100', source: 'work', dialWork: true, workChanged: true });
+    expect(dialAfterEdit(wrong, { ...wrong, workRaw: '02 555 0100' }, '', (n) => n === '+35925550100')).toMatchObject({ number: '+359884127730', source: 'mobile', dialWork: false });
+    // Not when the work number is the wrong mobile itself.
+    expect(dialAfterEdit(wrong, { ...wrong, workRaw: '+359 884 127 730' })).toMatchObject({ source: 'mobile', dialWork: false });
   });
 });

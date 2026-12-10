@@ -356,6 +356,7 @@ describe('which pitch works, and the funnel', () => {
     raw.exec('ALTER TABLE call_records DROP COLUMN reason'); // and so did the reason for a no
     raw.exec('ALTER TABLE lists DROP COLUMN practice'); // the practice list and meeting outcomes are from 1.18
     raw.exec('DROP TABLE meeting_outcomes');
+    raw.exec('ALTER TABLE leads DROP COLUMN round_start'); // where a round of calls starts is from 1.22
     raw.pragma('user_version = 7');
     raw.close();
     const again = new Store(file);

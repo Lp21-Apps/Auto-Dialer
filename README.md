@@ -142,10 +142,13 @@ notes. Phone numbers and email addresses are not sent.
   list is kept. Starred leads and callbacks that are due still go first. Settings > Calling rules > Mobiles first
   switches it off. A mobile that did not answer is retried on the mobile.
 - **Wrong Number on a mobile**: when the lead also has a work number, the lead is not removed. It goes back in the
-  queue and the work number is called. Wrong Number on the work number as well removes the lead.
+  queue and the work number is called. The wrong mobile goes on the do-not-call list. Wrong Number on the work number
+  as well removes the lead. When the Mobile and Work Number columns hold the same number, Wrong Number removes the
+  lead straight away.
 - **A mobile added later**: when someone who only had a work number gets a mobile (from the sheet, an import or
   Edit), the lead moves ahead of the work-only leads. If the work number had not answered, the lead is Queued again,
-  because the mobile was never called.
+  because the mobile was never called. The same goes for a new mobile on a lead that was being called on its work
+  number. The new mobile gets a full round of 5 calls before the two-week hold.
 - **Work number**: for a lead with a mobile and a work number, **Call this number** on the call card dials the work
   number instead. After two unanswered calls on the mobile the card points this out. Settings > Work number can make
   the switch by itself.
@@ -200,6 +203,71 @@ notes. Phone numbers and email addresses are not sent.
 - **Dark colours.** Settings > Look > Colours: Light, Dark, or the same as Windows.
 
 The last three can be switched off in Settings.
+
+## Fixes and improvements (1.22)
+
+- **A new mobile is always called.** When a lead was moved to its work number (the mobile was wrong, or you chose
+  the work number) and you type a new mobile in Edit, or the sheet or an import brings one, the new mobile is the
+  number that is called. A lead whose mobile and work number were both wrong comes back in the queue on the new
+  mobile. The Edit window shows the number that will really be dialed.
+- **The same number twice.** Many CRM sheets copy one number into both Mobile and Work Number. Wrong Number on such a
+  lead now removes it and puts the number on the do-not-call list, instead of calling the same stranger again "on the
+  work number".
+- **A work number from the sheet.** When the sheet or an import adds a work number for someone whose mobile was a
+  Wrong Number, the lead comes back in the queue and the work number is called, as it already did after Edit. Not
+  when that work number is on the do-not-call list.
+- **The wrong mobile is blocked.** When Wrong Number on a mobile moves the lead to its work number, the mobile now
+  goes on the do-not-call list, so it is never called again from any list or import. Undo takes it off again.
+- **Export and import again.** A lead that was being called on its work number is still called on its work number
+  after you export the list and import the file again (the Dialed Number column tells the dialer).
+- **A full round for a new number.** A mobile added after some unanswered calls on the work number gets its own 5
+  calls before the two-week hold, instead of only the calls that were left. The same for the work number after a
+  wrong mobile. The Calls count still shows every call.
+- **Do-not-call wins over a callback.** A callback that comes due is not dialed when its number is on the do-not-call
+  list (for example, the person asked not to be called on another list). It is not announced as due and is not counted
+  under "Callbacks and follow-ups due now". You can still call it by hand after the do-not-call question.
+- **Skip on a callback really moves it back.** When you press Skip on a callback that is due, it no longer comes back
+  right after the next call. It waits until the other leads have been called, and then it is called. Press Stop and
+  Start, or give it a new callback time, and it goes first again.
+- **Time to read where a lead goes.** When a result sends the lead to its work number (Wrong Number on the mobile, or a
+  retry that moves to the work number), the message stays on screen for 5 seconds instead of about 2.
+- **Your own reason is kept in full.** A Not Interested reason you type yourself keeps all 80 characters the box allows,
+  and your capitals ("SAP" stays "SAP" in the notes and the sheet). My results counts "Too expensive" and "too
+  expensive" as one reason.
+- **A wrong mobile stays visible.** After Wrong Number on a mobile, the list still shows the old mobile, greyed and
+  struck through, next to the work number that is called now. On the call card it says "(marked wrong)", and **Call
+  this number** asks before it goes back to that mobile.
+- **Google Sheets: results only go to the right row.** Before a result is written, the dialer checks that the row
+  still holds the same person by every column that names them: Name or First and Last Name, Mobile, Work Number and
+  Email. A sheet with First Name, Last Name and Work Phone columns that a teammate sorted in the meantime no longer
+  gets a result in someone else's row. That row is left alone and the dialer tries again.
+- **Google Sheets: notes do not repeat.** When a teammate adds to the notes the dialer wrote in the sheet, the dialer
+  now takes the sheet's notes as they are, instead of adding the whole cell again after every automatic check.
+- **Google Sheets: your column choices are kept.** The automatic check and sending results read the sheet the way you
+  set the columns at import (for example Phone set to Work Number, or a column set to Ignore). Before, they guessed
+  again every time. A "Call Result" or "Callback Time" column now also gets your results.
+- **Google Sheets: a new script (version 3).** Paste it once (Sheets setup, steps under "How to use it"). It never
+  touches rows the dialer did not change, even when you send many results at once (the old script could turn notes
+  like "+1 for the pilot" into an error, or formulas into plain text). It colors rows faster, and when something goes
+  wrong inside Google the message says what happened. Only a real Google sign-in page now tells you to change "Who
+  has access". A script from 1.21 keeps working until you paste the new one, and you are reminded once per session.
+
+- **Google Sheets: you can see that it works.** With a sheet connected, a small sign next to the buttons on top says
+  when the sheet was last read or sent to, for example "Sheet: sent 14:07". When results cannot be sent it turns red
+  ("Sheet: 2 not sent"). Click it to open the Google Sheets setup, which says the same in full sentences.
+- **Google Sheets: a result that could not be sent is sent by itself later.** When the internet or Google is down,
+  the dialer keeps the results and tries again after 1, 2 and 5 minutes, then every 10 minutes, and right away when
+  the computer is back online. You get one message when it starts failing and one when it works again. Results still
+  waiting when you close the app are sent at the next start.
+- **Google Sheets: Check now really checks.** In the Google Sheets setup, **Check now** reads the sheet at once, even
+  with the setup open or the automatic check set to Never, and says what happened ("Added 2 leads", "nothing new in
+  the sheet", or what went wrong).
+- **Google Sheets: the sheet's people stay in their own list.** The automatic check now adds people only to the list
+  you got leads from the sheet into (the setup shows which, with **Use this list** to change it). It never fills the
+  practice list, and it waits while a call is going on.
+- **Google Sheets: messages point to places that exist.** They name Add leads > Get leads from Google Sheets, Export >
+  Send results to Google Sheets and Settings > Connections > Google Sheet > Set up. With a sheet connected, Send
+  results to Google Sheets is also in the Export menu in Simple view.
 
 ## A simpler screen and simpler Settings (1.20)
 
@@ -368,7 +436,8 @@ numbers and email addresses of leads are never sent.
 ### Wrong Number leads come back only with a new number
 
 A lead tagged Wrong Number stays out of the calling queue. It returns by itself, as Queued, only when its mobile or work
-number is changed: in **Edit**, or by a new import that brings another number. Setting the status back by hand or
+number is changed: in **Edit**, or by a new import or the sheet that brings another number. The same number written
+another way (with or without the country code, with spaces) does not count as a new number. Setting the status back by hand or
 "Reset all statuses" does not bring it back. The old, wrong number stays on the do-not-call list. A mistaken tap can
 still be taken back with **Undo** right after it.
 
@@ -418,7 +487,7 @@ notes go as you wrote them, so a number or an address typed into a note is sent 
 ## Google Sheets
 
 The dialer can read leads from your Google Sheet and write results back into the same rows. Set it up once with
-**Sheet > Set up the connection**:
+**Export > Set up Google Sheets** (or **Settings > Connections > Google Sheet > Set up**):
 
 1. Press **Copy the script**. It contains a private key made for you.
 2. In your Google Sheet choose **Extensions > Apps Script**, delete what is there, paste the script and press **Save**.
@@ -428,18 +497,24 @@ The dialer can read leads from your Google Sheet and write results back into the
 
 Then:
 
-- **Sheet > Get leads from Google Sheets** reads the tab. New people are added, and people already in the list are
+- **Add leads > Get leads from Google Sheets** reads the tab. New people are added, and people already in the list are
   updated (the same matching as a repeat import).
-- **Sheet > Send results to Google Sheets** writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each
+- **Export > Send results to Google Sheets** writes Status / comment, Next Call, Call 1 to Call 5 and Notes into each
   called lead's row. A comment already typed in Status / comment is kept, for example "Pitched - Warm lead".
-- **Send each result to the sheet by itself** is on: every result you tap goes to the sheet right away.
+- **Send each result to the sheet by itself** is on: every result you tap goes to the sheet right away. When that
+  does not work, the results are kept and sent again by themselves.
+- **The sign on top** ("Sheet: sent 14:07") shows when the sheet was last read or sent to. Red means results are
+  waiting to be sent. Click it for the details.
 - **Row colors**: each row is painted in the color of its result. Not Interested red, Wrong Number grey, Pitched
   green, Meeting Booked blue, Callback yellow, No Answer orange, Voicemail purple. The colors are strong, not pastel. A row of a lead that was never called is
-  left as it is. A script pasted before 1.21 cannot paint: in Sheets setup press **Make a new script and key** and
+  left as it is. A script pasted before 1.21 cannot paint, and one pasted before 1.22 is slower and less safe with
+  big sends: in Sheets setup press **Make a new script and key** and
   **Copy the script**, paste it over the old one in Apps Script, Save, then **Deploy > Manage deployments > Edit >
   Version: New version > Deploy** (the Web app URL stays the same), and press **Save and test** in the dialer.
 - **Check the sheet for new and changed leads by itself** is on, every 5 minutes, so new people and changed numbers
   arrive without pressing anything. You can set it to 15, 30 or 60 minutes, or Never. It waits while you are in a call or in a dialog.
+  It adds people only to the list you got leads from the sheet into, never to the practice list. **Check now** in the
+  setup reads the sheet right away and says what it found.
 
 Good to know: the dialer never writes names, numbers or emails into the sheet, only the result columns and the row
 color. It does not add

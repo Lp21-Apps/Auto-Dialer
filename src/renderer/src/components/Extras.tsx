@@ -11,7 +11,7 @@ import { dayPlan, pickupGrid, planWindow } from '../../../shared/plan';
 import { BLANK } from '../../../shared/view';
 import { pipeline, PIPELINE_LABELS, PIPELINE_STAGES, type PipelineItem, type PipelineRow } from '../../../shared/pipeline';
 import { goToLead, setMeetingOutcome } from '../store';
-import { NO_REASONS, type StatusKey } from '../../../shared/types';
+import { NO_REASONS, REASON_MAX, type StatusKey } from '../../../shared/types';
 
 /* ---------- Guided tour ------------------------------------------------------------ */
 
@@ -627,7 +627,7 @@ export function ReasonModal({ status }: { status: StatusKey }) {
   const lead = engine.current;
   const [own, setOwn] = useState('');
   const ownRef = useRef<HTMLInputElement>(null);
-  const saveOwn = () => { if (own.trim()) tagReason(status, own.trim().slice(0, 80)); };
+  const saveOwn = () => { if (own.trim()) tagReason(status, own.trim().slice(0, REASON_MAX)); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target === ownRef.current) return; // typing the own reason
@@ -672,7 +672,7 @@ export function ReasonModal({ status }: { status: StatusKey }) {
             data-testid="reason-own"
             aria-label="Your own reason"
             placeholder="Custom: write what the issue is"
-            maxLength={80}
+            maxLength={REASON_MAX}
             value={own}
             onChange={(e) => setOwn(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); saveOwn(); } }}

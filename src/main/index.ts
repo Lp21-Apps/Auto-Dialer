@@ -426,7 +426,7 @@ function registerIpc(): void {
     } else throw new Error('Blocked.');
   });
   handle('sheetsGetConfig', () => getSheetsConfig());
-  handle('sheetsSaveConfig', (c: { url: string; tab: string; key?: string }) => saveSheetsConfig(c));
+  handle('sheetsSaveConfig', (c: { url: string; tab: string; key?: string; listId?: string }) => saveSheetsConfig(c));
   handle('sheetsRead', () => readSheet());
   handle('sheetsWrite', (updates: RowUpdate[]) => writeSheet(updates));
   handle('claudeGetConfig', () => getClaudeConfig());

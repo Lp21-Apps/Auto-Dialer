@@ -14,7 +14,7 @@ import { activeStatuses, isCallbackDue, isDone, statusDef, statusLabel, statusTo
 import { linkedinUrl } from '../../../shared/pitch';
 import { describeView } from '../../../shared/view';
 import type { Lead } from '../../../shared/types';
-import { briefFor, dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
+import { briefFor, dictate, draftEmailFor, tidyNotes, warmNow, addQuickNote, useWorkNumber as switchNumber, copyNumber, emailLead, endCall, engine, exportList, isOnDnc, mobileMarkedWrong, openLink, openModal, openSnooze, setView, redial, saveCallNote, skip, startOrPause, stop, tag, undo, useApp } from '../store';
 
 /** Re-render every `ms` while mounted. */
 function useTick(ms: number): void {
@@ -178,6 +178,8 @@ function CurrentCard() {
   const warm = warmNow().get(l.id);
   const both = hasBothNumbers(l);
   const viaWork = dialsWorkNumber(l);
+  // The lead moved to its work number because the mobile was a wrong number.
+  const wrongMobile = both && viaWork && mobileMarkedWrong(l.id);
   // Calls in this round that were not answered, all of them on the number now dialed.
   const unanswered = !viaWork && both && (l.prevStatus === 'No Answer' || l.prevStatus === 'Voicemail') ? l.attempts || 0 : 0;
   return (
@@ -239,8 +241,9 @@ function CurrentCard() {
           <>
             <dt>Mobile</dt>
             <dd>
-              <span className="muted">{l.mobileRaw}</span>{' '}
-              <button className="ghost small" data-testid="use-mobile" title="Go back to dialing the mobile" onClick={() => void switchNumber(l.id, false)}>Call this number</button>
+              <span className={'muted' + (wrongMobile ? ' struck' : '')}>{l.mobileRaw}</span>{' '}
+              {wrongMobile && <span className="warn" data-testid="mobile-wrong">(marked wrong)</span>}{' '}
+              <button className="ghost small" data-testid="use-mobile" title={wrongMobile ? 'This mobile was marked as a wrong number. You are asked before it is dialed.' : 'Go back to dialing the mobile'} onClick={() => void switchNumber(l.id, false)}>Call this number</button>
             </dd>
           </>
         )}

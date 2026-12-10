@@ -226,6 +226,7 @@ td.tz{white-space:nowrap}
 td .nm{min-width:110px}
 table{font-size:13px}
 td.mob.unused{color:var(--muted)}
+.struck{text-decoration:line-through}
 td.email{font-size:12px;word-break:break-all;min-width:120px}
 td.act{position:sticky;right:0;background:var(--panel);box-shadow:-6px 0 6px -6px rgba(0,0,0,.18)}
 th:last-child{position:sticky;right:0}
@@ -674,3 +675,6 @@ table.leads thead th.dragging{opacity:.45}
   .controls button,.controls .primary{padding:6px 10px}
   .current{padding:10px 12px}
 }
+/* The Google Sheet sign in the top bar: quiet when it works, red when results are not getting through. */
+.sheetChip{font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap;background:var(--soft);color:var(--muted);border:1px solid var(--line)}
+.sheetChip.err{background:var(--ni-bg);color:var(--ni);border-color:var(--ni)}

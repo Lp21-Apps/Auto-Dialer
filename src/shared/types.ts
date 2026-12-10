@@ -43,6 +43,11 @@ export interface Lead {
   /** No Answer, queued for another attempt. */
   pendingRetry: boolean;
   attempts: number;
+  /**
+   * The call count when the lead got a new number (a mobile it never had, or the work number after a wrong mobile).
+   * The round of 5 calls before a hold counts from here. 0 or missing: from the first call.
+   */
+  roundStart?: number;
   /** Accumulated notes, joined with " | ". */
   notes: string;
   lastCalledAt: number | null;
@@ -82,6 +87,8 @@ export interface CallRecord {
   script?: string;
   /** Why the person said no, picked by the rep on a Not Interested result. */
   reason?: string;
+  /** The number that was dialed for this call. Missing on calls saved before 1.22. */
+  number?: string;
 }
 
 export interface CallList {
@@ -194,6 +201,8 @@ export interface Settings {
 
 /** The reasons offered when a lead says no, with the keys 1 to 5. Key 6 is a reason the rep types. */
 export const NO_REASONS = ['No budget', 'No need', 'Bad timing', 'Not the right person', 'Unknown Reason'] as const;
+/** The longest reason a rep can type in their own words. The box, the call record and the database all keep this many characters. */
+export const REASON_MAX = 80;
 
 /** The columns of the list that can be hidden, in the order they show. */
 export const LIST_COLUMNS = ['timezone', 'industry', 'country', 'company', 'title', 'name', 'mobile', 'work', 'email', 'notes'] as const;

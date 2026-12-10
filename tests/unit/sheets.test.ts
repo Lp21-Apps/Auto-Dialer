@@ -58,7 +58,7 @@ describe('planning what to send', () => {
     expect(plan.updates).toEqual([
       {
         row: 2,
-        expect: [{ col: col('Name'), value: 'Elena Petrova' }, { col: col('Mobile'), value: '0884 127 730' }, { col: col('Email'), value: '' }],
+        expect: [{ col: col('Name'), value: 'Elena Petrova' }, { col: col('Mobile'), value: '0884 127 730' }, { col: col('Work Number'), value: '' }, { col: col('Email'), value: '' }],
         set: [
           { col: col('Status / comment'), value: 'Pitched - Warm lead' },
           { col: col('Next Call'), value: '12/9/2026 10:00' },
@@ -70,7 +70,7 @@ describe('planning what to send', () => {
       },
       {
         row: 4, // Ivan (row 3) was never called: nothing is written for him
-        expect: [{ col: col('Name'), value: 'Maria Koleva' }, { col: col('Mobile'), value: '0884 127 732' }, { col: col('Email'), value: '' }],
+        expect: [{ col: col('Name'), value: 'Maria Koleva' }, { col: col('Mobile'), value: '0884 127 732' }, { col: col('Work Number'), value: '' }, { col: col('Email'), value: '' }],
         set: [{ col: col('Status / comment'), value: 'Callback - try the CEO' }, { col: col('Call 2'), value: '12/2/2026' }],
         color: '#fbbc04', // Callback: yellow
       },
@@ -183,6 +183,7 @@ describe('the connection script itself', () => {
     expect(s.grid[2][col('Status / comment') - 1]).toBe(''); // the rows in between are unchanged
     expect(s.grid[199][col('Status / comment') - 1]).toBe('No Answer');
     expect(s.grid.slice(1).every((r, i) => r[col('Notes') - 1] === `note ${i}` && r[col('Name') - 1] === `Lead ${i}`)).toBe(true);
+    expect(s.writes).toEqual(updates.map((u) => [u.row, col('Status / comment')])); // only the cells that were set are written
   });
   it('a full round trip: read, import, call, plan, write', () => {
     const s = make();
